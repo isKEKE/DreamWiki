@@ -1,0 +1,5 @@
+[features]
+hooks = true
+
+[mcp_servers.memory_hub]
+url = "https://memory.example.com/mcp"

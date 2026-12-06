@@ -1,0 +1,26 @@
+{
+  "personal-memory-hub": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python \"./memory-hub/mem_hook.py\" --harness agy --event SessionStart",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python \"./memory-hub/mem_hook.py\" --harness agy --event PreInvocation",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python \"./memory-hub/mem_hook.py\" --harness agy --event Stop",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+# Python / OS / Editor
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+
+# Local secrets & runtime state
+.env
+*.key
+*.pem
+id_ed25519*
+*.sqlite3
+memory-hub-hook-state.json

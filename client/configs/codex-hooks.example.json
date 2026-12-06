@@ -1,0 +1,43 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.gemini/config/memory-hub/mem_hook.py\" --harness codex --event SessionStart",
+            "commandWindows": "python \"%USERPROFILE%/.gemini/config/memory-hub/mem_hook.py\" --harness codex --event SessionStart",
+            "timeout": 5,
+            "statusMessage": "Loading personal memory L0 index"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.gemini/config/memory-hub/mem_hook.py\" --harness codex --event UserPromptSubmit",
+            "commandWindows": "python \"%USERPROFILE%/.gemini/config/memory-hub/mem_hook.py\" --harness codex --event UserPromptSubmit",
+            "timeout": 5,
+            "statusMessage": "Recalling personal memory hints"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.gemini/config/memory-hub/mem_hook.py\" --harness codex --event Stop",
+            "commandWindows": "python \"%USERPROFILE%/.gemini/config/memory-hub/mem_hook.py\" --harness codex --event Stop",
+            "timeout": 5,
+            "statusMessage": "Capturing turn to personal memory inbox"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "memory_hub": {
+      "url": "https://memory.example.com/mcp",
+      "exposure": "direct"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+services:
+  memory-hub:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+      # Optional build arg for regional PyPI mirrors:
+      # args:
+      #   PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
+    image: personal-memory-hub:1.1
+    container_name: memory-hub
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      - TZ=Asia/Shanghai
+      - MEMORY_REPO_DIR=/data/repo
+      - MEMORY_INDEX_DIR=/data/index
+      - MEMORY_INBOX_DIR=/data/inbox
+      - MEMORY_MODELS_DIR=/data/models
+      - SSH_MOUNT_DIR=/mnt/ssh
+    ports:
+      # Bind only to private LAN / Tailscale interfaces — never expose publicly without auth
+      - "192.168.1.100:8788:8788"
+      # - "100.64.0.10:8788:8788"
+    volumes:
+      - ./repo:/data/repo
+      - ./index:/data/index
+      - ./inbox:/data/inbox
+      - ./models:/data/models
+      - ./ssh:/mnt/ssh:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

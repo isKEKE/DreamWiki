@@ -1,0 +1,613 @@
+"""4-stage asynchronous sleep-time consolidation engine ("Dream Worker").
+
+Reads captured conversation turns from inbox/pending/, triages noise vs. signal,
+loads referenced existing cards to preserve history, merges updates cleanly into
+the Markdown wiki with strict safety guards, archives raw logs, commits/pushes
+to Git, and rebuilds the derived search index.
+"""
+
+import datetime
+import json
+import os
+import re
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import httpx
+import yaml
+
+from indexer import FRONTMATTER_RE, MemoryIndex, redact_text
+
+ALLOWED_CATEGORIES = {"profile", "ideas", "concepts", "projects", "decisions"}
+ALLOWED_STATUSES = {"idea", "exploring", "validated", "spun-off", "active", "abandoned"}
+JSON_BLOCK_RE = re.compile(r"\{[\s\S]*\}")
+DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-+")
+
+
+def _now_local() -> datetime.datetime:
+    return datetime.datetime.now()
+
+
+def _today_str() -> str:
+    return _now_local().date().isoformat()
+
+
+def _safe_slug(raw: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip().lower()).strip("-")
+
+
+def _extract_json_obj(text: str) -> Dict[str, Any]:
+    raw = (text or "").strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", raw)
+        raw = re.sub(r"\s*```$", "", raw)
+    try:
+        parsed = json.loads(raw, strict=False)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    m = JSON_BLOCK_RE.search(raw)
+    if m:
+        try:
+            parsed = json.loads(m.group(0), strict=False)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception as e:
+            raise ValueError(f"JSON decode failed ({e}); head={raw[:160]!r} tail={raw[-160:]!r}")
+    raise ValueError(f"LLM response did not contain a valid JSON object; len={len(raw)} head={raw[:160]!r}")
+
+
+class DreamWorker:
+    def __init__(
+        self,
+        repo_dir: Path,
+        inbox_dir: Path,
+        index_dir: Path,
+        index: MemoryIndex,
+        git_sync_fn: Callable[[str], Dict[str, Any]],
+    ):
+        self.repo_dir = repo_dir
+        self.inbox_dir = inbox_dir
+        self.pending_dir = inbox_dir / "pending"
+        self.archive_dir = inbox_dir / "archive"
+        self.pending_dir.mkdir(parents=True, exist_ok=True)
+        self.archive_dir.mkdir(parents=True, exist_ok=True)
+        self.state_file = index_dir / "dream_state.json"
+        self.index = index
+        self.git_sync_fn = git_sync_fn
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._scheduler_thread: Optional[threading.Thread] = None
+
+    def _cfg(self) -> Dict[str, Any]:
+        return {
+            "enabled": os.environ.get("DREAM_ENABLED", "true").lower() in ("1", "true", "yes", "on"),
+            "api_base": os.environ.get("DREAM_API_BASE", "https://api.deepseek.com/v1").rstrip("/"),
+            "model": os.environ.get("DREAM_MODEL", "deepseek-flash").strip(),
+            "api_key": os.environ.get("DREAM_API_KEY", "").strip(),
+            "schedule_hour": int(os.environ.get("DREAM_SCHEDULE_HOUR", "3")),
+            "auto_min_items": int(os.environ.get("DREAM_AUTO_MIN_ITEMS", "20")),
+            "cooldown_minutes": int(os.environ.get("DREAM_COOLDOWN_MINUTES", "180")),
+            "max_batch_items": int(os.environ.get("DREAM_MAX_BATCH_ITEMS", "30")),
+            "output_language": os.environ.get("DREAM_OUTPUT_LANGUAGE", "English").strip(),
+        }
+
+    def load_state(self) -> Dict[str, Any]:
+        if self.state_file.exists():
+            try:
+                data = json.loads(self.state_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {
+            "last_run_at": None,
+            "last_run_date": None,
+            "last_status": "never_run",
+            "last_summary": "",
+            "last_error": "",
+            "last_processed_count": 0,
+            "last_updated_files": [],
+            "last_commit": "",
+            "total_runs": 0,
+        }
+
+    def _save_state(self, state: Dict[str, Any]) -> None:
+        self.state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def status(self) -> Dict[str, Any]:
+        cfg = self._cfg()
+        pending = sorted(self.pending_dir.glob("*.json"))
+        archived = list(self.archive_dir.glob("*.json"))
+        return {
+            "config": {
+                "enabled": cfg["enabled"],
+                "api_base": cfg["api_base"],
+                "model": cfg["model"],
+                "api_key_configured": bool(cfg["api_key"]),
+                "schedule_hour": cfg["schedule_hour"],
+                "auto_min_items": cfg["auto_min_items"],
+                "cooldown_minutes": cfg["cooldown_minutes"],
+            },
+            "pending_items": len(pending),
+            "archived_items": len(archived),
+            "running": self._lock.locked(),
+            "state": self.load_state(),
+        }
+
+    def _call_llm_json(self, system_prompt: str, user_prompt: str, max_tokens: int = 8192) -> Dict[str, Any]:
+        cfg = self._cfg()
+        if not cfg["api_key"]:
+            raise RuntimeError("DREAM_API_KEY is not configured in .env")
+
+        url = f"{cfg['api_base']}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {cfg['api_key']}",
+            "Content-Type": "application/json",
+        }
+        payload: Dict[str, Any] = {
+            "model": cfg["model"],
+            "temperature": 0.2,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+
+        with httpx.Client(timeout=180.0) as client:
+            resp = client.post(url, headers=headers, json=payload)
+            if resp.status_code == 400 and "response_format" in resp.text:
+                payload.pop("response_format", None)
+                resp = client.post(url, headers=headers, json=payload)
+            if resp.status_code >= 400:
+                raise RuntimeError(f"LLM API HTTP {resp.status_code}: {resp.text[:400]}")
+            data = resp.json()
+
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError(f"LLM API returned no choices: {str(data)[:300]}")
+        finish_reason = choices[0].get("finish_reason")
+        content = (choices[0].get("message") or {}).get("content") or ""
+        try:
+            return _extract_json_obj(content)
+        except Exception as e:
+            raise ValueError(f"{e} (finish_reason={finish_reason})")
+
+    def test_llm_connection(self) -> Dict[str, Any]:
+        cfg = self._cfg()
+        if not cfg["api_key"]:
+            return {
+                "ok": False,
+                "reason": "missing_api_key",
+                "model": cfg["model"],
+                "api_base": cfg["api_base"],
+                "hint": "Set DREAM_API_KEY in .env and restart the memory-hub container.",
+            }
+        t0 = time.perf_counter()
+        try:
+            obj = self._call_llm_json(
+                "Return valid JSON only.",
+                'Reply with JSON: {"ok": true, "greeting": "dream-ready"}',
+                max_tokens=512,
+            )
+            return {
+                "ok": True,
+                "model": cfg["model"],
+                "api_base": cfg["api_base"],
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                "response": obj,
+            }
+        except Exception as e:
+            return {
+                "ok": False,
+                "model": cfg["model"],
+                "api_base": cfg["api_base"],
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                "error": str(e),
+            }
+
+    def _collect_pending_batch(self, max_items: int) -> Tuple[List[Path], List[Dict[str, Any]], str]:
+        files = sorted(self.pending_dir.glob("*.json"))[:max_items]
+        items: List[Dict[str, Any]] = []
+        for f in files:
+            try:
+                obj = json.loads(f.read_text(encoding="utf-8"))
+                if isinstance(obj, dict):
+                    obj["_file"] = f.name
+                    items.append(obj)
+            except Exception:
+                continue
+
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for it in items:
+            key = f"{it.get('harness', 'unknown')}::{it.get('session_id') or 'anon'}"
+            grouped.setdefault(key, []).append(it)
+
+        parts: List[str] = []
+        budget = 26000
+        used = 0
+        for gkey, turns in grouped.items():
+            ws = turns[0].get("workspace") or ""
+            header = f"\n=== Session {gkey} (workspace: {ws}, turns: {len(turns)}) ===\n"
+            parts.append(header)
+            used += len(header)
+            for t in turns:
+                ts = str(t.get("received_at") or "")[:19]
+                u = redact_text(str(t.get("user_input") or "").strip())[:1400]
+                a = redact_text(str(t.get("assistant_output") or "").strip())[:1800]
+                if not u and not a:
+                    continue
+                chunk = f"[{ts}]\nUser: {u}\nAssistant: {a}\n---\n"
+                if used + len(chunk) > budget:
+                    break
+                parts.append(chunk)
+                used += len(chunk)
+            if used >= budget:
+                break
+
+        return files, items, "".join(parts).strip()
+
+    def _read_existing_valid_from(self, target: Path, default_today: str) -> str:
+        if not target.exists():
+            return default_today
+        try:
+            raw = target.read_text(encoding="utf-8")
+            m = FRONTMATTER_RE.match(raw)
+            if m:
+                parsed = yaml.safe_load(m.group(1))
+                if isinstance(parsed, dict) and parsed.get("valid_from"):
+                    return str(parsed["valid_from"])
+        except Exception:
+            pass
+        return default_today
+
+    def run_dream(self, dry_run: bool = False, max_items: Optional[int] = None) -> Dict[str, Any]:
+        cfg = self._cfg()
+        batch_limit = max_items or cfg["max_batch_items"]
+        if not self._lock.acquire(blocking=False):
+            return {"status": "already_running", "message": "A dream consolidation cycle is already in progress."}
+
+        t0 = time.perf_counter()
+        try:
+            files, items, transcript_text = self._collect_pending_batch(batch_limit)
+            if not files:
+                return {"status": "idle", "pending_items": 0, "message": "No pending inbox items to consolidate."}
+
+            if not cfg["api_key"]:
+                return {
+                    "status": "missing_api_key",
+                    "dry_run": dry_run,
+                    "model": cfg["model"],
+                    "api_base": cfg["api_base"],
+                    "pending_items_in_batch": len(files),
+                    "preview_chars": len(transcript_text),
+                    "harnesses": sorted({str(it.get("harness", "")) for it in items}),
+                    "message": "Set DREAM_API_KEY in .env to activate automated consolidation.",
+                }
+
+            today = _today_str()
+            l0_index = self.index.get_l0_index()
+            catalog_lines = [
+                f"- {s} | {d['path']} | {d['title']} | status={d['status']} | scope={d['scope']}"
+                for s, d in sorted(self.index.docs.items())
+            ]
+            catalog_text = "\n".join(catalog_lines)
+
+            # -------- Stage 2: Triage & Gather Signal --------
+            triage_sys = (
+                "You are the Sleep-Time Memory Triage engine for a personal Local-First Wiki.\n"
+                "Analyze recent cross-harness conversation turns and decide:\n"
+                "1. Whether they contain durable personal value (new ideas, evolving concepts, architecture/design decisions, "
+                "personal preferences/corrections, project milestones, mental models). Pure one-off bug fixes, shell checks, "
+                "or trivial confirmations are noise.\n"
+                "2. Which existing wiki card slugs must be loaded in full so the next step can merge updates without losing history.\n"
+                "Return ONLY valid JSON matching:\n"
+                '{"worth_recording": true|false, "skip_reason": "string", "existing_cards_to_load": ["slug"], "planned_topics": ["short topic"]}'
+            )
+            triage_user = (
+                f"Current date: {today}\n\n"
+                f"=== Current L0 Index (index.md) ===\n{l0_index}\n\n"
+                f"=== Existing Wiki Cards ===\n{catalog_text}\n\n"
+                f"=== Recent Conversation Turns ({len(items)} items) ===\n{transcript_text}"
+            )
+            triage = self._call_llm_json(triage_sys, triage_user, max_tokens=6144)
+            worth = bool(triage.get("worth_recording", False))
+
+            if not worth:
+                skip_reason = str(triage.get("skip_reason") or "low_signal_or_noise")
+                if dry_run:
+                    return {
+                        "status": "dry_run_skip",
+                        "worth_recording": False,
+                        "skip_reason": skip_reason,
+                        "batch_count": len(files),
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                    }
+                self._archive_batch(files, items, today)
+                self._append_log(today, "dream-skip", f"Archived {len(files)} low-signal turns ({skip_reason})")
+                git_info = self.git_sync_fn(f"dream: archive {len(files)} low-signal turns")
+                self._record_run("skipped_noise", skip_reason, len(files), [], git_info.get("commit", ""))
+                return {
+                    "status": "skipped_noise",
+                    "skip_reason": skip_reason,
+                    "processed_count": len(files),
+                    "git": git_info,
+                    "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                }
+
+            # -------- Stage 3: Load Existing Cards & Consolidate --------
+            slugs_to_load = [
+                _safe_slug(str(s)) for s in (triage.get("existing_cards_to_load") or []) if _safe_slug(str(s))
+            ][:8]
+            loaded_cards_parts: List[str] = []
+            for s in slugs_to_load:
+                card = self.index.get_card(s)
+                if card:
+                    loaded_cards_parts.append(f"--- EXISTING CARD `{card['path']}` (slug={s}) ---\n{card['raw']}\n")
+            loaded_cards_text = "\n".join(loaded_cards_parts) or "(No existing cards selected; create new cards as needed.)"
+
+            schema_text = ""
+            schema_file = self.repo_dir / "SCHEMA.md"
+            if schema_file.exists():
+                schema_text = schema_file.read_text(encoding="utf-8")[:3000]
+
+            out_lang = cfg["output_language"]
+            consolidate_sys = (
+                "You are the Sleep-Time Dream Consolidator for a personal Local-First Memory Wiki.\n"
+                "Follow SCHEMA.md strictly:\n"
+                f"- Write concise, high-density prose in {out_lang} (preserving exact technical terms).\n"
+                "- Convert all relative dates ('today', 'yesterday', 'just now') into absolute YYYY-MM-DD dates.\n"
+                "- When updating an existing card, MERGE new insights into the existing content without losing prior context; "
+                "if an earlier idea was superseded, record the evolution cleanly.\n"
+                "- Use Obsidian [[slug]] wikilinks to connect related ideas/concepts/projects.\n"
+                "- NEVER include API keys, tokens, passwords, or raw noisy logs.\n"
+                "- Keep each card concise (under ~600 words/chars of high-signal bullets) and output at most 4 card_operations per batch.\n"
+                "- Keep index.md under 120 lines (only update index.md if a genuinely new active idea/project/preference was added or changed).\n"
+                "Return ONLY valid JSON matching:\n"
+                "{\n"
+                '  "summary": "one-line summary of what was consolidated",\n'
+                '  "card_operations": [\n'
+                "    {\n"
+                '      "action": "upsert",\n'
+                '      "category": "profile|ideas|concepts|projects|decisions",\n'
+                '      "slug": "ascii-kebab-case",\n'
+                '      "title": "Card Title",\n'
+                '      "status": "idea|exploring|validated|spun-off|active|abandoned",\n'
+                '      "scope": "global|incubator|project:<name>",\n'
+                '      "superseded_by": null,\n'
+                '      "tags": ["tag1", "tag2"],\n'
+                '      "related": ["other-slug"],\n'
+                '      "content": "Complete merged Markdown body WITHOUT YAML frontmatter"\n'
+                "    }\n"
+                "  ],\n"
+                '  "episode": {"create": true|false, "slug": "short-kebab-slug-without-date", "title": "Episode Title", "content": "Markdown body"},\n'
+                '  "updated_index_md": null or "complete updated index.md content"\n'
+                "}"
+            )
+            consolidate_user = (
+                f"Current date: {today}\n\n"
+                f"=== SCHEMA.md ===\n{schema_text}\n\n"
+                f"=== Current index.md ===\n{l0_index}\n\n"
+                f"=== Loaded Existing Cards ===\n{loaded_cards_text}\n\n"
+                f"=== New Conversation Turns to Consolidate ===\n{transcript_text}"
+            )
+            plan = self._call_llm_json(consolidate_sys, consolidate_user, max_tokens=16384)
+
+            if dry_run:
+                return {
+                    "status": "dry_run_ok",
+                    "batch_count": len(files),
+                    "triage": triage,
+                    "plan_preview": {
+                        "summary": plan.get("summary", ""),
+                        "cards": [
+                            {"category": c.get("category"), "slug": c.get("slug"), "title": c.get("title")}
+                            for c in (plan.get("card_operations") or [])
+                            if isinstance(c, dict)
+                        ],
+                        "episode": (plan.get("episode") or {}).get("create", False),
+                        "updates_index_md": bool(plan.get("updated_index_md")),
+                    },
+                    "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                }
+
+            # -------- Stage 4: Safety Guard + Apply + Archive + Push + Reindex --------
+            updated_files: List[str] = []
+            warnings: List[str] = []
+
+            for op in (plan.get("card_operations") or [])[:10]:
+                if not isinstance(op, dict):
+                    continue
+                cat = str(op.get("category") or "").strip().lower()
+                slug = _safe_slug(str(op.get("slug") or ""))
+                title = str(op.get("title") or slug).strip()
+                content = redact_text(str(op.get("content") or "").strip())
+                if cat not in ALLOWED_CATEGORIES or not slug or len(content) < 20:
+                    warnings.append(f"skipped_invalid_card:{cat}/{slug}")
+                    continue
+                status = str(op.get("status") or "exploring").strip().lower()
+                if status not in ALLOWED_STATUSES:
+                    status = "exploring"
+                scope = str(op.get("scope") or "global").strip().lower()
+                superseded = op.get("superseded_by")
+                sup_yaml = f'"{_safe_slug(str(superseded))}"' if superseded else "null"
+                tags = [str(t).strip() for t in (op.get("tags") or []) if str(t).strip()][:10]
+                related = [_safe_slug(str(r).strip("[]")) for r in (op.get("related") or []) if _safe_slug(str(r).strip("[]"))][:10]
+
+                rel_path = f"wiki/{cat}/{slug}.md"
+                target = self.repo_dir / rel_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                valid_from = self._read_existing_valid_from(target, today)
+
+                tags_yaml = ", ".join(tags)
+                rel_yaml = ", ".join(f'"[[{r}]]"' for r in related)
+                md = (
+                    f"---\n"
+                    f"title: {title}\n"
+                    f"status: {status}\n"
+                    f"scope: {scope}\n"
+                    f"updated: {today}\n"
+                    f"valid_from: {valid_from}\n"
+                    f"superseded_by: {sup_yaml}\n"
+                    f"tags: [{tags_yaml}]\n"
+                    f"related: [{rel_yaml}]\n"
+                    f"---\n\n"
+                    f"{content}\n"
+                )
+                with open(target, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(md)
+                updated_files.append(rel_path)
+
+            ep = plan.get("episode") or {}
+            if isinstance(ep, dict) and ep.get("create"):
+                raw_ep_slug = _safe_slug(str(ep.get("slug") or "session-summary"))
+                ep_slug = DATE_PREFIX_RE.sub("", raw_ep_slug) or "session-summary"
+                ep_title = str(ep.get("title") or ep_slug).strip()
+                ep_body = redact_text(str(ep.get("content") or "").strip())
+                if len(ep_body) >= 20:
+                    ep_rel = f"episodes/{today}-{ep_slug}.md"
+                    ep_target = self.repo_dir / ep_rel
+                    ep_target.parent.mkdir(parents=True, exist_ok=True)
+                    ep_md = (
+                        f"---\n"
+                        f"title: {ep_title}\n"
+                        f"status: active\n"
+                        f"scope: global\n"
+                        f"updated: {today}\n"
+                        f"valid_from: {today}\n"
+                        f"superseded_by: null\n"
+                        f"tags: [episode, dream]\n"
+                        f"related: []\n"
+                        f"---\n\n"
+                        f"{ep_body}\n"
+                    )
+                    with open(ep_target, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(ep_md)
+                    updated_files.append(ep_rel)
+
+            new_idx = plan.get("updated_index_md")
+            if isinstance(new_idx, str) and new_idx.strip():
+                clean_idx = redact_text(new_idx.strip()) + "\n"
+                line_count = len(clean_idx.splitlines())
+                if 10 <= line_count <= 160 and len(clean_idx) >= int(len(l0_index) * 0.4):
+                    with open(self.repo_dir / "index.md", "w", encoding="utf-8", newline="\n") as f:
+                        f.write(clean_idx)
+                    updated_files.append("index.md")
+                else:
+                    warnings.append(f"rejected_index_md_guard(lines={line_count},len={len(clean_idx)})")
+
+            self._archive_batch(files, items, today)
+            summary = str(plan.get("summary") or f"Consolidated {len(files)} turns").strip()
+            self._append_log(today, "dream", f"{summary} ({len(files)} turns -> {', '.join(updated_files) or 'no card diff'})")
+
+            reindex_info = self.index.rebuild(with_embeddings=True)
+            git_info = self.git_sync_fn(f"dream: {summary[:72]}")
+            self._record_run("ok", summary, len(files), updated_files, git_info.get("commit", ""))
+
+            return {
+                "status": "ok",
+                "summary": summary,
+                "processed_count": len(files),
+                "updated_files": updated_files,
+                "warnings": warnings,
+                "reindex": reindex_info,
+                "git": git_info,
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            }
+        except Exception as e:
+            state = self.load_state()
+            state["last_status"] = "error"
+            state["last_error"] = str(e)
+            state["last_run_at"] = _now_local().isoformat(timespec="seconds")
+            self._save_state(state)
+            return {
+                "status": "error",
+                "error": str(e),
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            }
+        finally:
+            self._lock.release()
+
+    def _archive_batch(self, files: List[Path], items: List[Dict[str, Any]], today: str) -> None:
+        ym = today[:7]
+        raw_dir = self.repo_dir / "raw" / ym
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        raw_jsonl = raw_dir / f"{today}.jsonl"
+        with open(raw_jsonl, "a", encoding="utf-8", newline="\n") as out:
+            for it in items:
+                clean = {k: v for k, v in it.items() if not k.startswith("_")}
+                out.write(json.dumps(clean, ensure_ascii=False) + "\n")
+        for f in files:
+            try:
+                shutil.move(str(f), str(self.archive_dir / f.name))
+            except Exception:
+                pass
+
+    def _append_log(self, today: str, action: str, detail: str) -> None:
+        log_file = self.repo_dir / "log.md"
+        entry = f"\n## [{today}] {action} | {detail}\n"
+        with open(log_file, "a", encoding="utf-8", newline="\n") as f:
+            f.write(entry)
+
+    def _record_run(self, status: str, summary: str, count: int, updated_files: List[str], commit: str) -> None:
+        state = self.load_state()
+        now = _now_local()
+        state.update(
+            {
+                "last_run_at": now.isoformat(timespec="seconds"),
+                "last_run_date": now.date().isoformat(),
+                "last_status": status,
+                "last_summary": summary,
+                "last_error": "",
+                "last_processed_count": count,
+                "last_updated_files": updated_files,
+                "last_commit": commit,
+                "total_runs": int(state.get("total_runs", 0)) + 1,
+            }
+        )
+        self._save_state(state)
+
+    def start_scheduler(self) -> None:
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            return
+
+        def _loop():
+            while not self._stop_event.wait(300):
+                try:
+                    cfg = self._cfg()
+                    if not cfg["enabled"] or not cfg["api_key"]:
+                        continue
+                    pending_count = len(list(self.pending_dir.glob("*.json")))
+                    if pending_count == 0:
+                        continue
+
+                    state = self.load_state()
+                    now = _now_local()
+                    today = now.date().isoformat()
+
+                    if now.hour == cfg["schedule_hour"] and state.get("last_run_date") != today:
+                        self.run_dream(dry_run=False)
+                        continue
+
+                    if pending_count >= cfg["auto_min_items"]:
+                        last_at = state.get("last_run_at")
+                        allow = True
+                        if last_at:
+                            try:
+                                elapsed_min = (now - datetime.datetime.fromisoformat(last_at)).total_seconds() / 60.0
+                                allow = elapsed_min >= cfg["cooldown_minutes"]
+                            except Exception:
+                                allow = True
+                        if allow:
+                            self.run_dream(dry_run=False)
+                except Exception:
+                    pass
+
+        self._scheduler_thread = threading.Thread(target=_loop, daemon=True, name="dream-scheduler")
+        self._scheduler_thread.start()

@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "memory-hub": {
+      "url": "https://memory.example.com/mcp"
+    }
+  }
+}
