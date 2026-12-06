@@ -11,7 +11,7 @@ This document captures real engineering lessons learned while building and valid
 - **Fix**: `indexer.py` splits every Markdown body on `## ` H2 headings (plus a title+tags+snippet lead chunk) and computes **max-pooling** across chunks per card. Sub-topic recall jumped dramatically while keeping query latency at **6–11 ms** on a 4-core CPU.
 
 ### Lesson 2: Calibration Threshold `0.42 -> 0.52` Matters for Comfort
-- **Symptom**: At `min_score = 0.42`, procedural prompts like *"Start both 1 and 2, then tell me how to set the API key"* weakly matched general project cards (`score ~0.46`), injecting unnecessary context.
+- **Symptom**: At `min_score = 0.42`, short procedural prompts (e.g., *"Go ahead with both options and show me the config command"*) weakly matched general project cards (`score ~0.46`), injecting unnecessary context.
 - **Fix**: Raising the default threshold to **`0.52`** cleanly silences procedural/workflow turns while preserving strong conceptual hits (`0.64–0.92`). Keep `min_score` configurable in `~/.memory-hub.json` so you can nudge it up or down (`0.50–0.58`) as your wiki grows.
 
 ### Lesson 3: Bypass OS HTTP Proxies on Local Hook Calls
@@ -79,9 +79,9 @@ Because the Markdown Git repo is the sole Source of Truth:
 
 ---
 
-## 4. Phase 4 Playbook: Importing Legacy Cloud Chat Histories
+## 4. Migrating Legacy Cloud Chat Histories
 
-To migrate months of past ChatGPT / Codex brainstorming into your local brain without overwhelming the Dream Worker in a single prompt:
+To migrate months of past ChatGPT or Codex brainstorming into a fresh local wiki without overwhelming the Dream Worker in a single prompt:
 
 1. Export your account archive (`conversations.json`) from your cloud provider.
 2. Filter to high-value brainstorming/architecture threads (skip one-off translation or trivial Q&A threads).

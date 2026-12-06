@@ -1,11 +1,11 @@
-# 04 · New Computer Quickstart (3-Minute Brain Re-Attach)
+# 04 · Workstation Onboarding & Multi-Machine Setup
 
-When you set up a new laptop, desktop, or WSL environment, **your entire personal brain already lives on your Memory Hub server**. You do not need to copy databases, re-download embedding models, or migrate chat histories. You only need to install the ultra-thin adapters so your local harnesses point to your server.
+Once the Memory Hub server is deployed (see [03 · Server Deployment Guide](03-server-deployment.md)), attaching any laptop, desktop, fresh OS installation, or WSL environment takes less than three minutes. Workstations remain completely stateless—no local databases, embedding models, or sync engines are required.
 
-## Prerequisites on the New Machine
+## Prerequisites
 
-- **Network**: Connected to your home LAN or Tailscale tailnet (verify `curl -fsS https://memory.example.com/health` or `http://<SERVER_IP>:8788/health` returns `"status": "ok"`).
-- **Python 3.10+** (standard library only — zero `pip install` needed on the client!).
+- **Server Ready**: A running Memory Hub instance reachable over your private LAN or Tailscale/WireGuard tailnet (`curl -fsS https://memory.example.com/health` or `http://<SERVER_IP>:8788/health` returns `"status": "ok"`).
+- **Python 3.10+** (standard library only — zero `pip install` needed on the client).
 - One or more supported harnesses installed:
   - **Antigravity (AGY)**
   - **Pi Agents** (`@earendil-works/pi-coding-agent`)
@@ -18,7 +18,7 @@ When you set up a new laptop, desktop, or WSL environment, **your entire persona
 ### Windows (PowerShell)
 
 ```powershell
-git clone <YOUR_GIT_REPO_URL>/personal-memory-hub.git
+git clone https://github.com/<your-org>/personal-memory-hub.git
 cd personal-memory-hub
 
 # Attach all three harnesses (safe JSON/TOML merge; never clobbers existing entries)
@@ -31,7 +31,7 @@ cd personal-memory-hub
 ### Linux / macOS / WSL (Bash)
 
 ```bash
-git clone <YOUR_GIT_REPO_URL>/personal-memory-hub.git
+git clone https://github.com/<your-org>/personal-memory-hub.git
 cd personal-memory-hub
 
 bash ./client/install.sh \

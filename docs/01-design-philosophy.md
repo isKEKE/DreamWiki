@@ -38,9 +38,9 @@ Beyond content mismatch, existing mechanisms hit **three structural bottlenecks*
 
 ## 3. Architectural Synthesis: Five Theoretical Layers -> Four Practical Parts
 
-To escape vendor lock-in while reproducing—and improving upon—implicit global memory, we synthesized ideas from five leading 2025–2026 agent memory paradigms:
+To escape vendor lock-in while reproducing—and improving upon—implicit global memory, Personal Memory Hub synthesizes ideas from five leading 2025–2026 agent memory paradigms:
 
-| Paradigm / Project | Idea Adopted | What We Intentionally Avoided |
+| Paradigm / Project | Idea Adopted | Trade-Offs Avoided |
 | :--- | :--- | :--- |
 | **Karpathy LLM Wiki** | Immutable `raw/` archive + LLM-compiled `wiki/` + `index.md` + `log.md` + `SCHEMA.md` in plain Markdown | Pure grep-only search (weak on cross-lingual semantic analogy) |
 | **OpenViking (L0/L1/L2)** | Progressive disclosure: compact L0 worldview index -> L1 topical cards -> L2 full episodes/raw logs | Heavy dedicated virtual-FS server stack for a single-user setup |
