@@ -31,6 +31,37 @@ def _now_local() -> datetime.datetime:
     return datetime.datetime.now()
 
 
+def _parse_hours(raw: str, default: List[int]) -> List[int]:
+    out: List[int] = []
+    for part in (raw or "").split(","):
+        s = part.strip()
+        if s.isdigit():
+            h = int(s)
+            if 0 <= h <= 23 and h not in out:
+                out.append(h)
+    return out or default
+
+
+def _is_in_peak_window(now: datetime.datetime, windows_raw: str) -> bool:
+    """Weekends (Sat/Sun) are always off-peak; Mon-Fri check HH:MM-HH:MM windows."""
+    if now.weekday() >= 5:
+        return False
+    cur_min = now.hour * 60 + now.minute
+    for seg in (windows_raw or "").split(","):
+        seg = seg.strip()
+        if "-" not in seg:
+            continue
+        try:
+            start_s, end_s = seg.split("-", 1)
+            sh, sm = [int(x) for x in start_s.strip().split(":")]
+            eh, em = [int(x) for x in end_s.strip().split(":")]
+            if (sh * 60 + sm) <= cur_min < (eh * 60 + em):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _today_str() -> str:
     return _now_local().date().isoformat()
 
@@ -84,12 +115,18 @@ class DreamWorker:
         self._scheduler_thread: Optional[threading.Thread] = None
 
     def _cfg(self) -> Dict[str, Any]:
+        legacy_hour = os.environ.get("DREAM_SCHEDULE_HOUR", "0")
         return {
             "enabled": os.environ.get("DREAM_ENABLED", "true").lower() in ("1", "true", "yes", "on"),
             "api_base": os.environ.get("DREAM_API_BASE", "https://api.deepseek.com/v1").rstrip("/"),
             "model": os.environ.get("DREAM_MODEL", "deepseek-flash").strip(),
             "api_key": os.environ.get("DREAM_API_KEY", "").strip(),
-            "schedule_hour": int(os.environ.get("DREAM_SCHEDULE_HOUR", "3")),
+            "weekday_hours": _parse_hours(os.environ.get("DREAM_WEEKDAY_HOURS", legacy_hour), [0]),
+            "weekday_allow_auto_batch": os.environ.get("DREAM_WEEKDAY_ALLOW_AUTO_BATCH", "false").lower() in ("1", "true", "yes", "on"),
+            "peak_windows": os.environ.get("DREAM_PEAK_WINDOWS", "09:00-12:00,14:00-18:00").strip(),
+            "weekend_interval_minutes": int(os.environ.get("DREAM_WEEKEND_INTERVAL_MINUTES", "120")),
+            "weekend_auto_min_items": int(os.environ.get("DREAM_WEEKEND_AUTO_MIN_ITEMS", "6")),
+            "weekend_cooldown_minutes": int(os.environ.get("DREAM_WEEKEND_COOLDOWN_MINUTES", "90")),
             "auto_min_items": int(os.environ.get("DREAM_AUTO_MIN_ITEMS", "20")),
             "cooldown_minutes": int(os.environ.get("DREAM_COOLDOWN_MINUTES", "180")),
             "max_batch_items": int(os.environ.get("DREAM_MAX_BATCH_ITEMS", "30")),
@@ -121,6 +158,8 @@ class DreamWorker:
 
     def status(self) -> Dict[str, Any]:
         cfg = self._cfg()
+        now = _now_local()
+        in_peak = _is_in_peak_window(now, cfg["peak_windows"])
         pending = sorted(self.pending_dir.glob("*.json"))
         archived = list(self.archive_dir.glob("*.json"))
         return {
@@ -129,9 +168,18 @@ class DreamWorker:
                 "api_base": cfg["api_base"],
                 "model": cfg["model"],
                 "api_key_configured": bool(cfg["api_key"]),
-                "schedule_hour": cfg["schedule_hour"],
-                "auto_min_items": cfg["auto_min_items"],
-                "cooldown_minutes": cfg["cooldown_minutes"],
+                "weekday_hours": cfg["weekday_hours"],
+                "weekday_allow_auto_batch": cfg["weekday_allow_auto_batch"],
+                "peak_windows": cfg["peak_windows"],
+                "weekend_interval_minutes": cfg["weekend_interval_minutes"],
+                "weekend_auto_min_items": cfg["weekend_auto_min_items"],
+                "weekend_cooldown_minutes": cfg["weekend_cooldown_minutes"],
+            },
+            "window": {
+                "local_time": now.isoformat(timespec="seconds"),
+                "is_weekend": now.weekday() >= 5,
+                "in_peak_window": in_peak,
+                "off_peak_discount": not in_peak,
             },
             "pending_items": len(pending),
             "archived_items": len(archived),
@@ -562,6 +610,7 @@ class DreamWorker:
             {
                 "last_run_at": now.isoformat(timespec="seconds"),
                 "last_run_date": now.date().isoformat(),
+                "last_run_slot": f"{now.date().isoformat()}-h{now.hour}",
                 "last_status": status,
                 "last_summary": summary,
                 "last_error": "",
@@ -573,6 +622,37 @@ class DreamWorker:
         )
         self._save_state(state)
 
+    def should_auto_run(self, now: datetime.datetime, pending_count: int, state: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[bool, str]:
+        if not cfg["enabled"] or not cfg["api_key"] or pending_count <= 0:
+            return False, "idle"
+        if _is_in_peak_window(now, cfg["peak_windows"]):
+            return False, "peak_window_blocked"
+
+        today = now.date().isoformat()
+        cur_slot = f"{today}-h{now.hour}"
+        elapsed_min = float("inf")
+        last_at = state.get("last_run_at")
+        if last_at:
+            try:
+                elapsed_min = (now - datetime.datetime.fromisoformat(last_at)).total_seconds() / 60.0
+            except Exception:
+                elapsed_min = float("inf")
+
+        if now.weekday() >= 5:
+            if pending_count >= cfg["weekend_auto_min_items"] and elapsed_min >= cfg["weekend_cooldown_minutes"]:
+                return True, "weekend_batch"
+            if elapsed_min >= cfg["weekend_interval_minutes"]:
+                return True, "weekend_periodic"
+            if now.hour in cfg["weekday_hours"] and state.get("last_run_slot") != cur_slot:
+                return True, "weekend_midnight_sweep"
+            return False, "weekend_cooldown"
+
+        if now.hour in cfg["weekday_hours"] and state.get("last_run_slot") != cur_slot:
+            return True, "weekday_scheduled"
+        if cfg["weekday_allow_auto_batch"] and pending_count >= cfg["auto_min_items"] and elapsed_min >= cfg["cooldown_minutes"]:
+            return True, "weekday_offpeak_batch"
+        return False, "weekday_waiting_offpeak"
+
     def start_scheduler(self) -> None:
         if self._scheduler_thread and self._scheduler_thread.is_alive():
             return
@@ -581,31 +661,21 @@ class DreamWorker:
             while not self._stop_event.wait(300):
                 try:
                     cfg = self._cfg()
-                    if not cfg["enabled"] or not cfg["api_key"]:
-                        continue
                     pending_count = len(list(self.pending_dir.glob("*.json")))
-                    if pending_count == 0:
-                        continue
-
                     state = self.load_state()
                     now = _now_local()
-                    today = now.date().isoformat()
-
-                    if now.hour == cfg["schedule_hour"] and state.get("last_run_date") != today:
-                        self.run_dream(dry_run=False)
+                    should_run, reason = self.should_auto_run(now, pending_count, state, cfg)
+                    if not should_run:
                         continue
-
-                    if pending_count >= cfg["auto_min_items"]:
-                        last_at = state.get("last_run_at")
-                        allow = True
-                        if last_at:
-                            try:
-                                elapsed_min = (now - datetime.datetime.fromisoformat(last_at)).total_seconds() / 60.0
-                                allow = elapsed_min >= cfg["cooldown_minutes"]
-                            except Exception:
-                                allow = True
-                        if allow:
-                            self.run_dream(dry_run=False)
+                    max_rounds = 3 if reason in ("weekday_scheduled", "weekend_midnight_sweep") else 1
+                    for _ in range(max_rounds):
+                        res = self.run_dream(dry_run=False)
+                        if res.get("status") not in ("ok", "skipped_noise"):
+                            break
+                        if len(list(self.pending_dir.glob("*.json"))) == 0:
+                            break
+                        if _is_in_peak_window(_now_local(), cfg["peak_windows"]):
+                            break
                 except Exception:
                     pass
 

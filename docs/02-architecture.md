@@ -159,10 +159,10 @@ flowchart TD
     G3 --> G4["Archive raw JSONL -> Update log.md -> Rebuild Index -> Git Commit & Push"]
 ```
 
-### Trigger Conditions
-- **Daily Schedule**: Runs once per day at `DREAM_SCHEDULE_HOUR` (default `03:00` local container timezone, e.g., `Asia/Shanghai`) if `pending >= 1`.
-- **Accumulation Trigger**: Runs automatically when `pending >= DREAM_AUTO_MIN_ITEMS` (default `20`) and at least `DREAM_COOLDOWN_MINUTES` (default `180`) have elapsed since the previous run.
-- **Manual / On-Demand**: `POST /dream/trigger` (supports `?dry_run=true`) or via the MCP tool `memory_dream`.
+### Trigger Conditions (Cost-Aware Off-Peak & Weekend Scheduler)
+- **Weekdays (Mon–Fri, Off-Peak Only)**: Strictly blocks automated runs during configured peak windows (`DREAM_PEAK_WINDOWS`, default `09:00-12:00,14:00-18:00` local time) and runs a midnight consolidation sweep at `DREAM_WEEKDAY_HOURS` (default `00:00`), draining up to 3 batches of 30 turns.
+- **Weekends (Sat–Sun, All-Day Off-Peak)**: Runs at higher frequency—automatically triggering whenever `pending >= 6` (after a `90`-minute cooldown) or periodically every `120` minutes while pending items exist, plus a midnight sweep.
+- **Manual / On-Demand**: `POST /dream/trigger` (supports `?dry_run=true`) or via the MCP tool `memory_dream` (always runs immediately regardless of time window).
 
 ### Atomicity & Failure Safety
 - If the LLM API errors, times out, or produces invalid JSON, **no files are modified and pending inbox items remain untouched** for the next retry.

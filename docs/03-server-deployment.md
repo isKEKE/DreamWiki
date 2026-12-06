@@ -80,10 +80,13 @@ DREAM_API_BASE=https://api.deepseek.com/v1
 DREAM_MODEL=deepseek-flash
 DREAM_API_KEY=<YOUR_API_KEY>
 
-# Scheduler settings (container TZ defaults to Asia/Shanghai; override in Compose)
-DREAM_SCHEDULE_HOUR=3
-DREAM_AUTO_MIN_ITEMS=20
-DREAM_COOLDOWN_MINUTES=180
+# Cost-aware off-peak / weekend schedule (container TZ defaults to Asia/Shanghai; override in Compose)
+DREAM_WEEKDAY_HOURS=0
+DREAM_WEEKDAY_ALLOW_AUTO_BATCH=false
+DREAM_PEAK_WINDOWS=09:00-12:00,14:00-18:00
+DREAM_WEEKEND_INTERVAL_MINUTES=120
+DREAM_WEEKEND_AUTO_MIN_ITEMS=6
+DREAM_WEEKEND_COOLDOWN_MINUTES=90
 DREAM_MAX_BATCH_ITEMS=30
 ```
 
