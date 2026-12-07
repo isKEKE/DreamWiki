@@ -26,8 +26,19 @@ valid_from: 2026-01-01
 superseded_by: null    # Target card slug if deprecated
 tags: [tag1, tag2]
 related: ["[[other-card]]"]
+relations:
+  - { to: other-card, type: implements }  # depends_on | implements | governs | evolves_from | supersedes | inspires | relates_to
 ---
 ```
+
+### 2.1 Micro-Ontology: 7 Action-Oriented Directed Predicates
+- `depends_on` — Infrastructure, tool, or foundational prerequisite.
+- `implements` — Concrete project or discipline realizing an abstract concept/idea.
+- `governs` — Principle, preference, or constraint shaping a downstream workflow.
+- `evolves_from` — Chronological lineage or conceptual predecessor.
+- `supersedes` — Explicitly replaces or invalidates an earlier decision/approach.
+- `inspires` — Cross-domain analogy or creative transfer.
+- `relates_to` — Default fallback for untyped `[[wikilink]]` references.
 
 ## 3. Consolidation Rules (Dream Worker)
 1. **Absolute Dates**: Convert relative dates ("today", "yesterday", "last week") to `YYYY-MM-DD`.

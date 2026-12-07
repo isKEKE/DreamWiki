@@ -16,7 +16,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY indexer.py dream_worker.py server.py ./
+COPY indexer.py connectors.py dream_worker.py server.py ./
+COPY static ./static
 
 EXPOSE 8788
 CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8788"]

@@ -41,8 +41,10 @@
 
 ## 核心特性
 
-- **本地主权与极致可移植**：所有记忆卡片均为兼容 Obsidian 的标准 Markdown，携带双时序 YAML Frontmatter（`valid_from`、`updated`、`superseded_by`）与 `[[wikilinks]]` 双向链接。
-- **纯 CPU 约 10 ms 中英双语混合召回**：融合中英双模 SQLite FTS5（ASCII 词元 + 中文 2/3-gram）、段落级多语言 ONNX 向量（`paraphrase-multilingual-MiniLM-L12-v2`）与 1-hop 双向链接图谱扩散，无需 GPU 即可在轻量主机流畅运行。
+- **本地主权与轻量微本体**：所有记忆卡片均为兼容 Obsidian 的标准 Markdown，携带双时序 YAML Frontmatter（`valid_from`、`updated`、`superseded_by`）、`[[wikilinks]]` 以及 **7 种动作语义有向谓词边**（`depends_on`、`implements`、`governs`、`evolves_from`、`supersedes`、`inspires`、`relates_to`）。
+- **纯 CPU ~10–20 ms 双语混合 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5、段落级多语言 ONNX 向量（`paraphrase-multilingual-MiniLM-L12-v2`）与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），输出可解释跨卡片路径，无需图数据库或 GPU。
+- **暗色光学玻璃交互式知识星图 UI**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`），支持实时输入查询触发 PPR 多跳光点粒子脉冲、按分类与谓词边一键过滤、右侧滑出 Markdown 与 2-Hop 关系检查器、Quick-Clip 速记与 Dream 控制台。
+- **内置轻量连接器**：同容器内置 Gitea 仓库增量同步（`/connectors/gitea/sync`）与网页/灵感 Quick-Clip（`/connectors/clip` + `memory_clip` MCP 工具）。
 - **Push + Pull 双通道接入**：
   - **Push 隐式通道（Hooks / Extension）**：会话启动注入精炼的 L0 认知底图；提问前经静音门控与分数阈值过滤后静默注入高相关软线索；回合结束异步脱敏采集入队。
   - **Pull 主动通道（Streamable HTTP MCP）**：原生 `/mcp` 端点支持按需深读全文、图谱遍历、即时写入与手动触发整理。
@@ -62,8 +64,8 @@ flowchart LR
     end
 
     subgraph HUB["自托管 Memory Hub（单 Docker 容器 · :8788）"]
-        API["FastAPI 服务 + 原生 MCP (/mcp)<br/>REST 召回/采集 + 状态仪表盘"]
-        IDX["可重建混合索引（~6-15ms）<br/>双语 FTS5 · 段落 ONNX · 1-Hop 图谱"]
+        API["FastAPI 服务 + 原生 MCP (/mcp)<br/>REST 召回/采集 + 交互星图 UI + 连接器"]
+        IDX["可重建混合索引（~10-20ms）<br/>双语 FTS5 · 段落 ONNX · 有向 numpy PPR"]
         WIKI["规范 Markdown Wiki（Git 真相源）<br/>L0 index.md · L1 wiki/ · L2 episodes/ · raw/"]
         DREAM["Dream Worker（四阶段睡眠整理）<br/>分诊 · 增量合并 · 安全护栏 · Git Push"]
         GIT["私有 Git 服务<br/>(Gitea / GitHub / GitLab)"]
@@ -84,7 +86,7 @@ flowchart LR
 | 组件 | 职责 | 技术实现 |
 | :--- | :--- | :--- |
 | **1. 规范 Wiki 仓库** | 永久持久化、人类可读可编辑的真相源 | 私有 Git 仓库（`index.md`、`wiki/`、`episodes/`、`raw/`、`SCHEMA.md`） |
-| **2. 衍生混合索引** | 随时可删可重建的毫秒级检索引擎 | SQLite FTS5 + `fastembed` ONNX（`multilingual-MiniLM-L12-v2`）+ `[[wikilink]]` 邻接图 |
+| **2. 混合 + PPR 索引** | 随时可删可重建的毫秒级多跳引擎 | SQLite FTS5 + `fastembed` ONNX（`multilingual-MiniLM-L12-v2`）+ 7 谓词 `numpy` PPR 图谱 |
 | **3. Dream Worker** | 零摩擦异步蒸馏、合并与防腐烂引擎 | 4 阶段睡眠整理流水线 + 硬校验护栏 + 自动 Git 提交推送 |
 | **4. 跨端薄适配器** | 跨 Harness 的隐式推送与主动深挖桥梁 | 仅依赖标准库的 Python Hook（`mem_hook.py`）+ Pi TypeScript 扩展 + `/mcp` |
 
@@ -150,16 +152,17 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 
 ## MCP 工具列表
 
-服务端在 `POST /mcp` 原生实现了 MCP Streamable HTTP（`2025-03-26`）协议，提供 6 个核心工具：
+服务端在 `POST /mcp` 原生实现了 MCP Streamable HTTP（`2025-03-26`）协议，提供 7 个核心工具：
 
 | 工具名 | 功能说明 |
 | :--- | :--- |
 | `memory_index` | 读取精炼的 L0 全局认知底图（`index.md`）。 |
-| `memory_search` | 执行混合语义 + 关键词 + 1-hop 图谱检索。 |
-| `memory_read` | 按 `slug` 或路径读取完整 Markdown 卡片正文及入链/出链。 |
-| `memory_graph` | 查看单张卡片的双向链接邻域，或列出完整知识图谱。 |
-| `memory_write` | 新建或更新一张 Wiki 卡片，自动写 `log.md`、刷索引并推送 Git。 |
-| `memory_dream` | 查看 Dream Worker 状态、测试 LLM 连通性、预览（`dry_run`）或立即触发整理。 |
+| `memory_search` | 执行混合语义 + 关键词 + 加权有向 `numpy` PPR 多跳检索。 |
+| `memory_read` | 按 `slug` 或路径读取完整 Markdown 卡片正文及有向出边/入边。 |
+| `memory_graph` | 查看单张卡片的有向谓词关系与 2-Hop PPR 邻域，或获取全图统计。 |
+| `memory_write` | 新建或更新一张 Wiki 卡片（支持有向 `relations`），自动写 `log.md`、刷索引并推送 Git。 |
+| `memory_dream` | 查看 Dream Worker 状态、测试 LLM 连通性、预览（`dry_run`）、触发整理或同步 Gitea（`gitea_sync`）。 |
+| `memory_clip` | 快速剪藏网页 URL（自动抓取可读正文）、摘录或灵感批注写入 Inbox。 |
 
 ---
 
@@ -179,9 +182,11 @@ personal-memory-hub/
 ├── server/
 │   ├── Dockerfile                      # 单容器 Python 3.12 镜像定义
 │   ├── requirements.txt
-│   ├── indexer.py                      # 双语 FTS5 + 段落 ONNX + 1-hop 图谱 + 静音门控
-│   ├── dream_worker.py                 # 四阶段离线睡眠整理器 + 定时调度
-│   ├── server.py                       # FastAPI REST 接口 + Streamable HTTP MCP + 状态首页
+│   ├── indexer.py                      # 双语 FTS5 + 段落 ONNX + 7 谓词 numpy PPR + 静音门控
+│   ├── connectors.py                   # 轻量 Gitea 增量同步与网页/灵感 Quick-Clip 连接器
+│   ├── dream_worker.py                 # 四阶段离线睡眠整理器 + 有向谓词输出 + 峰谷半价调度
+│   ├── server.py                       # FastAPI REST 接口 + Streamable HTTP MCP + 连接器 + 星图入口
+│   ├── static/index.html               # 零 CDN 60fps 暗色光学玻璃交互式知识星图前端
 │   ├── docker-compose.example.yaml     # 参数化 Compose 模板
 │   └── .env.example                    # 参数化环境变量模板
 ├── wiki-template/                      # 私有个人记忆仓初始化模板

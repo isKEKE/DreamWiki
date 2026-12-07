@@ -1,11 +1,3 @@
-"""4-stage asynchronous sleep-time consolidation engine ("Dream Worker").
-
-Reads captured conversation turns from inbox/pending/, triages noise vs. signal,
-loads referenced existing cards to preserve history, merges updates cleanly into
-the Markdown wiki with strict safety guards, archives raw logs, commits/pushes
-to Git, and rebuilds the derived search index.
-"""
-
 import datetime
 import json
 import os
@@ -19,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import httpx
 import yaml
 
-from indexer import FRONTMATTER_RE, MemoryIndex, redact_text
+from indexer import FRONTMATTER_RE, PREDICATES, MemoryIndex, redact_text
 
 ALLOWED_CATEGORIES = {"profile", "ideas", "concepts", "projects", "decisions"}
 ALLOWED_STATUSES = {"idea", "exploring", "validated", "spun-off", "active", "abandoned"}
@@ -75,12 +67,13 @@ def _extract_json_obj(text: str) -> Dict[str, Any]:
     if raw.startswith("```"):
         raw = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", raw)
         raw = re.sub(r"\s*```$", "", raw)
-    try:
-        parsed = json.loads(raw, strict=False)
-        if isinstance(parsed, dict):
-            return parsed
-    except Exception:
-        pass
+    for candidate in (raw,):
+        try:
+            parsed = json.loads(candidate, strict=False)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
     m = JSON_BLOCK_RE.search(raw)
     if m:
         try:
@@ -131,6 +124,7 @@ class DreamWorker:
             "cooldown_minutes": int(os.environ.get("DREAM_COOLDOWN_MINUTES", "180")),
             "max_batch_items": int(os.environ.get("DREAM_MAX_BATCH_ITEMS", "30")),
             "output_language": os.environ.get("DREAM_OUTPUT_LANGUAGE", "English").strip(),
+            "owner_name": os.environ.get("MEMORY_OWNER_NAME", "user").strip(),
         }
 
     def load_state(self) -> Dict[str, Any]:
@@ -187,7 +181,7 @@ class DreamWorker:
             "state": self.load_state(),
         }
 
-    def _call_llm_json(self, system_prompt: str, user_prompt: str, max_tokens: int = 8192) -> Dict[str, Any]:
+    def _call_llm_json(self, system_prompt: str, user_prompt: str, max_tokens: int = 4096) -> Dict[str, Any]:
         cfg = self._cfg()
         if not cfg["api_key"]:
             raise RuntimeError("DREAM_API_KEY is not configured in .env")
@@ -235,7 +229,7 @@ class DreamWorker:
                 "reason": "missing_api_key",
                 "model": cfg["model"],
                 "api_base": cfg["api_base"],
-                "hint": "Set DREAM_API_KEY in .env and restart the memory-hub container.",
+                "hint": "Set DREAM_API_KEY in .env and restart memory-hub container.",
             }
         t0 = time.perf_counter()
         try:
@@ -301,19 +295,29 @@ class DreamWorker:
 
         return files, items, "".join(parts).strip()
 
-    def _read_existing_valid_from(self, target: Path, default_today: str) -> str:
+    def _read_existing_meta(self, target: Path, default_today: str) -> Tuple[str, Dict[str, str]]:
+        """Preserve existing valid_from and typed relations when updating an existing card."""
+        valid_from = default_today
+        existing_rels: Dict[str, str] = {}
         if not target.exists():
-            return default_today
+            return valid_from, existing_rels
         try:
             raw = target.read_text(encoding="utf-8")
             m = FRONTMATTER_RE.match(raw)
             if m:
                 parsed = yaml.safe_load(m.group(1))
-                if isinstance(parsed, dict) and parsed.get("valid_from"):
-                    return str(parsed["valid_from"])
+                if isinstance(parsed, dict):
+                    if parsed.get("valid_from"):
+                        valid_from = str(parsed["valid_from"])
+                    for rel in parsed.get("relations") or []:
+                        if isinstance(rel, dict) and rel.get("to"):
+                            to_s = _safe_slug(str(rel["to"]))
+                            tp = str(rel.get("type") or "relates_to").strip().lower()
+                            if to_s and tp in PREDICATES:
+                                existing_rels[to_s] = tp
         except Exception:
             pass
-        return default_today
+        return valid_from, existing_rels
 
     def run_dream(self, dry_run: bool = False, max_items: Optional[int] = None) -> Dict[str, Any]:
         cfg = self._cfg()
@@ -336,7 +340,7 @@ class DreamWorker:
                     "pending_items_in_batch": len(files),
                     "preview_chars": len(transcript_text),
                     "harnesses": sorted({str(it.get("harness", "")) for it in items}),
-                    "message": "Set DREAM_API_KEY in .env to activate automated consolidation.",
+                    "message": "Set DREAM_API_KEY in .env to activate DeepSeek consolidation.",
                 }
 
             today = _today_str()
@@ -349,8 +353,8 @@ class DreamWorker:
 
             # -------- Stage 2: Triage & Gather Signal --------
             triage_sys = (
-                "You are the Sleep-Time Memory Triage engine for a personal Local-First Wiki.\n"
-                "Analyze recent cross-harness conversation turns and decide:\n"
+                "You are the Sleep-Time Memory Triage engine for the user's personal Local-First Wiki.\n"
+                "Analyze recent cross-harness conversation turns (or connector syncs/clips) and decide:\n"
                 "1. Whether they contain durable personal value (new ideas, evolving concepts, architecture/design decisions, "
                 "personal preferences/corrections, project milestones, mental models). Pure one-off bug fixes, shell checks, "
                 "or trivial confirmations are noise.\n"
@@ -403,20 +407,20 @@ class DreamWorker:
             schema_text = ""
             schema_file = self.repo_dir / "SCHEMA.md"
             if schema_file.exists():
-                schema_text = schema_file.read_text(encoding="utf-8")[:3000]
+                schema_text = schema_file.read_text(encoding="utf-8")[:3500]
 
-            out_lang = cfg["output_language"]
             consolidate_sys = (
-                "You are the Sleep-Time Dream Consolidator for a personal Local-First Memory Wiki.\n"
+                "You are the Sleep-Time Dream Consolidator for the user's personal Local-First Memory Wiki.\n"
                 "Follow SCHEMA.md strictly:\n"
-                f"- Write concise, high-density prose in {out_lang} (preserving exact technical terms).\n"
-                "- Convert all relative dates ('today', 'yesterday', 'just now') into absolute YYYY-MM-DD dates.\n"
+                f"- Write concise, high-density prose in {cfg['output_language']} (preserving exact technical terms).\n"
+                "- Convert all relative dates ('today', 'yesterday', '刚刚') into absolute YYYY-MM-DD dates.\n"
                 "- When updating an existing card, MERGE new insights into the existing content without losing prior context; "
                 "if an earlier idea was superseded, record the evolution cleanly.\n"
-                "- Use Obsidian [[slug]] wikilinks to connect related ideas/concepts/projects.\n"
-                "- NEVER include API keys, tokens, passwords, or raw noisy logs.\n"
-                "- Keep each card concise (under ~600 words/chars of high-signal bullets) and output at most 4 card_operations per batch.\n"
-                "- Keep index.md under 120 lines (only update index.md if a genuinely new active idea/project/preference was added or changed).\n"
+                "- Use Obsidian [[slug]] wikilinks AND typed `relations` using the 7 micro-ontology predicates:\n"
+                "  `depends_on`, `implements`, `governs`, `evolves_from`, `supersedes`, `inspires`, `relates_to`.\n"
+                "- NEVER include API keys, tokens, passwords, family privacy, or raw noisy logs.\n"
+                "- Keep each card concise (under ~650 words/chars) and output at most 4 card_operations per batch.\n"
+                "- Keep index.md under 135 lines (only update index.md if a genuinely new active idea/project/preference was added or changed).\n"
                 "Return ONLY valid JSON matching:\n"
                 "{\n"
                 '  "summary": "one-line summary of what was consolidated",\n'
@@ -431,10 +435,11 @@ class DreamWorker:
                 '      "superseded_by": null,\n'
                 '      "tags": ["tag1", "tag2"],\n'
                 '      "related": ["other-slug"],\n'
+                '      "relations": [{"to": "other-slug", "type": "depends_on|implements|governs|evolves_from|supersedes|inspires|relates_to"}],\n'
                 '      "content": "Complete merged Markdown body WITHOUT YAML frontmatter"\n'
                 "    }\n"
                 "  ],\n"
-                '  "episode": {"create": true|false, "slug": "short-kebab-slug-without-date", "title": "Episode Title", "content": "Markdown body"},\n'
+                '  "episode": {"create": true|false, "slug": "short-kebab-slug", "title": "Episode Title", "content": "Markdown body"},\n'
                 '  "updated_index_md": null or "complete updated index.md content"\n'
                 "}"
             )
@@ -486,15 +491,35 @@ class DreamWorker:
                 superseded = op.get("superseded_by")
                 sup_yaml = f'"{_safe_slug(str(superseded))}"' if superseded else "null"
                 tags = [str(t).strip() for t in (op.get("tags") or []) if str(t).strip()][:10]
-                related = [_safe_slug(str(r).strip("[]")) for r in (op.get("related") or []) if _safe_slug(str(r).strip("[]"))][:10]
+                related = [_safe_slug(str(r).strip("[]")) for r in (op.get("related") or []) if _safe_slug(str(r).strip("[]"))][:12]
 
                 rel_path = f"wiki/{cat}/{slug}.md"
                 target = self.repo_dir / rel_path
                 target.parent.mkdir(parents=True, exist_ok=True)
-                valid_from = self._read_existing_valid_from(target, today)
+                valid_from, merged_rels = self._read_existing_meta(target, today)
+
+                # Merge new typed relations cleanly on top of preserved relations
+                for r_item in (op.get("relations") or [])[:15]:
+                    if isinstance(r_item, dict):
+                        to_s = _safe_slug(str(r_item.get("to") or r_item.get("target") or "").strip("[]"))
+                        tp = str(r_item.get("type") or r_item.get("predicate") or "relates_to").strip().lower()
+                        if to_s and to_s != slug:
+                            merged_rels[to_s] = tp if tp in PREDICATES else "relates_to"
+                for r_s in related:
+                    if r_s != slug and r_s not in merged_rels:
+                        merged_rels[r_s] = "relates_to"
+
+                # Ensure related covers all typed targets too
+                all_related = list(dict.fromkeys(related + sorted(merged_rels.keys())))[:12]
 
                 tags_yaml = ", ".join(tags)
-                rel_yaml = ", ".join(f'"[[{r}]]"' for r in related)
+                rel_yaml = ", ".join(f'"[[{r}]]"' for r in all_related)
+                relations_block = ""
+                if merged_rels:
+                    relations_block = "relations:\n" + "\n".join(
+                        f"  - {{ to: {to_s}, type: {tp} }}" for to_s, tp in sorted(merged_rels.items())
+                    ) + "\n"
+
                 md = (
                     f"---\n"
                     f"title: {title}\n"
@@ -505,6 +530,7 @@ class DreamWorker:
                     f"superseded_by: {sup_yaml}\n"
                     f"tags: [{tags_yaml}]\n"
                     f"related: [{rel_yaml}]\n"
+                    f"{relations_block}"
                     f"---\n\n"
                     f"{content}\n"
                 )

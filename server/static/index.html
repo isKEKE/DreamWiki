@@ -1,0 +1,1658 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Personal Memory Hub · Neural Knowledge Constellation</title>
+<style>
+  :root {
+    --bg: #06090f;
+    --bg-radial: #0d1628;
+    --glass: rgba(11, 16, 28, 0.78);
+    --glass-strong: rgba(10, 15, 26, 0.90);
+    --glass-hover: rgba(24, 34, 56, 0.85);
+    --border: rgba(148, 163, 184, 0.16);
+    --border-bright: rgba(148, 163, 184, 0.30);
+    --text: #e2e8f0;
+    --text-dim: #94a3b8;
+    --text-muted: #64748b;
+    --accent: #22d3ee;
+    --accent-glow: rgba(34, 211, 238, 0.25);
+    --gold: #fbbf24;
+    --emerald: #34d399;
+    --violet: #a78bfa;
+    --coral: #fb923c;
+    --rose: #f43f5e;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 45%, var(--bg-radial) 0%, var(--bg) 72%);
+    color: var(--text); font-family: var(--sans); font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  /* Canvas Stage */
+  #stage {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    cursor: grab;
+  }
+  #stage.dragging { cursor: grabbing; }
+  #stage.pointer { cursor: pointer; }
+
+  /* Subtle background scan vignette */
+  .bg-grid {
+    position: fixed; inset: 0; pointer-events: none;
+    background-image: radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: radial-gradient(circle at 50% 50%, black 35%, transparent 90%);
+  }
+
+  /* Glass Panels */
+  .glass {
+    background: var(--glass);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  /* Top Floating HUD */
+  .topbar {
+    position: fixed; top: 14px; left: 16px; right: 16px; z-index: 30;
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 12px; border-radius: 14px;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 9px; flex-shrink: 0;
+  }
+  .brand-orb {
+    width: 26px; height: 26px; border-radius: 8px;
+    background: radial-gradient(circle at 30% 30%, #67e8f9, #0284c7 65%, #1e1b4b);
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.45);
+    display: grid; place-items: center; font-weight: 700; font-size: 12px; color: #fff;
+  }
+  .brand-title { font-weight: 700; font-size: 13.5px; letter-spacing: 0.01em; line-height: 1.15; }
+  .brand-sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-dim); display: flex; align-items: center; gap: 6px; margin-top: 1px; }
+  .dot-live { width: 6px; height: 6px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 8px var(--emerald); display: inline-block; }
+  .dot-warn { background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+
+  /* Command Search Bar */
+  .search-wrap {
+    flex: 1; max-width: 580px; margin: 0 auto; position: relative;
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(6, 10, 18, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 10px; padding: 4px 8px 4px 12px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .search-wrap:focus-within {
+    border-color: rgba(34, 211, 238, 0.55);
+    box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.12), 0 0 24px rgba(34, 211, 238, 0.14);
+  }
+  .search-wrap input {
+    flex: 1; background: transparent; border: none; outline: none;
+    color: var(--text); font-size: 13px; font-family: var(--sans);
+    padding: 5px 0;
+  }
+  .search-wrap input::placeholder { color: var(--text-muted); }
+  .kbd {
+    font-family: var(--mono); font-size: 10px; color: var(--text-muted);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+  }
+  .ppr-toggle {
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+    font-family: var(--mono); font-size: 10.5px; padding: 3px 7px; border-radius: 6px;
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    background: rgba(34, 211, 238, 0.12); color: #67e8f9;
+    transition: all 0.15s;
+  }
+  .ppr-toggle.off {
+    border-color: var(--border); background: transparent; color: var(--text-muted);
+  }
+  .btn-icon, .btn {
+    border: 1px solid var(--border); background: rgba(15, 23, 42, 0.65);
+    color: var(--text); border-radius: 8px; cursor: pointer;
+    font-family: var(--sans); font-size: 12px; padding: 6px 10px;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.15s; white-space: nowrap;
+  }
+  .btn:hover, .btn-icon:hover { background: var(--glass-hover); border-color: var(--border-bright); }
+  .btn-primary {
+    background: linear-gradient(135deg, rgba(34, 211, 238, 0.22), rgba(59, 130, 246, 0.22));
+    border-color: rgba(34, 211, 238, 0.45); color: #cffafe;
+  }
+  .btn-primary:hover { background: linear-gradient(135deg, rgba(34, 211, 238, 0.34), rgba(59, 130, 246, 0.32)); }
+  .btn-active { background: rgba(34, 211, 238, 0.18); border-color: rgba(34, 211, 238, 0.45); color: #67e8f9; }
+  .btn-sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
+  .top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .badge-count {
+    font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 99px;
+    background: rgba(251, 191, 36, 0.18); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.32);
+  }
+
+  /* Quick Recall Preset Strip */
+  .preset-bar {
+    position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 25;
+    display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; justify-content: center;
+    max-width: calc(100vw - 820px); overflow-x: auto; scrollbar-width: none; pointer-events: auto;
+  }
+  .preset-bar::-webkit-scrollbar { display: none; }
+  .preset-chip {
+    font-size: 11px; color: var(--text-dim); padding: 3px 9px; border-radius: 99px; white-space: nowrap;
+    background: rgba(11, 16, 28, 0.68); border: 1px solid var(--border);
+    backdrop-filter: blur(10px); cursor: pointer; transition: all 0.15s; flex-shrink: 0;
+  }
+  .preset-chip:hover { color: #e0f2fe; border-color: rgba(34, 211, 238, 0.45); background: rgba(14, 30, 52, 0.82); }
+
+  /* Left Recall Results Rail */
+  .recall-rail {
+    position: fixed; top: 76px; left: 16px; bottom: 16px; width: 320px; z-index: 26;
+    border-radius: 14px; display: none; flex-direction: column; overflow: hidden;
+  }
+  .recall-rail.open { display: flex; }
+  .rail-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .rail-meta { font-family: var(--mono); font-size: 11px; color: #67e8f9; }
+  .rail-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 7px; }
+  .hit-card {
+    padding: 9px 10px; border-radius: 10px; cursor: pointer;
+    background: rgba(15, 23, 42, 0.58); border: 1px solid var(--border);
+    transition: all 0.15s;
+  }
+  .hit-card:hover { background: rgba(24, 36, 58, 0.85); border-color: rgba(34, 211, 238, 0.42); transform: translateX(2px); }
+  .hit-card.seed { border-left: 3px solid var(--gold); }
+  .hit-card.hop1 { border-left: 3px solid var(--accent); }
+  .hit-card.hop2 { border-left: 3px solid var(--violet); }
+  .hit-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+  .hit-title { font-weight: 600; font-size: 12.5px; color: #f8fafc; line-height: 1.3; }
+  .hit-score { font-family: var(--mono); font-size: 11px; color: #67e8f9; flex-shrink: 0; }
+  .hit-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+  .pill {
+    font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 5px;
+    border: 1px solid var(--border); color: var(--text-dim); background: rgba(15, 23, 42, 0.65);
+  }
+  .pill-seed { border-color: rgba(251, 191, 36, 0.45); color: #fde68a; background: rgba(251, 191, 36, 0.12); }
+  .pill-hop1 { border-color: rgba(34, 211, 238, 0.45); color: #a5f3fc; background: rgba(34, 211, 238, 0.12); }
+  .pill-hop2 { border-color: rgba(167, 139, 250, 0.45); color: #ddd6fe; background: rgba(167, 139, 250, 0.14); }
+  .hit-snip { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* Right Card Inspector Drawer */
+  .inspector {
+    position: fixed; top: 76px; right: 16px; bottom: 16px; width: 440px; max-width: calc(100vw - 32px);
+    z-index: 28; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden;
+    transform: translateX(480px); opacity: 0; pointer-events: none;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s;
+  }
+  .inspector.open { transform: translateX(0); opacity: 1; pointer-events: auto; }
+  .insp-head {
+    padding: 14px 16px 12px; border-bottom: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.55);
+  }
+  .insp-top-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .insp-title { font-size: 15.5px; font-weight: 700; color: #f8fafc; line-height: 1.3; margin: 0; }
+  .insp-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; align-items: center; }
+  .insp-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .insp-body {
+    flex: 1; overflow-y: auto; padding: 14px 16px 24px; user-select: text;
+    line-height: 1.65; color: #cbd5e1;
+  }
+  .insp-section-title {
+    font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--text-muted); margin: 14px 0 7px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .rel-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .rel-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 7px;
+    background: rgba(15, 23, 42, 0.78); border: 1px solid var(--border);
+    font-size: 11.5px; color: #e2e8f0; cursor: pointer; transition: all 0.14s;
+  }
+  .rel-chip:hover { border-color: var(--border-bright); background: rgba(30, 41, 59, 0.92); transform: translateY(-1px); }
+  .rel-pred {
+    font-family: var(--mono); font-size: 9.5px; padding: 1px 4px; border-radius: 4px; font-weight: 600;
+  }
+
+  /* Markdown rendering inside Inspector */
+  .md-content h1 { display: none; }
+  .md-content h2 { font-size: 13.5px; color: #f1f5f9; margin: 16px 0 6px; padding-bottom: 4px; border-bottom: 1px solid rgba(148,163,184,0.14); }
+  .md-content h3 { font-size: 12.8px; color: #e2e8f0; margin: 12px 0 4px; }
+  .md-content p { margin: 6px 0; }
+  .md-content ul, .md-content ol { margin: 6px 0; padding-left: 18px; }
+  .md-content li { margin: 4px 0; }
+  .md-content strong { color: #f8fafc; }
+  .md-content blockquote {
+    margin: 8px 0; padding: 6px 10px; border-left: 2px solid var(--accent);
+    background: rgba(34, 211, 238, 0.06); color: #bae6fd; border-radius: 0 6px 6px 0;
+  }
+  .md-content code {
+    font-family: var(--mono); font-size: 11.5px; padding: 1px 5px; border-radius: 4px;
+    background: rgba(30, 41, 59, 0.9); color: #7dd3fc;
+  }
+  .md-content pre {
+    background: rgba(6, 10, 18, 0.85); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px; overflow-x: auto; font-size: 11.5px;
+  }
+  .md-content pre code { background: transparent; padding: 0; color: #cbd5e1; }
+  .wikilink-inline {
+    color: #67e8f9; background: rgba(34, 211, 238, 0.1); border: 1px solid rgba(34, 211, 238, 0.25);
+    padding: 0 5px; border-radius: 4px; cursor: pointer; font-family: var(--mono); font-size: 11.5px;
+    text-decoration: none; transition: all 0.14s;
+  }
+  .wikilink-inline:hover { background: rgba(34, 211, 238, 0.24); color: #fff; }
+
+  /* Inspector Tabs */
+  .insp-tabs {
+    display: flex; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--border);
+    background: rgba(8, 12, 22, 0.45);
+  }
+  .insp-tab {
+    flex: 1; text-align: center; padding: 5px 8px; border-radius: 8px; cursor: pointer;
+    font-size: 11.5px; color: var(--text-dim); border: 1px solid transparent; transition: all 0.14s;
+  }
+  .insp-tab.active {
+    color: #cffafe; background: rgba(34, 211, 238, 0.14); border-color: rgba(34, 211, 238, 0.38);
+  }
+
+  /* Bottom-Left Filter Legend */
+  .legend-panel {
+    position: fixed; left: 16px; bottom: 16px; z-index: 24;
+    padding: 8px 10px; border-radius: 12px; max-width: 520px;
+    display: flex; flex-direction: column; gap: 5px;
+    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s;
+  }
+  .legend-panel.shifted { left: 348px; max-width: calc(100vw - 835px); }
+  .legend-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .legend-label { font-family: var(--mono); font-size: 10px; color: var(--text-muted); width: 42px; flex-shrink: 0; }
+  .filter-pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 6px;
+    font-size: 11px; cursor: pointer; border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.55); color: var(--text); transition: all 0.14s;
+  }
+  .filter-pill.muted { opacity: 0.34; }
+  .filter-pill:hover { border-color: var(--border-bright); }
+  .swatch { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .swatch-line { width: 11px; height: 2px; border-radius: 2px; display: inline-block; }
+
+  /* Bottom-Right Canvas Controls */
+  .canvas-ctrls {
+    position: fixed; right: 16px; bottom: 16px; z-index: 24;
+    display: flex; gap: 6px; padding: 6px; border-radius: 11px;
+    transition: right 0.26s;
+  }
+  .canvas-ctrls.shifted { right: 472px; }
+
+  /* Table View Overlay */
+  .table-view {
+    position: fixed; top: 76px; left: 16px; right: 16px; bottom: 16px; z-index: 27;
+    border-radius: 16px; display: none; flex-direction: column; overflow: hidden;
+  }
+  .table-view.open { display: flex; }
+  .table-bar {
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .table-scroll { flex: 1; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  thead th {
+    position: sticky; top: 0; background: rgba(10, 15, 26, 0.96);
+    text-align: left; padding: 9px 12px; color: var(--text-dim); font-weight: 600;
+    border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 11px;
+  }
+  tbody tr { border-bottom: 1px solid rgba(148, 163, 184, 0.08); cursor: pointer; transition: background 0.12s; }
+  tbody tr:hover { background: rgba(34, 211, 238, 0.08); }
+  tbody td { padding: 8px 12px; }
+
+  /* Modals / Popovers (Clip & Ops) */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 50; background: rgba(3, 6, 12, 0.65);
+    backdrop-filter: blur(6px); display: none; place-items: center; padding: 16px;
+  }
+  .modal-backdrop.open { display: grid; }
+  .modal {
+    width: 520px; max-width: 100%; border-radius: 16px; overflow: hidden;
+    background: var(--glass-strong); border: 1px solid var(--border-bright);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.7);
+  }
+  .modal-head {
+    padding: 13px 16px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .field label { display: block; font-size: 11.5px; color: var(--text-dim); margin-bottom: 4px; font-family: var(--mono); }
+  .field input, .field textarea {
+    width: 100%; background: rgba(6, 10, 18, 0.8); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; color: var(--text); font-family: var(--sans); font-size: 13px;
+    outline: none;
+  }
+  .field input:focus, .field textarea:focus { border-color: rgba(34, 211, 238, 0.55); }
+  .ops-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat-box {
+    background: rgba(15, 23, 42, 0.65); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px;
+  }
+  .stat-k { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
+  .stat-v { font-size: 15px; font-weight: 700; margin-top: 3px; color: #f8fafc; }
+  .ops-log {
+    font-family: var(--mono); font-size: 11px; color: #94a3b8; background: rgba(6, 10, 18, 0.8);
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px; max-height: 140px;
+    overflow-y: auto; white-space: pre-wrap; word-break: break-word; user-select: text;
+  }
+
+  /* Hover Tooltip */
+  .tooltip {
+    position: fixed; z-index: 40; pointer-events: none; display: none;
+    max-width: 290px; padding: 8px 10px; border-radius: 10px;
+    background: rgba(8, 13, 24, 0.92); border: 1px solid var(--border-bright);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  }
+  .tooltip-title { font-weight: 600; font-size: 12.5px; color: #f8fafc; }
+  .tooltip-sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-dim); margin-top: 2px; }
+  .tooltip-snip { font-size: 11px; color: #cbd5e1; margin-top: 5px; line-height: 1.4; }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px);
+    z-index: 60; padding: 8px 14px; border-radius: 10px; opacity: 0; pointer-events: none;
+    background: rgba(10, 18, 32, 0.94); border: 1px solid rgba(34, 211, 238, 0.45);
+    color: #e0f2fe; font-size: 12.5px; transition: all 0.2s;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.4); }
+
+  @media (max-width: 820px) {
+    .brand-sub, .preset-bar, .legend-panel { display: none; }
+    .recall-rail { width: calc(100vw - 32px); bottom: auto; max-height: 40vh; }
+    .inspector { width: calc(100vw - 24px); right: 12px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bg-grid"></div>
+<canvas id="stage"></canvas>
+
+<!-- Floating Top Telemetry & Search Bar -->
+<header class="topbar glass">
+  <div class="brand">
+    <div class="brand-orb">M</div>
+    <div>
+      <div class="brand-title">Personal Memory Hub <span style="font-family:var(--mono);font-size:10.5px;color:#22d3ee;font-weight:500">v2.0</span></div>
+      <div class="brand-sub" id="hudSub">
+        <span class="dot-live" id="statusDot"></span>
+        <span id="hudStats">Loading constellation…</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="search-wrap">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    <input id="searchInput" type="text" placeholder="Search any concept or idea to watch live PPR multi-hop recall…" autocomplete="off" />
+    <button id="clearSearchBtn" class="btn-sm" style="display:none;background:transparent;border:none;color:#94a3b8;cursor:pointer" title="Clear">✕</button>
+    <button id="pprToggle" class="ppr-toggle" title="Toggle numpy PPR multi-hop diffusion">PPR ON</button>
+    <span class="kbd">/</span>
+  </div>
+
+  <div class="top-actions">
+    <button class="btn btn-active" id="btnGraphView" title="Constellation View">✦ Graph</button>
+    <button class="btn" id="btnTableView" title="Table View">☰ Table</button>
+    <button class="btn btn-primary" id="btnOpenClip">+ Clip</button>
+    <button class="btn" id="btnOpenOps">⟳ Ops <span class="badge-count" id="pendingBadge">0</span></button>
+  </div>
+</header>
+
+<!-- Preset Live Recall Queries (auto-populated from top PageRank hubs) -->
+<div class="preset-bar" id="presetBar"></div>
+
+<!-- Left Live Recall Results Rail -->
+<aside class="recall-rail glass" id="recallRail">
+  <div class="rail-head">
+    <div>
+      <div style="font-weight:600;font-size:12.5px">Live Recall · Multi-Hop PPR</div>
+      <div class="rail-meta" id="recallMeta">—</div>
+    </div>
+    <button class="btn btn-sm" id="btnCloseRecall">Close</button>
+  </div>
+  <div class="rail-list" id="recallList"></div>
+</aside>
+
+<!-- Right Slide-Over Card Inspector -->
+<aside class="inspector glass" id="inspector">
+  <div class="insp-head">
+    <div class="insp-top-row">
+      <h2 class="insp-title" id="inspTitle">—</h2>
+      <button class="btn btn-sm" id="btnCloseInsp">✕</button>
+    </div>
+    <div class="insp-meta" id="inspMeta"></div>
+    <div class="insp-actions">
+      <button class="btn btn-sm btn-primary" id="btnSimPpr">⚡ Pulse PPR</button>
+      <button class="btn btn-sm" id="btnFocusEgo">◎ Ego Focus</button>
+      <a class="btn btn-sm" id="btnGiteaLink" href="#" target="_blank" style="text-decoration:none">Git ↗</a>
+    </div>
+  </div>
+  <div class="insp-tabs">
+    <div class="insp-tab active" id="tabOverview">📄 Content & Outbound</div>
+    <div class="insp-tab" id="tabRelations">☍ Full Relations & 2-Hop (<span id="relTotalCount">0</span>)</div>
+  </div>
+  <div class="insp-body">
+    <div id="paneOverview">
+      <div class="insp-section-title" style="margin-top:0"><span>Core Outbound</span><span id="outCountMini">0</span></div>
+      <div class="rel-chips" id="inspOutMini" style="margin-bottom:10px"></div>
+      <div class="insp-section-title"><span>Card Content · Markdown</span><span id="inspPath" style="color:#64748b"></span></div>
+      <div class="md-content" id="inspBody"></div>
+    </div>
+    <div id="paneRelations" style="display:none">
+      <div class="insp-section-title" style="margin-top:0"><span>Outbound Relations</span><span id="outCount">0</span></div>
+      <div class="rel-chips" id="inspOut"></div>
+
+      <div class="insp-section-title"><span>Inbound Relations</span><span id="inCount">0</span></div>
+      <div class="rel-chips" id="inspIn"></div>
+
+      <div class="insp-section-title"><span>PPR 2-Hop Suggestions</span><span id="twoHopCount">0</span></div>
+      <div class="rel-chips" id="inspTwoHop"></div>
+    </div>
+  </div>
+</aside>
+
+<!-- Bottom-Left Filter Legend -->
+<div class="legend-panel glass" id="legendPanel">
+  <div class="legend-row" id="catFilters"><span class="legend-label">NODES</span></div>
+  <div class="legend-row" id="predFilters"><span class="legend-label">EDGES</span></div>
+</div>
+
+<!-- Bottom-Right Canvas Controls -->
+<div class="canvas-ctrls glass" id="canvasCtrls">
+  <button class="btn btn-sm" id="btnZoomIn" title="Zoom In">+</button>
+  <button class="btn btn-sm" id="btnZoomOut" title="Zoom Out">−</button>
+  <button class="btn btn-sm" id="btnResetCam" title="Reset Camera">⌖ Fit</button>
+  <button class="btn btn-sm" id="btnToggleLabels" title="Toggle all node labels">Aa Labels</button>
+  <button class="btn btn-sm" id="btnTogglePhysics" title="Pause/Resume physics">⏸ Physics</button>
+</div>
+
+<!-- Table View Overlay -->
+<section class="table-view glass" id="tableView">
+  <div class="table-bar">
+    <div style="display:flex;align-items:center;gap:10px">
+      <strong style="font-size:13.5px">Memory Wiki Index</strong>
+      <span class="pill" id="tableCount">0 cards</span>
+    </div>
+    <input id="tableFilter" type="text" placeholder="Filter by title, slug, tag, or category…" style="width:260px;background:rgba(6,10,18,0.8);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);outline:none" />
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Slug</th>
+          <th>Title</th>
+          <th>Category</th>
+          <th>Status</th>
+          <th>In / Out</th>
+          <th>PR</th>
+          <th>Updated</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Quick Clip Modal -->
+<div class="modal-backdrop" id="clipModal">
+  <div class="modal">
+    <div class="modal-head">
+      <strong>+ Quick Clip · Web / Note</strong>
+      <button class="btn btn-sm" id="btnCloseClip">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field"><label>URL (可选 — 留空正文将自动抓取网页可读正文)</label><input id="clipUrl" placeholder="https://..." /></div>
+      <div class="field"><label>标题 (可选)</label><input id="clipTitle" placeholder="一句话标题" /></div>
+      <div class="field"><label>你的批注 / 启发 (Your Note)</label><textarea id="clipNote" rows="2" placeholder="为什么值得记住？和哪个项目/想法相关？"></textarea></div>
+      <div class="field"><label>原文摘录 (可选)</label><textarea id="clipText" rows="4" placeholder="粘贴片段文本（或留空自动抓取 URL）"></textarea></div>
+      <div class="field"><label>标签 (逗号分隔)</label><input id="clipTags" placeholder="agent, video, idea" /></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button class="btn" id="btnCancelClip">Cancel</button>
+        <button class="btn btn-primary" id="btnSubmitClip">Queue to Inbox</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Operations / Dream / Connectors Modal -->
+<div class="modal-backdrop" id="opsModal">
+  <div class="modal" style="width:580px">
+    <div class="modal-head">
+      <strong>⟳ Control Console · Dream &amp; Connectors</strong>
+      <button class="btn btn-sm" id="btnCloseOps">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="ops-grid">
+        <div class="stat-box"><div class="stat-k">WIKI NODES / TYPED EDGES</div><div class="stat-v" id="opsGraphStat">—</div></div>
+        <div class="stat-box"><div class="stat-k">DREAM SCHEDULE WINDOW</div><div class="stat-v" id="opsWindowStat">—</div></div>
+        <div class="stat-box"><div class="stat-k">INBOX PENDING / ARCHIVED</div><div class="stat-v" id="opsInboxStat">—</div></div>
+        <div class="stat-box"><div class="stat-k">GITEA / CLIP CONNECTORS</div><div class="stat-v" id="opsConnStat">—</div></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-k">LAST DREAM RUN</div>
+        <div id="opsLastDream" style="margin-top:4px;font-size:12px;color:#cbd5e1;line-height:1.5">—</div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button class="btn btn-primary" id="btnSyncGitea">⇅ Sync Gitea Repos</button>
+        <button class="btn" id="btnReindexPull">⟳ Git Pull &amp; Reindex</button>
+        <button class="btn" id="btnDreamDry">✦ Dream Dry-Run</button>
+        <button class="btn" id="btnDreamRun" style="border-color:rgba(251,191,36,0.45);color:#fde68a">☽ Trigger Dream Now</button>
+      </div>
+      <div class="ops-log" id="opsLog">Ready. Select an action above to inspect live response…</div>
+    </div>
+  </div>
+</div>
+
+<!-- Hover Tooltip -->
+<div class="tooltip" id="tooltip">
+  <div class="tooltip-title" id="ttTitle"></div>
+  <div class="tooltip-sub" id="ttSub"></div>
+  <div class="tooltip-snip" id="ttSnip"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const CAT_META = {
+    profile:   { label: 'Profile',   color: '#fbbf24', angle: -Math.PI / 2 },
+    concepts:  { label: 'Concepts',  color: '#22d3ee', angle: -Math.PI / 6 },
+    projects:  { label: 'Projects',  color: '#34d399', angle:  Math.PI / 4 },
+    ideas:     { label: 'Ideas',     color: '#a78bfa', angle:  3 * Math.PI / 4 },
+    decisions: { label: 'Decisions', color: '#fb923c', angle: -5 * Math.PI / 6 },
+    episodes:  { label: 'Episodes',  color: '#64748b', angle:  Math.PI / 2 },
+  };
+  const DEFAULT_PREDS = {
+    depends_on:   { label: 'Depends On',   color: '#f59e0b', weight: 1.0 },
+    implements:   { label: 'Implements',   color: '#10b981', weight: 1.0 },
+    governs:      { label: 'Governs',      color: '#06b6d4', weight: 0.95 },
+    evolves_from: { label: 'Evolves From', color: '#818cf8', weight: 0.95 },
+    supersedes:   { label: 'Supersedes',   color: '#f43f5e', weight: 0.85 },
+    inspires:     { label: 'Inspires',     color: '#ec4899', weight: 0.80 },
+    relates_to:   { label: 'Relates To',   color: '#475569', weight: 0.55 },
+  };
+
+  const state = {
+    nodes: [],
+    nodeMap: new Map(),
+    edges: [],
+    predicates: { ...DEFAULT_PREDS },
+    health: null,
+    dream: null,
+    activeCats: new Set(Object.keys(CAT_META)),
+    activePreds: new Set(Object.keys(DEFAULT_PREDS)),
+    showAllLabels: false,
+    physicsRunning: true,
+    usePpr: true,
+    selectedSlug: null,
+    hoveredSlug: null,
+    egoFocusSlug: null,
+    recallTrace: null, // { seeds: Map, heat: Map, activeEdges: Array, pulseStart: ts }
+    particles: [],
+    cam: { x: 0, y: 0, zoom: 0.92, targetX: 0, targetY: 0, targetZoom: 0.92 },
+    dragNode: null,
+    isPanning: false,
+    panStart: { x: 0, y: 0, camX: 0, camY: 0 },
+    didDrag: false,
+    frame: 0,
+    energy: 1.0,
+  };
+
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = window.devicePixelRatio || 1;
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+  }
+  function cleanSnippet(s) {
+    return String(s || '')
+      .replace(/#+\s*/g, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[\[([^\[\]|#]+)(?:\|([^\[\]]+))?\]\]/g, (_, a, b) => b || a)
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._tid);
+    t._tid = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+
+  // Coordinate conversions
+  function worldToScreen(wx, wy) {
+    return {
+      x: (wx - state.cam.x) * state.cam.zoom + W / 2,
+      y: (wy - state.cam.y) * state.cam.zoom + H / 2,
+    };
+  }
+  function screenToWorld(sx, sy) {
+    return {
+      x: (sx - W / 2) / state.cam.zoom + state.cam.x,
+      y: (sy - H / 2) / state.cam.zoom + state.cam.y,
+    };
+  }
+
+  function flyTo(slug, zoomLevel = 1.45) {
+    const n = state.nodeMap.get(slug);
+    if (!n) return;
+    // Offset slightly left when inspector is open
+    const inspOpen = document.getElementById('inspector').classList.contains('open');
+    state.cam.targetX = n.x + (inspOpen ? 120 / zoomLevel : 0);
+    state.cam.targetY = n.y;
+    state.cam.targetZoom = zoomLevel;
+  }
+
+  function resetCamera() {
+    state.cam.targetX = 0;
+    state.cam.targetY = 0;
+    state.cam.targetZoom = Math.min(W, H) < 760 ? 0.62 : 0.88;
+  }
+
+  // Seed initial positions in balanced category sectors
+  function initPhysics(nodes, edges) {
+    const catGroups = {};
+    nodes.forEach(n => {
+      (catGroups[n.category] = catGroups[n.category] || []).push(n);
+    });
+
+    nodes.forEach((n, idx) => {
+      const cm = CAT_META[n.category] || { color: '#94a3b8', angle: 0 };
+      const grp = catGroups[n.category] || [n];
+      const posInGrp = grp.indexOf(n);
+      const frac = grp.length > 1 ? (posInGrp / grp.length) : 0;
+      const spread = (frac - 0.5) * 1.15;
+      const baseR = n.category === 'profile' ? 95 : (n.category === 'episodes' ? 350 : 185 + (1 - (n.pagerank || 0)) * 175);
+      const ang = cm.angle + spread + (idx % 3 - 1) * 0.08;
+      n.x = Math.cos(ang) * baseR;
+      n.y = Math.sin(ang) * baseR;
+      n.vx = 0;
+      n.vy = 0;
+      n.r = 6.5 + Math.sqrt((n.in_degree || 0) + (n.out_degree || 0) * 0.4) * 2.1 + (n.pagerank || 0) * 4.5;
+      n.color = cm.color;
+    });
+
+    state.nodes = nodes;
+    state.nodeMap = new Map(nodes.map(n => [n.slug, n]));
+    state.edges = edges.filter(e => state.nodeMap.has(e.source) && state.nodeMap.has(e.target));
+    state.energy = 1.0;
+
+    // Pre-settle 90 steps synchronously so initial paint already looks gorgeous!
+    for (let i = 0; i < 95; i++) stepPhysics(true);
+    resetCamera();
+    state.cam.x = state.cam.targetX;
+    state.cam.y = state.cam.targetY;
+    state.cam.zoom = state.cam.targetZoom;
+  }
+
+  function stepPhysics(warmup = false) {
+    const nodes = state.nodes;
+    const N = nodes.length;
+    if (!N) return;
+
+    const repulse = 6400;
+    const springLen = 172;
+    const springK = 0.008;
+    const gravity = 0.0055;
+    const damp = warmup ? 0.80 : 0.84;
+
+    // Repulsion
+    for (let i = 0; i < N; i++) {
+      const a = nodes[i];
+      for (let j = i + 1; j < N; j++) {
+        const b = nodes[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d2 = dx * dx + dy * dy + 16;
+        const dist = Math.sqrt(d2);
+        const minSep = a.r + b.r + 22;
+        let force = repulse / d2;
+        if (dist < minSep) force += (minSep - dist) * 0.18;
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        a.vx -= fx; a.vy -= fy;
+        b.vx += fx; b.vy += fy;
+      }
+    }
+
+    // Spring edges
+    for (const e of state.edges) {
+      const s = state.nodeMap.get(e.source);
+      const t = state.nodeMap.get(e.target);
+      if (!s || !t) continue;
+      const dx = t.x - s.x;
+      const dy = t.y - s.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      const targetLen = e.type === 'relates_to' ? springLen * 1.25 : springLen * 0.92;
+      const w = (e.weight || 0.6) * springK;
+      const f = (dist - targetLen) * w;
+      const fx = (dx / dist) * f;
+      const fy = (dy / dist) * f;
+      s.vx += fx; s.vy += fy;
+      t.vx -= fx; t.vy -= fy;
+    }
+
+    // Center gravity + integrate
+    let maxSpeed = 0;
+    for (const n of nodes) {
+      if (n === state.dragNode) { n.vx = 0; n.vy = 0; continue; }
+      const gPull = gravity * (1 + (n.pagerank || 0) * 1.1);
+      n.vx -= n.x * gPull;
+      n.vy -= n.y * gPull;
+      n.vx *= damp;
+      n.vy *= damp;
+      const spd = Math.hypot(n.vx, n.vy);
+      if (spd > 14) { n.vx = (n.vx / spd) * 14; n.vy = (n.vy / spd) * 14; }
+      n.x += n.vx;
+      n.y += n.vy;
+      if (spd > maxSpeed) maxSpeed = spd;
+    }
+    state.energy = maxSpeed;
+  }
+
+  function quadPoint(sx, sy, cx, cy, tx, ty, t) {
+    const mt = 1 - t;
+    return {
+      x: mt * mt * sx + 2 * mt * t * cx + t * t * tx,
+      y: mt * mt * sy + 2 * mt * t * cy + t * t * ty,
+    };
+  }
+
+  function computeCurve(s, t) {
+    const dx = t.x - s.x, dy = t.y - s.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    // Slight deterministic arc curve so bidirectional edges don't overlap
+    const curve = Math.min(34, dist * 0.14);
+    const nx = -dy / dist, ny = dx / dist;
+    return {
+      cx: (s.x + t.x) / 2 + nx * curve,
+      cy: (s.y + t.y) / 2 + ny * curve,
+      dist,
+    };
+  }
+
+  function getNeighborhood(slug) {
+    const nb = new Set([slug]);
+    const edgeSet = new Set();
+    for (let i = 0; i < state.edges.length; i++) {
+      const e = state.edges[i];
+      if (!state.activePreds.has(e.type)) continue;
+      if (e.source === slug || e.target === slug) {
+        nb.add(e.source);
+        nb.add(e.target);
+        edgeSet.add(i);
+      }
+    }
+    return { nb, edgeSet };
+  }
+
+  function draw() {
+    state.frame++;
+    if (state.physicsRunning && (state.energy > 0.04 || state.dragNode)) {
+      stepPhysics(false);
+    }
+
+    // Smooth camera interpolation
+    if (!state.isPanning) {
+      state.cam.x += (state.cam.targetX - state.cam.x) * 0.12;
+      state.cam.y += (state.cam.targetY - state.cam.y) * 0.12;
+      state.cam.zoom += (state.cam.targetZoom - state.cam.zoom) * 0.12;
+    }
+
+    ctx.save();
+    ctx.scale(DPR, DPR);
+    ctx.clearRect(0, 0, W, H);
+
+    // Determine focus highlight mode
+    const focusSlug = state.hoveredSlug || state.egoFocusSlug || state.selectedSlug;
+    const focusInfo = focusSlug ? getNeighborhood(focusSlug) : null;
+    const trace = state.recallTrace;
+
+    const activeEdgeKeys = new Map();
+    if (trace) {
+      for (const ae of trace.activeEdges) {
+        activeEdgeKeys.set(ae.source + '>' + ae.target, ae);
+      }
+    }
+
+    // Track screen-space occupied rectangles so edge pills & labels never collide!
+    const placedBoxes = [];
+    const canPlace = (x, y, w, h, pad = 3) => {
+      for (const b of placedBoxes) {
+        if (x - pad < b.x + b.w && x + w + pad > b.x && y - pad < b.y + b.h && y + h + pad > b.y) {
+          return false;
+        }
+      }
+      placedBoxes.push({ x, y, w, h });
+      return true;
+    };
+    // Reserve active node discs first so edge badges never sit over node cores
+    for (const n of state.nodes) {
+      if (!state.activeCats.has(n.category)) continue;
+      const p = worldToScreen(n.x, n.y);
+      const rr = Math.max(8, n.r * state.cam.zoom + 4);
+      placedBoxes.push({ x: p.x - rr, y: p.y - rr, w: rr * 2, h: rr * 2 });
+    }
+    const pendingBadges = [];
+
+    // -------- 1. Draw Directed Typed Edges --------
+    for (let i = 0; i < state.edges.length; i++) {
+      const e = state.edges[i];
+      if (!state.activePreds.has(e.type)) continue;
+      const s = state.nodeMap.get(e.source);
+      const t = state.nodeMap.get(e.target);
+      if (!s || !t) continue;
+      if (!state.activeCats.has(s.category) || !state.activeCats.has(t.category)) continue;
+
+      const pMeta = state.predicates[e.type] || DEFAULT_PREDS.relates_to;
+      const traceEdge = activeEdgeKeys.get(e.source + '>' + e.target);
+      const isFocusEdge = focusInfo && focusInfo.edgeSet.has(i);
+
+      let alpha = e.type === 'relates_to' ? 0.12 : 0.28;
+      let width = e.type === 'relates_to' ? 0.85 : 1.15;
+
+      if (trace) {
+        if (traceEdge) {
+          alpha = traceEdge.hop === 1 ? 0.92 : 0.72;
+          width = traceEdge.hop === 1 ? 2.2 : 1.6;
+        } else if (isFocusEdge) {
+          alpha = 0.45;
+          width = 1.25;
+        } else {
+          alpha = 0.045;
+        }
+      } else if (focusInfo) {
+        if (isFocusEdge) {
+          alpha = 0.88;
+          width = 1.85;
+        } else {
+          alpha = 0.045;
+        }
+      }
+
+      const sp = worldToScreen(s.x, s.y);
+      const tp = worldToScreen(t.x, t.y);
+      const c = computeCurve(s, t);
+      const cp = worldToScreen(c.cx, c.cy);
+
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y);
+      ctx.quadraticCurveTo(cp.x, cp.y, tp.x, tp.y);
+      ctx.strokeStyle = pMeta.color;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = width;
+      if (e.type === 'supersedes') ctx.setLineDash([4, 4]);
+      else if (e.type === 'inspires') ctx.setLineDash([2, 3]);
+      else ctx.setLineDash([]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Directional arrowhead near target boundary
+      if (alpha >= 0.25) {
+        const tR = (t.r * state.cam.zoom) + 4;
+        const tFrac = Math.max(0.55, 1 - tR / Math.max(12, Math.hypot(tp.x - sp.x, tp.y - sp.y)));
+        const tip = quadPoint(sp.x, sp.y, cp.x, cp.y, tp.x, tp.y, tFrac);
+        const prev = quadPoint(sp.x, sp.y, cp.x, cp.y, tp.x, tp.y, Math.max(0, tFrac - 0.06));
+        const ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+        const headLen = isFocusEdge || traceEdge ? 7.5 : 5;
+        ctx.beginPath();
+        ctx.moveTo(tip.x, tip.y);
+        ctx.lineTo(tip.x - headLen * Math.cos(ang - 0.42), tip.y - headLen * Math.sin(ang - 0.42));
+        ctx.lineTo(tip.x - headLen * Math.cos(ang + 0.42), tip.y - headLen * Math.sin(ang + 0.42));
+        ctx.closePath();
+        ctx.fillStyle = pMeta.color;
+        ctx.globalAlpha = Math.min(1, alpha + 0.1);
+        ctx.fill();
+      }
+
+      // Queue non-generic predicate micro-badge (drawn after collision check, never for relates_to)
+      if (e.type !== 'relates_to' && ((isFocusEdge && state.cam.zoom > 0.72) || (traceEdge && traceEdge.hop === 1))) {
+        const mid = quadPoint(sp.x, sp.y, cp.x, cp.y, tp.x, tp.y, 0.48);
+        pendingBadges.push({
+          x: mid.x, y: mid.y, text: e.type, color: pMeta.color,
+          prio: (isFocusEdge ? 2 : 0) + (traceEdge ? 2 : 0) + (e.weight || 0.5),
+        });
+      }
+    }
+
+    // -------- 2. Draw Live PPR Photon Particles --------
+    if (trace && state.particles.length) {
+      for (const pt of state.particles) {
+        pt.t += pt.speed;
+        if (pt.t > 1) pt.t -= 1;
+        const s = state.nodeMap.get(pt.source);
+        const t = state.nodeMap.get(pt.target);
+        if (!s || !t) continue;
+        const sp = worldToScreen(s.x, s.y);
+        const tp = worldToScreen(t.x, t.y);
+        const c = computeCurve(s, t);
+        const cp = worldToScreen(c.cx, c.cy);
+        const pos = quadPoint(sp.x, sp.y, cp.x, cp.y, tp.x, tp.y, pt.t);
+
+        const grad = ctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, pt.size * 3.2);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.35, pt.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, pt.size * 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // -------- 3. Draw Glowing Semantic Nodes --------
+    const now = performance.now();
+    for (const n of state.nodes) {
+      if (!state.activeCats.has(n.category)) continue;
+      const p = worldToScreen(n.x, n.y);
+      const r = Math.max(4, n.r * state.cam.zoom);
+
+      const isSelected = n.slug === state.selectedSlug;
+      const isHovered = n.slug === state.hoveredSlug;
+      const isSeed = trace && trace.seeds.has(n.slug);
+      const heat = trace ? (trace.heat.get(n.slug) || 0) : 0;
+      const inFocus = focusInfo ? focusInfo.nb.has(n.slug) : true;
+
+      let nodeAlpha = 0.92;
+      if (trace) {
+        if (isSeed || heat >= 0.08 || isSelected || isHovered) nodeAlpha = 1.0;
+        else nodeAlpha = 0.16;
+      } else if (focusInfo && !inFocus) {
+        nodeAlpha = 0.16;
+      }
+
+      // Expanding Sonar Wave for PPR Seed Nodes
+      if (isSeed) {
+        const wave = ((now - trace.pulseStart) / 1400) % 1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + wave * 34 * state.cam.zoom, 0, Math.PI * 2);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2 * (1 - wave);
+        ctx.globalAlpha = (1 - wave) * 0.75;
+        ctx.stroke();
+      }
+
+      // Soft Atmospheric Glow Halo
+      const glowMult = isSeed ? 3.8 : (heat > 0.15 ? 3.0 : (isSelected || isHovered ? 3.1 : (n.pagerank > 0.55 ? 2.2 : 1.7)));
+      const glowR = r * glowMult;
+      const grad = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, glowR);
+      const haloColor = isSeed ? '#fbbf24' : (heat > 0.25 ? '#22d3ee' : n.color);
+      grad.addColorStop(0, haloColor);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = nodeAlpha * (isSeed || heat > 0.2 ? 0.52 : 0.26);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Core Node Disc
+      ctx.globalAlpha = nodeAlpha;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = isSeed ? '#fef3c7' : n.color;
+      ctx.fill();
+
+      // Specular inner rim
+      ctx.lineWidth = isSelected || isHovered || isSeed ? 2 : 1;
+      ctx.strokeStyle = isSeed ? '#fbbf24' : (isSelected ? '#ffffff' : 'rgba(255,255,255,0.35)');
+      ctx.stroke();
+
+      // Orbital ring for selected node
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2);
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Crisp Label Rendering (with 2D collision avoidance; priority nodes always draw first)
+      const showLabel =
+        state.showAllLabels ||
+        isSelected ||
+        isHovered ||
+        isSeed ||
+        heat >= 0.18 ||
+        (focusInfo && inFocus) ||
+        (n.pagerank >= 0.48 && state.cam.zoom >= 0.75) ||
+        state.cam.zoom >= 1.25;
+
+      if (showLabel && nodeAlpha > 0.25) {
+        const labelText = n.title.length > 20 ? n.title.slice(0, 19) + '…' : n.title;
+        ctx.font = (isSeed || isSelected || n.pagerank > 0.6)
+          ? '600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif'
+          : '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
+        const lw = ctx.measureText(labelText).width + 6;
+        const ly = p.y + r + 5;
+        const forceLabel = isSelected || isHovered || isSeed;
+        if (forceLabel || canPlace(p.x - lw / 2, ly, lw, 14, 2)) {
+          if (forceLabel) placedBoxes.push({ x: p.x - lw / 2, y: ly, w: lw, h: 14 });
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.globalAlpha = Math.min(1, nodeAlpha + 0.06);
+          ctx.fillStyle = 'rgba(5, 8, 15, 0.90)';
+          ctx.fillText(labelText, p.x + 1, ly + 1);
+          ctx.fillStyle = isSeed ? '#fde68a' : (heat >= 0.18 ? '#cffafe' : '#e2e8f0');
+          ctx.fillText(labelText, p.x, ly);
+        }
+      }
+    }
+
+    // -------- 4. Draw Collision-Free Edge Predicate Pills --------
+    pendingBadges.sort((a, b) => b.prio - a.prio);
+    ctx.font = '600 9.5px ui-monospace, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let drawnBadges = 0;
+    for (const b of pendingBadges) {
+      if (drawnBadges >= 7) break;
+      const tw = ctx.measureText(b.text).width + 10;
+      const bx = b.x - tw / 2, by = b.y - 7.5;
+      if (!canPlace(bx, by, tw, 15, 4)) continue;
+      drawnBadges++;
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.88)';
+      ctx.fillRect(bx, by, tw, 15);
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 0.85;
+      ctx.strokeRect(bx, by, tw, 15);
+      ctx.fillStyle = b.color;
+      ctx.fillText(b.text, b.x, b.y + 0.5);
+    }
+
+    ctx.restore();
+    requestAnimationFrame(draw);
+  }
+
+  // Hit-testing
+  function findNodeAt(sx, sy) {
+    const w = screenToWorld(sx, sy);
+    let best = null, bestDist = Infinity;
+    for (const n of state.nodes) {
+      if (!state.activeCats.has(n.category)) continue;
+      const d = Math.hypot(n.x - w.x, n.y - w.y);
+      const hitR = Math.max(n.r + 5, 11 / state.cam.zoom);
+      if (d <= hitR && d < bestDist) {
+        best = n; bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  // Mouse & Wheel Interactions
+  canvas.addEventListener('mousedown', (e) => {
+    const hit = findNodeAt(e.clientX, e.clientY);
+    state.didDrag = false;
+    if (hit) {
+      state.dragNode = hit;
+      state.energy = Math.max(state.energy, 0.8);
+      canvas.classList.add('dragging');
+    } else {
+      state.isPanning = true;
+      state.panStart = { x: e.clientX, y: e.clientY, camX: state.cam.x, camY: state.cam.y };
+      canvas.classList.add('dragging');
+    }
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (state.dragNode) {
+      state.didDrag = true;
+      const w = screenToWorld(e.clientX, e.clientY);
+      state.dragNode.x = w.x;
+      state.dragNode.y = w.y;
+      state.energy = 0.8;
+      hideTooltip();
+      return;
+    }
+    if (state.isPanning) {
+      const dx = e.clientX - state.panStart.x;
+      const dy = e.clientY - state.panStart.y;
+      if (Math.hypot(dx, dy) > 3) state.didDrag = true;
+      state.cam.x = state.panStart.camX - dx / state.cam.zoom;
+      state.cam.y = state.panStart.camY - dy / state.cam.zoom;
+      state.cam.targetX = state.cam.x;
+      state.cam.targetY = state.cam.y;
+      hideTooltip();
+      return;
+    }
+    if (e.target === canvas) {
+      const hit = findNodeAt(e.clientX, e.clientY);
+      state.hoveredSlug = hit ? hit.slug : null;
+      canvas.classList.toggle('pointer', !!hit);
+      if (hit) showTooltip(hit, e.clientX, e.clientY);
+      else hideTooltip();
+    } else {
+      state.hoveredSlug = null;
+      hideTooltip();
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (state.dragNode) {
+      const clicked = state.dragNode;
+      state.dragNode = null;
+      canvas.classList.remove('dragging');
+      if (!state.didDrag) openInspector(clicked.slug);
+    } else if (state.isPanning) {
+      state.isPanning = false;
+      canvas.classList.remove('dragging');
+      if (!state.didDrag && e.target === canvas) {
+        state.egoFocusSlug = null;
+      }
+    }
+  });
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.13 : 0.88;
+    const nextZoom = Math.max(0.32, Math.min(3.2, state.cam.targetZoom * factor));
+    const before = screenToWorld(e.clientX, e.clientY);
+    state.cam.targetZoom = nextZoom;
+    state.cam.zoom = nextZoom;
+    const after = screenToWorld(e.clientX, e.clientY);
+    state.cam.x += before.x - after.x;
+    state.cam.y += before.y - after.y;
+    state.cam.targetX = state.cam.x;
+    state.cam.targetY = state.cam.y;
+  }, { passive: false });
+
+  function showTooltip(node, x, y) {
+    const tt = document.getElementById('tooltip');
+    document.getElementById('ttTitle').textContent = node.title;
+    const heat = state.recallTrace ? state.recallTrace.heat.get(node.slug) : null;
+    const heatStr = heat ? ` · PPR ${heat.toFixed(2)}` : '';
+    document.getElementById('ttSub').textContent = `${node.category} · ${node.status} · in:${node.in_degree} out:${node.out_degree}${heatStr}`;
+    document.getElementById('ttSnip').textContent = cleanSnippet(node.snippet).slice(0, 115);
+    tt.style.display = 'block';
+    const left = Math.min(W - 310, x + 16);
+    const top = Math.min(H - 120, y + 14);
+    tt.style.left = left + 'px';
+    tt.style.top = top + 'px';
+  }
+  function hideTooltip() { document.getElementById('tooltip').style.display = 'none'; }
+
+  // Lightweight Safe Markdown Renderer
+  function renderMarkdown(md) {
+    const lines = String(md || '').split('\n');
+    let out = [];
+    let inList = false, inCode = false, codeBuf = [];
+    const fmtInline = (s) => {
+      let h = esc(s);
+      h = h.replace(/`([^`]+)`/g, '<code>$1</code>');
+      h = h.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      h = h.replace(/\[\[([^\[\]|#]+)(?:\|([^\[\]]+))?\]\]/g, (_, slug, alias) => {
+        const clean = slug.trim().toLowerCase();
+        return `<span class="wikilink-inline" data-slug="${esc(clean)}">${esc(alias || clean)}</span>`;
+      });
+      return h;
+    };
+    const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+    for (const raw of lines) {
+      if (raw.trim().startsWith('```')) {
+        closeList();
+        if (inCode) {
+          out.push('<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>');
+          codeBuf = []; inCode = false;
+        } else { inCode = true; }
+        continue;
+      }
+      if (inCode) { codeBuf.push(raw); continue; }
+      const ln = raw.trim();
+      if (!ln) { closeList(); continue; }
+      if (ln.startsWith('### ')) { closeList(); out.push('<h3>' + fmtInline(ln.slice(4)) + '</h3>'); }
+      else if (ln.startsWith('## ')) { closeList(); out.push('<h2>' + fmtInline(ln.slice(3)) + '</h2>'); }
+      else if (ln.startsWith('# ')) { closeList(); out.push('<h1>' + fmtInline(ln.slice(2)) + '</h1>'); }
+      else if (ln.startsWith('> ')) { closeList(); out.push('<blockquote>' + fmtInline(ln.slice(2)) + '</blockquote>'); }
+      else if (/^[-*]\s+/.test(ln) || /^\d+\.\s+/.test(ln)) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push('<li>' + fmtInline(ln.replace(/^([-*]|\d+\.)\s+/, '')) + '</li>');
+      } else {
+        closeList();
+        out.push('<p>' + fmtInline(ln) + '</p>');
+      }
+    }
+    closeList();
+    return out.join('\n');
+  }
+
+  // Open Card Inspector Drawer
+  async function openInspector(slug) {
+    state.selectedSlug = slug;
+    document.getElementById('inspector').classList.add('open');
+    document.getElementById('canvasCtrls').classList.add('shifted');
+    // Close table view if inspecting from table
+    document.getElementById('tableView').classList.remove('open');
+    document.getElementById('btnGraphView').classList.add('btn-active');
+    document.getElementById('btnTableView').classList.remove('btn-active');
+    flyTo(slug, Math.max(state.cam.targetZoom, 1.35));
+
+    try {
+      const [cardRes, egoRes] = await Promise.all([
+        fetch('/cards/' + encodeURIComponent(slug)).then(r => r.json()),
+        fetch('/graph/' + encodeURIComponent(slug)).then(r => r.json()),
+      ]);
+      if (cardRes.error) { showToast(cardRes.error); return; }
+
+      document.getElementById('inspTitle').textContent = cardRes.title;
+      document.getElementById('inspPath').textContent = cardRes.path;
+      const repoBase = (state.health && state.health.repo_web_url) ? state.health.repo_web_url.replace(/\/+$/, '') : '';
+      const giteaBtn = document.getElementById('btnGiteaLink');
+      if (repoBase) { giteaBtn.href = repoBase + '/src/branch/main/' + cardRes.path; giteaBtn.style.display = 'inline-flex'; } else { giteaBtn.style.display = 'none'; }
+
+      const cm = CAT_META[cardRes.category] || { color: '#94a3b8', label: cardRes.category };
+      const metaHtml = [
+        `<span class="pill" style="border-color:${cm.color}66;color:${cm.color}">${esc(cm.label)}</span>`,
+        `<span class="pill">${esc(cardRes.status)}</span>`,
+        `<span class="pill">PR ${(cardRes.pagerank || 0).toFixed(2)}</span>`,
+        cardRes.valid_from ? `<span class="pill">${esc(cardRes.valid_from)} → ${esc(cardRes.updated || 'now')}</span>` : '',
+        ...(cardRes.tags || []).slice(0, 6).map(t => `<span class="pill">#${esc(t)}</span>`),
+      ].join('');
+      document.getElementById('inspMeta').innerHTML = metaHtml;
+
+      const renderRelChips = (list, dir) => {
+        if (!list || !list.length) return '<span style="color:#64748b;font-size:11.5px">—</span>';
+        return list.map(e => {
+          const pm = state.predicates[e.type] || DEFAULT_PREDS.relates_to;
+          return `<span class="rel-chip" data-slug="${esc(e.slug)}">` +
+            `<span class="rel-pred" style="background:${pm.color}22;color:${pm.color}">${esc(e.type)}</span>` +
+            `<span>${esc(e.title)}</span></span>`;
+        }).join('');
+      };
+
+      const outList = cardRes.outbound || [];
+      const inList = cardRes.inbound || [];
+      const twoHop = egoRes.two_hop_ppr || [];
+
+      document.getElementById('outCount').textContent = outList.length;
+      document.getElementById('outCountMini').textContent = outList.length;
+      document.getElementById('inCount').textContent = inList.length;
+      document.getElementById('twoHopCount').textContent = twoHop.length;
+      document.getElementById('relTotalCount').textContent = outList.length + inList.length + twoHop.length;
+      document.getElementById('inspOut').innerHTML = renderRelChips(outList, 'out');
+      document.getElementById('inspOutMini').innerHTML = renderRelChips(outList.slice(0, 5), 'out');
+      document.getElementById('inspIn').innerHTML = renderRelChips(inList, 'in');
+      document.getElementById('inspTwoHop').innerHTML = twoHop.length
+        ? twoHop.map(x => `<span class="rel-chip" data-slug="${esc(x.slug)}"><span class="rel-pred" style="background:rgba(167,139,250,0.18);color:#c4b5fd">${(x.ppr*100).toFixed(1)}%</span><span>${esc(x.title)}</span></span>`).join('')
+        : '<span style="color:#64748b;font-size:11.5px">—</span>';
+
+      document.getElementById('inspBody').innerHTML = renderMarkdown(cardRes.body);
+      document.getElementById('inspector').querySelectorAll('[data-slug]').forEach(el => {
+        el.addEventListener('click', () => openInspector(el.dataset.slug));
+      });
+    } catch (err) {
+      showToast('Failed to load card: ' + err.message);
+    }
+  }
+
+  function closeInspector() {
+    state.selectedSlug = null;
+    state.egoFocusSlug = null;
+    document.getElementById('inspector').classList.remove('open');
+    document.getElementById('canvasCtrls').classList.remove('shifted');
+  }
+
+  // Live Multi-Hop PPR Recall
+  async function runRecall(query) {
+    const q = (query || '').trim();
+    if (!q) { clearRecall(); return; }
+    document.getElementById('searchInput').value = q;
+    document.getElementById('clearSearchBtn').style.display = 'inline-block';
+
+    try {
+      const resp = await fetch('/recall', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q, top_k: 8, min_score: 0.30, force: true, use_ppr: state.usePpr }),
+      });
+      const data = await resp.json();
+      const trace = data.graph_trace || { seeds: [], ppr_heat: {}, active_edges: [], ppr_ms: 0 };
+
+      const seedMap = new Map((trace.seeds || []).map(s => [s.slug, s.score]));
+      const heatMap = new Map(Object.entries(trace.ppr_heat || {}));
+      const activeEdges = trace.active_edges || [];
+
+      // Spawn glowing particles along every activated PPR edge!
+      const particles = [];
+      for (const ae of activeEdges) {
+        const pm = state.predicates[ae.type] || DEFAULT_PREDS.relates_to;
+        const count = ae.hop === 1 ? 2 : 1;
+        for (let k = 0; k < count; k++) {
+          particles.push({
+            source: ae.source,
+            target: ae.target,
+            color: ae.hop === 1 ? pm.color : '#a78bfa',
+            t: Math.random(),
+            speed: (ae.hop === 1 ? 0.0085 : 0.006) + Math.random() * 0.003,
+            size: ae.hop === 1 ? 3.2 : 2.3,
+          });
+        }
+      }
+
+      state.recallTrace = { seeds: seedMap, heat: heatMap, activeEdges, pulseStart: performance.now() };
+      state.particles = particles;
+
+      // Render Left Recall Rail + shift Legend right so they never overlap
+      const rail = document.getElementById('recallRail');
+      rail.classList.add('open');
+      document.getElementById('legendPanel').classList.add('shifted');
+      document.getElementById('recallMeta').textContent =
+        `${data.items.length} hits · ${data.latency_ms}ms (PPR ${trace.ppr_ms || 0}ms) · ${state.usePpr ? 'PPR ON' : 'PPR OFF'}`;
+
+      const listEl = document.getElementById('recallList');
+      if (!data.items.length) {
+        listEl.innerHTML = '<div style="padding:18px;text-align:center;color:#64748b">未命中相关记忆cards（静默门控）</div>';
+      } else {
+        listEl.innerHTML = data.items.map(it => {
+          const isSeed = seedMap.has(it.slug);
+          const hopCls = isSeed ? 'seed' : (it.hop >= 2 ? 'hop2' : 'hop1');
+          const hopLbl = isSeed ? 'SEED · Hop 0' : (it.hop >= 2 ? 'PPR · Hop 2' : 'PPR · Hop 1');
+          const hopPill = isSeed ? 'pill-seed' : (it.hop >= 2 ? 'pill-hop2' : 'pill-hop1');
+          const reasonPills = (it.reasons || []).slice(0, 2).map(r => `<span class="pill">${esc(r)}</span>`).join('');
+          return `<div class="hit-card ${hopCls}" data-slug="${esc(it.slug)}">
+            <div class="hit-top">
+              <div class="hit-title">${esc(it.title)}</div>
+              <div class="hit-score">${it.score.toFixed(3)}</div>
+            </div>
+            <div class="hit-tags"><span class="pill ${hopPill}">${hopLbl}</span>${reasonPills}</div>
+            <div class="hit-snip">${esc(cleanSnippet(it.snippet))}</div>
+          </div>`;
+        }).join('');
+        listEl.querySelectorAll('.hit-card').forEach(el => {
+          el.addEventListener('click', () => openInspector(el.dataset.slug));
+        });
+        // Gently center on top seed
+        flyTo(data.items[0].slug, 1.12);
+      }
+    } catch (err) {
+      showToast('Recall error: ' + err.message);
+    }
+  }
+
+  function clearRecall() {
+    state.recallTrace = null;
+    state.particles = [];
+    document.getElementById('searchInput').value = '';
+    document.getElementById('clearSearchBtn').style.display = 'none';
+    document.getElementById('recallRail').classList.remove('open');
+    document.getElementById('legendPanel').classList.remove('shifted');
+  }
+
+  // Render Filter Legend
+  function buildLegend(stats) {
+    const catRow = document.getElementById('catFilters');
+    catRow.innerHTML = '<span class="legend-label">NODES</span>';
+    for (const [cat, meta] of Object.entries(CAT_META)) {
+      const cnt = (stats.category_counts || {})[cat] || 0;
+      if (!cnt) continue;
+      const btn = document.createElement('span');
+      btn.className = 'filter-pill' + (state.activeCats.has(cat) ? '' : ' muted');
+      btn.innerHTML = `<span class="swatch" style="background:${meta.color}"></span>${meta.label} <span style="opacity:.6">${cnt}</span>`;
+      btn.onclick = () => {
+        if (state.activeCats.has(cat)) state.activeCats.delete(cat);
+        else state.activeCats.add(cat);
+        btn.classList.toggle('muted', !state.activeCats.has(cat));
+      };
+      catRow.appendChild(btn);
+    }
+
+    const predRow = document.getElementById('predFilters');
+    predRow.innerHTML = '<span class="legend-label">EDGES</span>';
+    for (const [pred, meta] of Object.entries(state.predicates)) {
+      const cnt = (stats.predicate_counts || {})[pred] || 0;
+      const btn = document.createElement('span');
+      btn.className = 'filter-pill' + (state.activePreds.has(pred) ? '' : ' muted');
+      btn.innerHTML = `<span class="swatch-line" style="background:${meta.color}"></span>${meta.label} <span style="opacity:.6">${cnt}</span>`;
+      btn.onclick = () => {
+        if (state.activePreds.has(pred)) state.activePreds.delete(pred);
+        else state.activePreds.add(pred);
+        btn.classList.toggle('muted', !state.activePreds.has(pred));
+      };
+      predRow.appendChild(btn);
+    }
+  }
+
+  // Render Table View
+  function renderTable(filterText = '') {
+    const q = filterText.trim().toLowerCase();
+    const list = state.nodes.filter(n =>
+      !q || n.slug.includes(q) || n.title.toLowerCase().includes(q) ||
+      n.category.includes(q) || (n.tags || []).some(t => t.toLowerCase().includes(q))
+    );
+    document.getElementById('tableCount').textContent = `${list.length} / ${state.nodes.length} cards`;
+    const tb = document.getElementById('tableBody');
+    tb.innerHTML = list.map(n => {
+      const cm = CAT_META[n.category] || { color: '#94a3b8', label: n.category };
+      return `<tr data-slug="${esc(n.slug)}">
+        <td style="font-family:var(--mono);color:#7dd3fc">${esc(n.slug)}</td>
+        <td style="font-weight:500;color:#f8fafc">${esc(n.title)}</td>
+        <td><span class="pill" style="border-color:${cm.color}55;color:${cm.color}">${esc(cm.label)}</span></td>
+        <td><span class="pill">${esc(n.status)}</span></td>
+        <td style="font-family:var(--mono);color:#94a3b8">${n.in_degree} / ${n.out_degree}</td>
+        <td style="font-family:var(--mono);color:#67e8f9">${(n.pagerank || 0).toFixed(2)}</td>
+        <td style="font-family:var(--mono);color:#94a3b8">${esc(n.updated || '—')}</td>
+      </tr>`;
+    }).join('');
+    tb.querySelectorAll('tr').forEach(tr => {
+      tr.addEventListener('click', () => openInspector(tr.dataset.slug));
+    });
+  }
+
+  // Load All Data
+  async function loadAll() {
+    try {
+      const [g, h, d] = await Promise.all([
+        fetch('/graph').then(r => r.json()),
+        fetch('/health').then(r => r.json()),
+        fetch('/dream/status').then(r => r.json()),
+      ]);
+      state.health = h;
+      state.dream = d;
+      if (g.predicates) state.predicates = g.predicates;
+
+      initPhysics(g.nodes || [], g.edges || []);
+      buildLegend(g.stats || {});
+      const pBar = document.getElementById('presetBar');
+      const topHubs = [...(g.nodes || [])].filter(n => n.category !== 'episodes').sort((a, b) => (b.pagerank || 0) - (a.pagerank || 0)).slice(0, 6);
+      pBar.innerHTML = topHubs.map(h => {
+        const lbl = h.title.length > 14 ? h.title.slice(0, 13) + '…' : h.title;
+        return `<span class="preset-chip" data-q="${esc(h.title + ' ' + (h.tags || []).slice(0, 2).join(' '))}">✦ ${esc(lbl)}</span>`;
+      }).join('');
+      pBar.querySelectorAll('.preset-chip').forEach(ch => ch.addEventListener('click', () => runRecall(ch.dataset.q)));
+      renderTable('');
+
+      const dot = document.getElementById('statusDot');
+      dot.classList.toggle('dot-warn', h.embed_status !== 'ready');
+      document.getElementById('hudStats').textContent =
+        `${h.doc_count} Nodes · ${h.typed_edge_count}/${h.edge_count} Typed Edges · HEAD ${h.repo_head} · ${h.embed_status}`;
+      document.getElementById('pendingBadge').textContent = d.pending_items || 0;
+      refreshOpsModal();
+    } catch (err) {
+      document.getElementById('hudStats').textContent = 'Load failed: ' + err.message;
+    }
+  }
+
+  function refreshOpsModal() {
+    const h = state.health, d = state.dream;
+    if (!h || !d) return;
+    document.getElementById('opsGraphStat').textContent = `${h.doc_count} cards / ${h.typed_edge_count} typed edges`;
+    const win = d.window || {};
+    document.getElementById('opsWindowStat').innerHTML = win.off_peak_discount
+      ? `<span style="color:#34d399">Off-Peak</span> (${win.is_weekend ? 'Weekend' : 'Weekday'})`
+      : `<span style="color:#fbbf24">Peak Paused</span> (${d.config.peak_windows})`;
+    document.getElementById('opsInboxStat').textContent = `${d.pending_items} pending / ${d.archived_items} archived`;
+    const c = h.connectors || {};
+    const g = c.gitea || {}, cl = c.clip || {};
+    document.getElementById('opsConnStat').textContent = `Gitea ${g.tracked_repo_count || 0} repos · Clips ${cl.total_clips || 0}`;
+    const st = d.state || {};
+    document.getElementById('opsLastDream').innerHTML =
+      `Status: <code>${esc(st.last_status)}</code> · Time: <code>${esc(st.last_run_at || '-')}</code> · Commit: <code>${esc(st.last_commit || '-')}</code><br/>${esc(st.last_summary || '—')}`;
+  }
+
+  // Bind UI Events
+  const searchInput = document.getElementById('searchInput');
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') runRecall(searchInput.value);
+    if (e.key === 'Escape') { clearRecall(); searchInput.blur(); }
+  });
+  document.getElementById('clearSearchBtn').onclick = clearRecall;
+  document.getElementById('btnCloseRecall').onclick = clearRecall;
+  document.getElementById('btnCloseInsp').onclick = closeInspector;
+
+  // Inspector Tab Switching
+  document.getElementById('tabOverview').onclick = () => {
+    document.getElementById('tabOverview').classList.add('active');
+    document.getElementById('tabRelations').classList.remove('active');
+    document.getElementById('paneOverview').style.display = 'block';
+    document.getElementById('paneRelations').style.display = 'none';
+  };
+  document.getElementById('tabRelations').onclick = () => {
+    document.getElementById('tabRelations').classList.add('active');
+    document.getElementById('tabOverview').classList.remove('active');
+    document.getElementById('paneRelations').style.display = 'block';
+    document.getElementById('paneOverview').style.display = 'none';
+  };
+
+  document.getElementById('pprToggle').onclick = () => {
+    state.usePpr = !state.usePpr;
+    const btn = document.getElementById('pprToggle');
+    btn.textContent = state.usePpr ? 'PPR ON' : 'PPR OFF';
+    btn.classList.toggle('off', !state.usePpr);
+    if (searchInput.value.trim()) runRecall(searchInput.value);
+  };
+
+  document.querySelectorAll('.preset-chip').forEach(ch => {
+    ch.addEventListener('click', () => runRecall(ch.dataset.q));
+  });
+
+  document.getElementById('btnSimPpr').onclick = () => {
+    const n = state.nodeMap.get(state.selectedSlug);
+    if (n) runRecall(n.title + ' ' + (n.tags || []).slice(0, 3).join(' '));
+  };
+  document.getElementById('btnFocusEgo').onclick = () => {
+    state.egoFocusSlug = state.egoFocusSlug === state.selectedSlug ? null : state.selectedSlug;
+    showToast(state.egoFocusSlug ? `已锁定邻域：${state.egoFocusSlug}` : '已Cancel邻域锁定');
+  };
+
+  // View Switching
+  document.getElementById('btnGraphView').onclick = () => {
+    document.getElementById('tableView').classList.remove('open');
+    document.getElementById('btnGraphView').classList.add('btn-active');
+    document.getElementById('btnTableView').classList.remove('btn-active');
+  };
+  document.getElementById('btnTableView').onclick = () => {
+    document.getElementById('tableView').classList.add('open');
+    document.getElementById('btnTableView').classList.add('btn-active');
+    document.getElementById('btnGraphView').classList.remove('btn-active');
+  };
+  document.getElementById('tableFilter').addEventListener('input', (e) => renderTable(e.target.value));
+
+  // Canvas Controls
+  document.getElementById('btnZoomIn').onclick = () => { state.cam.targetZoom = Math.min(3.2, state.cam.targetZoom * 1.25); };
+  document.getElementById('btnZoomOut').onclick = () => { state.cam.targetZoom = Math.max(0.32, state.cam.targetZoom * 0.8); };
+  document.getElementById('btnResetCam').onclick = resetCamera;
+  document.getElementById('btnToggleLabels').onclick = (e) => {
+    state.showAllLabels = !state.showAllLabels;
+    e.currentTarget.classList.toggle('btn-active', state.showAllLabels);
+  };
+  document.getElementById('btnTogglePhysics').onclick = (e) => {
+    state.physicsRunning = !state.physicsRunning;
+    e.currentTarget.textContent = state.physicsRunning ? '⏸ Physics' : '▶ Physics';
+    if (state.physicsRunning) state.energy = 0.6;
+  };
+
+  // Quick Clip Modal
+  const clipModal = document.getElementById('clipModal');
+  document.getElementById('btnOpenClip').onclick = () => clipModal.classList.add('open');
+  document.getElementById('btnCloseClip').onclick = () => clipModal.classList.remove('open');
+  document.getElementById('btnCancelClip').onclick = () => clipModal.classList.remove('open');
+  document.getElementById('btnSubmitClip').onclick = async () => {
+    const payload = {
+      url: document.getElementById('clipUrl').value.trim(),
+      title: document.getElementById('clipTitle').value.trim(),
+      note: document.getElementById('clipNote').value.trim(),
+      text: document.getElementById('clipText').value.trim(),
+      tags: document.getElementById('clipTags').value.split(',').map(s => s.trim()).filter(Boolean),
+    };
+    const res = await fetch('/connectors/clip', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    }).then(r => r.json());
+    if (res.ok) {
+      showToast(`已入队 Inbox (${res.queued_id}) · ${res.title}`);
+      clipModal.classList.remove('open');
+      ['clipUrl','clipTitle','clipNote','clipText','clipTags'].forEach(id => document.getElementById(id).value = '');
+      loadAll();
+    } else {
+      showToast('Clip 失败: ' + (res.error || 'unknown'));
+    }
+  };
+
+  // Ops Modal
+  const opsModal = document.getElementById('opsModal');
+  const opsLog = document.getElementById('opsLog');
+  document.getElementById('btnOpenOps').onclick = () => { refreshOpsModal(); opsModal.classList.add('open'); };
+  document.getElementById('btnCloseOps').onclick = () => opsModal.classList.remove('open');
+
+  async function runOpsAction(label, url) {
+    opsLog.textContent = `[Running] ${label}…`;
+    try {
+      const res = await fetch(url, { method: 'POST' }).then(r => r.json());
+      opsLog.textContent = JSON.stringify(res, null, 2);
+      showToast(`${label} 完成`);
+      loadAll();
+    } catch (err) {
+      opsLog.textContent = `Error: ${err.message}`;
+    }
+  }
+  document.getElementById('btnSyncGitea').onclick = () => runOpsAction('Sync Gitea Repos', '/connectors/gitea/sync');
+  document.getElementById('btnReindexPull').onclick = () => runOpsAction('Git Pull & Reindex', '/reindex?pull=true');
+  document.getElementById('btnDreamDry').onclick = () => runOpsAction('Dream Dry-Run', '/dream/trigger?dry_run=true');
+  document.getElementById('btnDreamRun').onclick = () => runOpsAction('Trigger Dream', '/dream/trigger');
+
+  // Keyboard Shortcuts
+  window.addEventListener('keydown', (e) => {
+    if ((e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      searchInput.focus();
+    } else if (e.key === 'Escape') {
+      clipModal.classList.remove('open');
+      opsModal.classList.remove('open');
+      if (document.getElementById('inspector').classList.contains('open')) closeInspector();
+    }
+  });
+
+  loadAll();
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

@@ -1,8 +1,5 @@
-"""Personal Memory Hub — FastAPI server, status dashboard, and native Streamable HTTP MCP."""
-
 import datetime
 import hashlib
-import html
 import json
 import os
 import re
@@ -14,11 +11,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from connectors import ConnectorManager
 from dream_worker import DreamWorker
-from indexer import MemoryIndex, redact_text
+from indexer import PREDICATES, MemoryIndex, redact_text
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -29,9 +27,10 @@ GIT_REMOTE_URL = os.environ.get("GIT_REMOTE_URL", "")
 GIT_USER_NAME = os.environ.get("GIT_USER_NAME", "Memory Hub")
 GIT_USER_EMAIL = os.environ.get("GIT_USER_EMAIL", "memory-hub@example.local")
 MEMORY_OWNER_NAME = os.environ.get("MEMORY_OWNER_NAME", "user")
-MEMORY_REPO_WEB_URL = os.environ.get("MEMORY_REPO_WEB_URL", "")
+MEMORY_REPO_WEB_URL = os.environ.get("MEMORY_REPO_WEB_URL", "").rstrip("/")
 SSH_MOUNT_DIR = Path(os.environ.get("SSH_MOUNT_DIR", "/mnt/ssh"))
 RUNTIME_SSH_DIR = Path("/tmp/memory-hub-ssh")
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 INBOX_DIR.mkdir(parents=True, exist_ok=True)
 (INBOX_DIR / "pending").mkdir(parents=True, exist_ok=True)
@@ -70,7 +69,8 @@ def git_run(args: List[str], check: bool = False) -> Tuple[int, str, str]:
 
 def git_sync_push(commit_msg: str) -> Dict[str, Any]:
     if GIT_REMOTE_URL:
-        git_run(["remote", "set-url", "origin", GIT_REMOTE_URL])
+        if GIT_REMOTE_URL:
+            git_run(["remote", "set-url", "origin", GIT_REMOTE_URL])
     git_run(["config", "user.name", GIT_USER_NAME])
     git_run(["config", "user.email", GIT_USER_EMAIL])
     git_run(["add", "-A"])
@@ -96,8 +96,9 @@ def git_head() -> str:
 
 
 index = MemoryIndex(REPO_DIR, INDEX_DIR, MODELS_DIR, EMBED_MODEL)
+connectors = ConnectorManager(INBOX_DIR, INDEX_DIR)
 dream_worker = DreamWorker(REPO_DIR, INBOX_DIR, INDEX_DIR, index, git_sync_push)
-app = FastAPI(title="Personal Memory Hub", version="1.1.0")
+app = FastAPI(title="Personal Memory Hub", version="2.0.0")
 
 
 @app.on_event("startup")
@@ -108,10 +109,11 @@ def on_startup():
 
 class RecallRequest(BaseModel):
     query: str
-    top_k: int = Field(default=3, ge=1, le=10)
-    min_score: float = Field(default=0.52, ge=0.0, le=1.0)
+    top_k: int = Field(default=5, ge=1, le=12)
+    min_score: float = Field(default=0.48, ge=0.0, le=1.0)
     include_archived: bool = False
     force: bool = False
+    use_ppr: bool = True
     scope: Optional[str] = None
     harness: Optional[str] = None
     workspace: Optional[str] = None
@@ -136,7 +138,16 @@ class WriteCardRequest(BaseModel):
     scope: str = "global"
     tags: List[str] = Field(default_factory=list)
     related: List[str] = Field(default_factory=list)
+    relations: List[Dict[str, str]] = Field(default_factory=list)
     push: bool = True
+
+
+class ClipRequest(BaseModel):
+    title: str = ""
+    url: str = ""
+    text: str = ""
+    note: str = ""
+    tags: List[str] = Field(default_factory=list)
 
 
 def write_wiki_card(req: WriteCardRequest) -> Dict[str, Any]:
@@ -149,13 +160,32 @@ def write_wiki_card(req: WriteCardRequest) -> Dict[str, Any]:
     target.parent.mkdir(parents=True, exist_ok=True)
 
     clean_content = redact_text(req.content.strip())
-    rel_links = [
-        f'"[[{re.sub(r"[^a-zA-Z0-9_-]+", "-", x.strip().strip("[]").lower())}]]"'
-        for x in req.related
-        if x.strip()
-    ]
+    typed_map: Dict[str, str] = {}
+    for r in req.relations:
+        if isinstance(r, dict):
+            to_s = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(r.get("to") or r.get("target") or "").strip().strip("[]").lower()).strip("-")
+            tp = str(r.get("type") or r.get("predicate") or "relates_to").strip().lower()
+            if to_s and to_s != safe_slug:
+                typed_map[to_s] = tp if tp in PREDICATES else "relates_to"
+
+    rel_slugs: List[str] = []
+    for x in req.related:
+        s = re.sub(r"[^a-zA-Z0-9_-]+", "-", x.strip().strip("[]").lower()).strip("-")
+        if s and s != safe_slug:
+            rel_slugs.append(s)
+            typed_map.setdefault(s, "relates_to")
+    for s in sorted(typed_map.keys()):
+        if s not in rel_slugs:
+            rel_slugs.append(s)
+
+    rel_links = [f'"[[{s}]]"' for s in rel_slugs]
     tags_yaml = ", ".join(req.tags)
     related_yaml = ", ".join(rel_links)
+    relations_block = ""
+    if typed_map:
+        relations_block = "relations:\n" + "\n".join(
+            f"  - {{ to: {to_s}, type: {tp} }}" for to_s, tp in sorted(typed_map.items())
+        ) + "\n"
 
     md = (
         f"---\n"
@@ -167,6 +197,7 @@ def write_wiki_card(req: WriteCardRequest) -> Dict[str, Any]:
         f"superseded_by: null\n"
         f"tags: [{tags_yaml}]\n"
         f"related: [{related_yaml}]\n"
+        f"{relations_block}"
         f"---\n\n"
         f"{clean_content}\n"
     )
@@ -185,66 +216,31 @@ def write_wiki_card(req: WriteCardRequest) -> Dict[str, Any]:
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
-    ds = dream_worker.status()
-    st = ds["state"]
-    cards = sorted(index.docs.values(), key=lambda d: (d["path"], d["slug"]))
-    rows = "".join(
-        f"<tr><td><code>{html.escape(c['slug'])}</code></td>"
-        f"<td>{html.escape(c['title'])}</td>"
-        f"<td><code>{html.escape(c['status'])}</code></td>"
-        f"<td><code>{html.escape(c['scope'])}</code></td>"
-        f"<td>{html.escape(c['updated'])}</td></tr>"
-        for c in cards
-    )
-    repo_link = (
-        f' · <a href="{html.escape(MEMORY_REPO_WEB_URL)}" target="_blank">Git Repo</a>'
-        if MEMORY_REPO_WEB_URL
-        else ""
-    )
-    page = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Personal Memory Hub</title>
-<style>
-body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:920px;margin:2rem auto;padding:0 1rem;color:#1f2937;background:#f9fafb}}
-h1{{margin:0 0 .25rem;font-size:1.5rem}} .sub{{color:#6b7280;margin-bottom:1.25rem;font-size:.92rem}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.75rem;margin-bottom:1.25rem}}
-.card{{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:.85rem 1rem}}
-.k{{color:#6b7280;font-size:.8rem}} .v{{font-size:1.2rem;font-weight:600;margin-top:.2rem}}
-table{{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;font-size:.9rem}}
-th,td{{text-align:left;padding:.55rem .75rem;border-bottom:1px solid #f3f4f6}} th{{background:#f3f4f6;font-weight:600}}
-code{{background:#f3f4f6;padding:.1rem .35rem;border-radius:4px;font-size:.85em}}
-a{{color:#2563eb;text-decoration:none}} a:hover{{text-decoration:underline}}
-</style></head><body>
-<h1>Personal Memory Hub</h1>
-<div class="sub">Local-First Cross-Harness Wiki &amp; Dream Engine · Git HEAD <code>{html.escape(git_head())}</code>{repo_link} · <a href="/health">/health</a> · <a href="/dream/status">/dream/status</a></div>
-<div class="grid">
-  <div class="card"><div class="k">Wiki Cards</div><div class="v">{len(index.docs)}</div></div>
-  <div class="card"><div class="k">Embedder</div><div class="v">{html.escape(index.embed_status)}</div></div>
-  <div class="card"><div class="k">Inbox Pending / Archived</div><div class="v">{ds['pending_items']} / {ds['archived_items']}</div></div>
-  <div class="card"><div class="k">Dream Model</div><div class="v">{html.escape(str(ds['config']['model']))}</div></div>
-</div>
-<div class="card" style="margin-bottom:1rem">
-  <div class="k">Last Dream Run</div>
-  <div style="margin-top:.35rem">Status: <code>{html.escape(str(st.get('last_status')))}</code> · At: <code>{html.escape(str(st.get('last_run_at') or '-'))}</code> · Commit: <code>{html.escape(str(st.get('last_commit') or '-'))}</code><br/>Summary: {html.escape(str(st.get('last_summary') or '—'))}</div>
-</div>
-<table><thead><tr><th>Slug</th><th>Title</th><th>Status</th><th>Scope</th><th>Updated</th></tr></thead><tbody>{rows}</tbody></table>
-</body></html>"""
-    return HTMLResponse(page)
+    ui_file = STATIC_DIR / "index.html"
+    if ui_file.exists():
+        return FileResponse(ui_file, media_type="text/html; charset=utf-8")
+    return HTMLResponse("<h1>Personal Memory Hub v2.0</h1><p>UI static/index.html missing.</p>")
 
 
 @app.get("/health")
 def health():
     ds = dream_worker.status()
+    g_stats = index.get_graph().get("stats", {})
     return {
         "status": "ok",
-        "version": "1.1.0",
+        "version": "2.0.0",
         "repo_head": git_head(),
+        "owner": MEMORY_OWNER_NAME,
+        "repo_web_url": MEMORY_REPO_WEB_URL,
         "doc_count": len(index.docs),
+        "edge_count": g_stats.get("edge_count", 0),
+        "typed_edge_count": g_stats.get("typed_edge_count", 0),
         "embed_model": EMBED_MODEL,
         "embed_status": index.embed_status,
         "embed_error": index.embed_error,
         "pending_inbox": ds["pending_items"],
         "dream": ds["config"],
+        "connectors": connectors.status(),
     }
 
 
@@ -253,9 +249,24 @@ def l0_index():
     text = index.get_l0_index()
     return {
         "repo_head": git_head(),
+        "owner": MEMORY_OWNER_NAME,
+        "repo_web_url": MEMORY_REPO_WEB_URL,
         "chars": len(text),
         "content": text,
     }
+
+
+@app.get("/graph")
+def graph_full():
+    return index.get_graph()
+
+
+@app.get("/graph/{slug}")
+def graph_ego(slug: str):
+    res = index.get_graph(slug)
+    if "error" in res:
+        return JSONResponse(res, status_code=404)
+    return res
 
 
 @app.post("/recall")
@@ -267,6 +278,7 @@ def recall(req: RecallRequest):
         include_archived=req.include_archived,
         force=req.force,
         scope_filter=req.scope,
+        use_ppr=req.use_ppr,
     )
 
 
@@ -346,74 +358,124 @@ def dream_trigger(dry_run: bool = False, max_items: Optional[int] = None):
     return dream_worker.run_dream(dry_run=dry_run, max_items=max_items)
 
 
+# ---------------- Lightweight Connectors (/connectors) ----------------
+
+
+@app.get("/connectors/status")
+def connectors_status():
+    return connectors.status()
+
+
+@app.post("/connectors/gitea/sync")
+def connectors_gitea_sync(force: bool = False, dry_run: bool = False, max_repos: int = 20):
+    return connectors.sync_gitea(force=force, dry_run=dry_run, max_repos=max_repos)
+
+
+@app.post("/connectors/clip")
+def connectors_clip(req: ClipRequest):
+    return connectors.ingest_clip(
+        title=req.title,
+        url=req.url,
+        text=req.text,
+        note=req.note,
+        tags=req.tags,
+    )
+
+
 # ---------------- Native MCP Streamable HTTP Endpoint (/mcp) ----------------
 
 MCP_TOOLS = [
     {
         "name": "memory_index",
-        "description": f"Read {MEMORY_OWNER_NAME}'s L0 personal worldview index (index.md) listing preferences, active ideas, concepts, and project anchors.",
+        "description": "Read the user's L0 personal worldview index (index.md) listing preferences, active ideas, concepts, and project anchors.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "memory_search",
-        "description": "Hybrid semantic + keyword + wikilink 1-hop search over the personal local-first memory wiki.",
+        "description": "Hybrid semantic + keyword + weighted directed PPR multi-hop search over the user's personal local-first memory wiki.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Concept, question, idea name, or keywords to search."},
-                "top_k": {"type": "integer", "default": 5, "minimum": 1, "maximum": 10},
+                "top_k": {"type": "integer", "default": 5, "minimum": 1, "maximum": 12},
                 "include_archived": {"type": "boolean", "default": False},
+                "use_ppr": {"type": "boolean", "default": True},
             },
             "required": ["query"],
         },
     },
     {
         "name": "memory_read",
-        "description": "Read the full Markdown content and backlinks of a specific memory card by slug or relative path.",
+        "description": "Read the full Markdown content, typed outbound/inbound predicate relations, and backlinks of a specific personal memory card.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "description": "Card slug (e.g. 'always-on-agents') or relative path."},
+                "target": {"type": "string", "description": "Card slug (e.g. 'persona-agent') or relative path."},
             },
             "required": ["target"],
         },
     },
     {
         "name": "memory_graph",
-        "description": "Inspect the wikilink graph for a specific card slug, or omit slug to list all cards and links.",
+        "description": "Inspect the typed predicate knowledge graph and 2-hop PPR neighborhood for a specific card slug, or omit slug for full graph stats.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "slug": {"type": "string", "description": "Optional card slug to inspect inbound/outbound neighbors."},
+                "slug": {"type": "string", "description": "Optional card slug to inspect typed inbound/outbound relations and 2-hop PPR neighbors."},
             },
         },
     },
     {
         "name": "memory_write",
-        "description": "Create or update a Markdown wiki card in personal memory, commit & push to Git, and refresh the search index.",
+        "description": "Create or update a Markdown wiki card in the user's personal memory (supports typed micro-ontology relations), commit & push to Gitea, and refresh index.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "category": {"type": "string", "enum": ["profile", "ideas", "concepts", "projects", "decisions"]},
-                "slug": {"type": "string", "description": "ASCII kebab-case filename slug."},
+                "slug": {"type": "string", "description": "ASCII kebab-case filename slug (e.g. 'voice-agent-idea')."},
                 "title": {"type": "string"},
                 "content": {"type": "string", "description": "Markdown body without frontmatter."},
                 "status": {"type": "string", "default": "exploring"},
                 "scope": {"type": "string", "default": "global"},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "related": {"type": "array", "items": {"type": "string"}, "description": "Related card slugs for wikilinks."},
+                "relations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "to": {"type": "string"},
+                            "type": {"type": "string", "enum": list(PREDICATES.keys())},
+                        },
+                        "required": ["to", "type"],
+                    },
+                },
             },
             "required": ["category", "slug", "title", "content"],
         },
     },
     {
         "name": "memory_dream",
-        "description": "Inspect Dream Worker status, test LLM connectivity, preview a dry-run consolidation, or trigger an immediate consolidation.",
+        "description": "Inspect Dream Worker status, preview a dry-run consolidation, trigger consolidation, or sync lightweight connectors.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["status", "dry_run", "run", "test_llm"], "default": "status"},
+                "action": {"type": "string", "enum": ["status", "dry_run", "run", "test_llm", "gitea_sync"], "default": "status"},
                 "max_items": {"type": "integer", "minimum": 1, "maximum": 50},
+            },
+        },
+    },
+    {
+        "name": "memory_clip",
+        "description": "Quickly clip a web URL, excerpt, or fleeting insight into the user's Memory Hub inbox for sleep-time consolidation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "url": {"type": "string"},
+                "text": {"type": "string"},
+                "note": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
             },
         },
     },
@@ -434,16 +496,19 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             min_score=0.25,
             include_archived=bool(args.get("include_archived", False)),
             force=True,
+            use_ppr=bool(args.get("use_ppr", True)),
         )
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     if name == "memory_read":
         card = index.get_card(str(args.get("target", "")))
         if not card:
             return _mcp_text_result(f"Card not found: {args.get('target')}", is_error=True)
+        out_rels = [f"{e['type']} -> [[{e['slug']}]]" for e in card.get("outbound", [])]
+        in_rels = [f"[[{e['slug']}]] -{e['type']}->" for e in card.get("inbound", [])]
         out = (
-            f"# File: {card['path']} (status={card['status']}, scope={card['scope']})\n"
-            f"Outbound links: {card['links']}\n"
-            f"Backlinks: {card['backlinks']}\n\n"
+            f"# File: {card['path']} (status={card['status']}, scope={card['scope']}, pagerank={card.get('pagerank', 0)})\n"
+            f"Outbound typed relations: {out_rels}\n"
+            f"Inbound typed relations: {in_rels}\n\n"
             f"{card['raw']}"
         )
         return _mcp_text_result(out)
@@ -460,6 +525,7 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             scope=args.get("scope", "global"),
             tags=args.get("tags") or [],
             related=args.get("related") or [],
+            relations=args.get("relations") or [],
         )
         res = write_wiki_card(req)
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
@@ -474,8 +540,19 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             res = dream_worker.run_dream(dry_run=True, max_items=max_items)
         elif action == "run":
             res = dream_worker.run_dream(dry_run=False, max_items=max_items)
+        elif action == "gitea_sync":
+            res = connectors.sync_gitea(force=False, dry_run=False)
         else:
             return _mcp_text_result(f"Unknown dream action: {action}", is_error=True)
+        return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
+    if name == "memory_clip":
+        res = connectors.ingest_clip(
+            title=str(args.get("title") or ""),
+            url=str(args.get("url") or ""),
+            text=str(args.get("text") or ""),
+            note=str(args.get("note") or ""),
+            tags=args.get("tags") or [],
+        )
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     return _mcp_text_result(f"Unknown tool: {name}", is_error=True)
 
@@ -504,8 +581,8 @@ async def mcp_post(request: Request):
                 "result": {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "personal-memory-hub", "version": "1.1.0"},
-                    "instructions": "Local-first personal memory wiki. Use memory_search/memory_read/memory_write/memory_dream to inspect or maintain personal memory.",
+                    "serverInfo": {"name": "personal-memory-hub", "version": "2.0.0"},
+                    "instructions": "Local-first personal memory wiki with micro-ontology typed edges and numpy PPR multi-hop recall.",
                 },
             }
         if method == "ping":

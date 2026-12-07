@@ -41,8 +41,10 @@ Modern AI coding agents excel at reasoning and tool execution, yet long-term col
 
 ## Key Features
 
-- **Local-First & Portable**: Every memory card is standard Obsidian-compatible Markdown with bi-temporal YAML frontmatter (`valid_from`, `updated`, `superseded_by`) and `[[wikilinks]]`.
-- **Sub-15 ms Bilingual Hybrid Recall (CPU-Only)**: Fuses ASCII + CJK n-gram SQLite FTS5, section-chunked multilingual ONNX embeddings (`paraphrase-multilingual-MiniLM-L12-v2`), and 1-hop wikilink graph diffusion—no GPU required.
+- **Local-First & Portable Micro-Ontology**: Every memory card is Obsidian-compatible Markdown with bi-temporal YAML frontmatter (`valid_from`, `updated`, `superseded_by`), `[[wikilinks]]`, and **7 action-oriented typed predicate edges** (`depends_on`, `implements`, `governs`, `evolves_from`, `supersedes`, `inspires`, `relates_to`).
+- **Sub-20 ms Bilingual Hybrid + `numpy` PPR Multi-Hop Recall (CPU-Only)**: Fuses ASCII + CJK n-gram SQLite FTS5, section-chunked multilingual ONNX embeddings (`paraphrase-multilingual-MiniLM-L12-v2`), and weighted directed **Personalized PageRank (PPR)** multi-hop diffusion (~0.5 ms in pure `numpy`) with explainable paths—no graph database or GPU required.
+- **Interactive Dark Optical-Glass Constellation UI**: Built-in zero-CDN 60fps Canvas knowledge constellation at `/` with live PPR multi-hop photon-pulse visualization, clickable category/predicate filters, slide-over Markdown & 2-hop inspector, Quick-Clip modal, and Dream/Connector console.
+- **Lightweight Built-In Connectors**: Incremental Gitea repository sync (`/connectors/gitea/sync`) and Web/Text Quick-Clip (`/connectors/clip` + `memory_clip` MCP tool) right inside the same container.
 - **Dual-Channel Harness Integration**:
   - **Push (Implicit Hooks)**: Injects a compact L0 worldview index at session start, surfaces top-K soft hints before prompts (guarded by a Quiet Gate and score threshold), and captures turns asynchronously on stop.
   - **Pull (Streamable HTTP MCP)**: Native `/mcp` endpoint for deep card reads, graph traversal, explicit writes, and on-demand consolidation.
@@ -62,8 +64,8 @@ flowchart LR
     end
 
     subgraph HUB["Self-Hosted Memory Hub (Single Docker Container · :8788)"]
-        API["FastAPI Server + Native MCP (/mcp)<br/>REST Recall/Ingest + Status Dashboard"]
-        IDX["Derived Hybrid Index (~6-15ms)<br/>Bilingual FTS5 · Section ONNX · 1-Hop Graph"]
+        API["FastAPI Server + Native MCP (/mcp)<br/>REST Recall/Ingest + Constellation UI + Connectors"]
+        IDX["Derived Hybrid Index (~10-20ms)<br/>Bilingual FTS5 · Section ONNX · Typed numpy PPR"]
         WIKI["Canonical Markdown Wiki (Git)<br/>L0 index.md · L1 wiki/ · L2 episodes/ · raw/"]
         DREAM["Dream Worker (4-Stage Auto-Dream)<br/>Triage · Merge · Guardrails · Git Push"]
         GIT["Private Git Server<br/>(Gitea / GitHub / GitLab)"]
@@ -84,7 +86,7 @@ flowchart LR
 | Component | Role | Implementation |
 | :--- | :--- | :--- |
 | **1. Canonical Wiki** | Durable, human-editable Source of Truth | Private Git repo (`index.md`, `wiki/`, `episodes/`, `raw/`, `SCHEMA.md`) |
-| **2. Hybrid Index** | Disposable sub-15 ms search cache | SQLite FTS5 + `fastembed` ONNX (`multilingual-MiniLM-L12-v2`) + `[[wikilink]]` graph |
+| **2. Hybrid + PPR Index** | Disposable sub-20 ms multi-hop search cache | SQLite FTS5 + `fastembed` ONNX (`multilingual-MiniLM-L12-v2`) + 7-predicate `numpy` PPR graph |
 | **3. Dream Worker** | Zero-friction offline memory synthesis | 4-stage pipeline with path/length/redaction guards & automated Git commits |
 | **4. Thin Adapters** | Cross-harness Push + Pull bridge | Stdlib-only Python hook (`mem_hook.py`) + Pi TypeScript extension + `/mcp` |
 
@@ -155,11 +157,12 @@ The server implements the MCP Streamable HTTP (`2025-03-26`) protocol natively a
 | Tool | Description |
 | :--- | :--- |
 | `memory_index` | Read the compact L0 worldview index (`index.md`). |
-| `memory_search` | Run hybrid semantic + keyword + 1-hop graph search across the wiki. |
-| `memory_read` | Read the full Markdown content, outbound links, and backlinks of a card. |
-| `memory_graph` | Inspect a card's wikilink neighborhood or list the entire knowledge graph. |
-| `memory_write` | Create/update a card, append `log.md`, rebuild the index, and push to Git. |
-| `memory_dream` | Inspect Dream Worker status, test LLM connectivity, preview (`dry_run`), or trigger consolidation. |
+| `memory_search` | Run hybrid semantic + keyword + weighted directed `numpy` PPR multi-hop search. |
+| `memory_read` | Read the full Markdown content, typed outbound/inbound relations, and backlinks of a card. |
+| `memory_graph` | Inspect a card's typed relations & 2-hop PPR neighborhood, or fetch full graph stats. |
+| `memory_write` | Create/update a card (with optional typed `relations`), append `log.md`, rebuild index, and push to Git. |
+| `memory_dream` | Inspect Dream Worker status, test LLM connectivity, preview (`dry_run`), trigger consolidation, or sync Gitea (`gitea_sync`). |
+| `memory_clip` | Quickly clip a URL (auto-fetched readable text), excerpt, or fleeting note straight into Inbox. |
 
 ---
 
@@ -179,9 +182,11 @@ personal-memory-hub/
 ├── server/
 │   ├── Dockerfile                      # Single Python 3.12 container image
 │   ├── requirements.txt
-│   ├── indexer.py                      # Bilingual FTS5 + section ONNX + 1-hop graph + Quiet Gate
-│   ├── dream_worker.py                 # 4-stage sleep-time consolidator + background scheduler
-│   ├── server.py                       # FastAPI REST API + Streamable HTTP MCP + HTML dashboard
+│   ├── indexer.py                      # Bilingual FTS5 + section ONNX + 7-predicate numpy PPR + Quiet Gate
+│   ├── connectors.py                   # Lightweight Gitea incremental sync & Web/Text Quick-Clip connectors
+│   ├── dream_worker.py                 # 4-stage sleep-time consolidator + typed relations + off-peak scheduler
+│   ├── server.py                       # FastAPI REST API + Streamable HTTP MCP + Connectors + Constellation UI
+│   ├── static/index.html               # Zero-CDN 60fps dark optical-glass interactive knowledge constellation UI
 │   ├── docker-compose.example.yaml     # Parameterized Compose template
 │   └── .env.example                    # Parameterized environment template
 ├── wiki-template/                      # Starter template for a private personal-memory Git repo
