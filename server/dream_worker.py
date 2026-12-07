@@ -274,7 +274,14 @@ class DreamWorker:
         parts: List[str] = []
         budget = 26000
         used = 0
+        included_files: List[Path] = []
+        included_items: List[Dict[str, Any]] = []
+        file_by_name = {f.name: f for f in files}
+        budget_full = False
+
         for gkey, turns in grouped.items():
+            if budget_full:
+                break
             ws = turns[0].get("workspace") or ""
             header = f"\n=== Session {gkey} (workspace: {ws}, turns: {len(turns)}) ===\n"
             parts.append(header)
@@ -283,17 +290,24 @@ class DreamWorker:
                 ts = str(t.get("received_at") or "")[:19]
                 u = redact_text(str(t.get("user_input") or "").strip())[:1400]
                 a = redact_text(str(t.get("assistant_output") or "").strip())[:1800]
+                fname = t.get("_file")
+                fpath = file_by_name.get(fname)
                 if not u and not a:
+                    if fpath and fpath not in included_files:
+                        included_files.append(fpath)
+                        included_items.append(t)
                     continue
                 chunk = f"[{ts}]\nUser: {u}\nAssistant: {a}\n---\n"
-                if used + len(chunk) > budget:
+                if included_items and used + len(chunk) > budget:
+                    budget_full = True
                     break
                 parts.append(chunk)
                 used += len(chunk)
-            if used >= budget:
-                break
+                if fpath and fpath not in included_files:
+                    included_files.append(fpath)
+                    included_items.append(t)
 
-        return files, items, "".join(parts).strip()
+        return included_files, included_items, "".join(parts).strip()
 
     def _read_existing_meta(self, target: Path, default_today: str) -> Tuple[str, Dict[str, str]]:
         """Preserve existing valid_from and typed relations when updating an existing card."""
@@ -483,6 +497,31 @@ class DreamWorker:
                 content = redact_text(str(op.get("content") or "").strip())
                 if cat not in ALLOWED_CATEGORIES or not slug or len(content) < 20:
                     warnings.append(f"skipped_invalid_card:{cat}/{slug}")
+                    continue
+                # Guard: date-prefixed episode cards belong under episodes/, not wiki/
+                tags_raw_check = {str(t).strip().lower() for t in (op.get("tags") or [])}
+                is_episode_card = bool(DATE_PREFIX_RE.match(slug)) or ("episode" in tags_raw_check)
+                if is_episode_card:
+                    ep_slug = DATE_PREFIX_RE.sub("", slug) or slug
+                    ep_rel = f"episodes/{today}-{ep_slug}.md"
+                    ep_target = self.repo_dir / ep_rel
+                    ep_target.parent.mkdir(parents=True, exist_ok=True)
+                    ep_md = (
+                        f"---\n"
+                        f"title: {title}\n"
+                        f"status: active\n"
+                        f"scope: global\n"
+                        f"updated: {today}\n"
+                        f"valid_from: {today}\n"
+                        f"superseded_by: null\n"
+                        f"tags: [episode, dream]\n"
+                        f"related: []\n"
+                        f"---\n\n"
+                        f"{content}\n"
+                    )
+                    with open(ep_target, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(ep_md)
+                    updated_files.append(ep_rel)
                     continue
                 status = str(op.get("status") or "exploring").strip().lower()
                 if status not in ALLOWED_STATUSES:
