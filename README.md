@@ -1,8 +1,8 @@
 <div align="center">
 
-# Personal Memory Hub
+# DreamWiki
 
-**A local-first, cross-harness memory server that gives every AI coding agent a persistent, user-owned brain.**
+**A local-first, cross-harness personal memory server (Personal Memory Hub) that gives every AI coding agent a persistent, user-owned brain.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](server/Dockerfile)
@@ -123,15 +123,15 @@ Clone this repository on any Windows, macOS, Linux, or WSL machine and run the i
 
 **Windows (PowerShell):**
 ```powershell
-git clone https://github.com/<your-org>/personal-memory-hub.git
-cd personal-memory-hub
+git clone https://github.com/isKEKE/DreamWiki.git
+cd DreamWiki
 .\client\install.ps1 -HubUrl "https://memory.example.com" -FallbackUrl "http://192.168.1.100:8788"
 ```
 
 **Linux / macOS / WSL:**
 ```bash
-git clone https://github.com/<your-org>/personal-memory-hub.git
-cd personal-memory-hub
+git clone https://github.com/isKEKE/DreamWiki.git
+cd DreamWiki
 bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "http://192.168.1.100:8788"
 ```
 
@@ -169,7 +169,7 @@ The server implements the MCP Streamable HTTP (`2025-03-26`) protocol natively a
 ## Repository Layout
 
 ```text
-personal-memory-hub/
+DreamWiki/
 ├── README.md                           # English documentation (this file)
 ├── README.zh-CN.md                     # Simplified Chinese documentation
 ├── LICENSE                             # MIT License

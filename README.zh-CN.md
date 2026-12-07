@@ -1,8 +1,8 @@
 <div align="center">
 
-# Personal Memory Hub
+# DreamWiki
 
-**本地优先、跨 Harness 共享的个人记忆中枢，让每一个 AI Coding Agent 都拥有持续演进的私人大脑。**
+**本地优先、跨 Harness 共享的个人记忆中枢（Personal Memory Hub），让每一个 AI Coding Agent 都拥有持续演进的私人大脑。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](server/Dockerfile)
@@ -123,15 +123,15 @@ curl -s http://<SERVER_IP>:8788/health
 
 **Windows（PowerShell）：**
 ```powershell
-git clone https://github.com/<your-org>/personal-memory-hub.git
-cd personal-memory-hub
+git clone https://github.com/isKEKE/DreamWiki.git
+cd DreamWiki
 .\client\install.ps1 -HubUrl "https://memory.example.com" -FallbackUrl "http://192.168.1.100:8788"
 ```
 
 **Linux / macOS / WSL：**
 ```bash
-git clone https://github.com/<your-org>/personal-memory-hub.git
-cd personal-memory-hub
+git clone https://github.com/isKEKE/DreamWiki.git
+cd DreamWiki
 bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "http://192.168.1.100:8788"
 ```
 
@@ -169,7 +169,7 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 ## 仓库目录结构
 
 ```text
-personal-memory-hub/
+DreamWiki/
 ├── README.md                           # 英文主 README
 ├── README.zh-CN.md                     # 简体中文 README（本文档）
 ├── LICENSE                             # MIT 开源协议
