@@ -2,10 +2,10 @@
 
 ## 1. End-to-End Topology
 
-The architecture intentionally separates **stateless workstations** (Windows / macOS / Linux / WSL) from a **single always-on Memory Hub container** hosted on a lightweight home NAS or VPS.
+DreamWiki (Personal Memory Hub) intentionally separates **stateless workstations** (Windows / macOS / Linux / WSL) from a **single always-on container** hosted on a lightweight home NAS, homelab server, or VPS.
 
 - **Why keep the search engine & Dream Worker on a 24x7 NAS/VPS?**
-  - Embedding models stay warm in RAM, avoiding multi-second cold starts on every hook invocation (~6–15 ms steady-state server latency).
+  - Embedding models stay warm in RAM, avoiding multi-second cold starts on every hook invocation (~6–20 ms steady-state server latency).
   - Sleep-time consolidation runs even while your laptop/desktop is powered off.
   - Every workstation, WSL environment, or future autonomous agent connects to the exact same brain over LAN or Tailscale.
 - **Why keep clients ultra-thin?**
@@ -24,34 +24,42 @@ flowchart TB
     end
 
     subgraph GATEWAY["Private Network / Reverse Proxy"]
-        GW["HTTPS Reverse Proxy + Private DNS / Tailscale<br/>LAN + Tailnet ACL, No Extra Gateway Auth"]
+        GW["HTTPS Reverse Proxy + Private DNS / Tailscale<br/>Private LAN/Tailnet Zero-Friction or Optional Bearer Auth"]
     end
 
-    subgraph HUB["Memory Hub Container (Single Python 3.12 Docker Service)"]
+    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v3.0)"]
         direction TB
-        HTTP["FastAPI Server (:8788)<br/>/ · /health · /l0-index · /recall · /ingest · /mcp"]
-        RET["Hybrid Recall Engine<br/>Bilingual FTS5 + Section ONNX + 1-Hop Graph"]
+        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (Constellation UI) · /health · /l0-index · /recall · /ingest<br/>/cards · /graph · /quarantine/* · /audit/stale · /connectors/* · /mcp"]
+        RET["Hybrid + PPR Recall Engine (indexer.py)<br/>Bilingual FTS5 + sha256 Incremental ONNX<br/>7-Predicate numpy PPR + Smooth volatile Decay & JIT Hints"]
+        QUAR["Quarantine & Tiered Gate (quarantine.py)<br/>/data/index/quarantine/ · Injection Detector<br/>4-Gate index.md Auto-Pass Evaluator"]
+        CONN["Connectors (connectors.py)<br/>Gitea Incremental Sync · SSRF-Guarded Quick-Clip (2MB Cap)"]
         INBOX["Redacted Inbox Queue<br/>inbox/pending/*.json -> inbox/archive/"]
-        DREAM["Dream Worker + Scheduler<br/>Daily 03:00 / Queue>=20 / Manual"]
-        REPO["Local Git Clone<br/>index.md · wiki/ · episodes/ · raw/"]
+        DREAM["Dream Worker + Scheduler (dream_worker.py)<br/>Tiered Models · Conflict Retrieval (supersedes)<br/>Substantive verified_at Auto-Refresh"]
+        REPO["Local Git Clone<br/>index.md · wiki/ · episodes/ · raw/ · SCHEMA.md"]
 
         HTTP <--> RET
         HTTP --> INBOX
         HTTP <--> REPO
+        HTTP <--> QUAR
+        HTTP <--> CONN
+        CONN --> QUAR
+        CONN --> INBOX
         INBOX --> DREAM
+        DREAM <--> RET
+        DREAM --> QUAR
         DREAM <--> REPO
-        DREAM --> RET
+        QUAR --> REPO
     end
 
     subgraph EXTERNAL["Backing Services"]
         GIT["Self-Hosted Git (Gitea / GitHub)<br/>Private Repo: personal-memory<br/>Scoped Writable Deploy Key"]
-        LLM["OpenAI-Compatible Dream LLM<br/>(DeepSeek Flash / Cloud / Local GPU)"]
+        LLM["OpenAI-Compatible Dream LLM<br/>(Tiered Triage / Consolidate or Local GPU)"]
     end
 
     HOOK -- "HTTP JSON (<800ms timeout)" --> GW
     PI -- "HTTP JSON + MCP" --> GW
-    AGY -. "Streamable HTTP MCP (/mcp)" .-> GW
-    CDX -. "Streamable HTTP MCP (/mcp)" .-> GW
+    AGY -. "Streamable HTTP MCP (/mcp, 10 tools)" .-> GW
+    CDX -. "Streamable HTTP MCP (/mcp, 10 tools)" .-> GW
     GW --> HTTP
     REPO <-- "SSH Push/Pull" --> GIT
     DREAM -- "2-Stage JSON Consolidation" --> LLM
@@ -69,7 +77,7 @@ sequenceDiagram
     participant U as User
     participant H as Harness (AGY / Pi / Codex)
     participant A as Thin Adapter (mem_hook.py / memory-hub.ts)
-    participant S as Memory Hub (:8788)
+    participant S as DreamWiki Server (:8788)
 
     Note over H,S: Session Initialization
     H->>A: SessionStart / session_start
@@ -82,13 +90,13 @@ sequenceDiagram
     H->>A: PreInvocation / UserPromptSubmit / before_agent_start
     A->>A: Deduplicate same-turn prompt hash (AGY multi-tool guard)
     A->>S: POST /recall {query, top_k=3, min_score=0.52}
-    S->>S: Quiet Gate -> FTS5 + Section ONNX + 1-Hop Graph (~6-15ms)
-    S-->>A: Top-K Soft Hints (formatted_hint)
+    S->>S: Quiet Gate -> FTS5 + ONNX + 7-Predicate PPR + Smooth volatile Decay (~6-20ms)
+    S-->>A: Top-K Soft Hints (formatted_hint + JIT caution if aged V2 / T1)
     A-->>H: Inject hidden systemMessage / append systemPrompt
 
-    opt Agent wants full card or explicit write (Pull Channel)
-        H->>S: POST /mcp (memory_read / memory_search / memory_graph / memory_write)
-        S-->>H: Full Markdown card + backlinks / Git commit confirmation
+    opt Agent wants full card, graph, clip, Quarantine review, or explicit write (Pull Channel)
+        H->>S: POST /mcp (10 Streamable HTTP MCP tools)
+        S-->>H: Full Markdown card / typed 2-hop graph / Quarantine action / Git commit
     end
 
     H-->>U: Personalized response anchored in user's own concepts
@@ -113,11 +121,11 @@ All harnesses converge onto the same server contract through minimal formatting 
 
 ---
 
-## 3. Hybrid Recall Engine Internals (`server/indexer.py`)
+## 3. Hybrid + PPR Recall & Epistemic Decay Engine (`server/indexer.py`)
 
-Running on a modest 4-core CPU without a GPU requires careful algorithmic choices so that **bilingual (English + Chinese) cross-concept association** stays under ~15 ms while remaining accurate.
+Running on a modest 4-core CPU without a GPU requires careful algorithmic choices so that **bilingual (English + Chinese) multi-hop cross-concept association** stays under ~20 ms while preventing outdated external claims from dominating recall.
 
-### Three-Signal Fusion Pipeline
+### Five-Stage Retrieval & Freshness Pipeline
 
 1. **Quiet Gate (Pre-Filter)**
    - Immediately short-circuits (`skipped: true`, ~0.1 ms) when a prompt is:
@@ -126,37 +134,53 @@ Running on a modest 4-core CPU without a GPU requires careful algorithmic choice
      - A single-line shell command (`git ...`, `docker ...`, `ssh ...`, etc.);
      - A multi-line error stack trace.
 2. **Bilingual FTS5 Keyword Search**
-   - SQLite FTS5's default `unicode61` tokenizer splits English words well but treats continuous CJK strings as single opaque tokens.
-   - `tokenize_bilingual()` emits lowercase ASCII tokens (plus hyphen sub-tokens) **and** CJK 2-grams + 3-grams, weighted across `title` (4.0), `tags` (2.5), and `body` (1.0).
-3. **Section-Chunked Multilingual ONNX Embeddings**
+   - `tokenize_bilingual()` emits lowercase ASCII tokens (plus hyphen sub-tokens) **and** CJK 2-grams + 3-grams, weighted across `title` (4.0), `tags` (2.5), and `body` (1.0), with tiny-corpus BM25 fallback normalization so even 1–2 card repos score cleanly.
+3. **Incremental `sha256`-Cached Section-Chunked ONNX Embeddings**
    - Model: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384-dim, ~220 MB, via `fastembed` / ONNX Runtime CPU).
-   - **Why Section Chunking?** Early testing showed that collapsing a multi-section card (e.g., a preferences card covering both *AI agent philosophy* and *LAN authentication policy*) into one document vector diluted sub-topic similarity. Splitting each card at `## ` H2 headings (plus a title+tags+snippet lead chunk) and taking **max-pooling** across chunks preserves sharp recall for every sub-topic with negligible memory overhead.
+   - Each card is split at `## ` H2 headings (plus a title+tags+snippet lead chunk) and max-pooled so multi-topic cards preserve sharp sub-topic recall.
+   - Each card's chunks are cached against a `sha256` content fingerprint in memory/index state: single-card updates recompute embeddings **only for new or modified cards** (>20x faster than full rebuilds). Use `POST /reindex?full=true` to force a full-corpus recomputation.
    - Cosine similarity $v_{\text{raw}}$ is linearly calibrated from `[0.30, 0.75]` into `[0.0, 1.0]`.
-4. **Score Fusion & 1-Hop Wikilink Diffusion**
-   - Keyword score $f_s$ and semantic score $v_s$ combine as:
+4. **7-Predicate Micro-Ontology & Weighted Directed `numpy` PPR**
+   - Direct lexical score $f_s$ and semantic score $v_s$ fuse as:
      - Both present: $\min(1.0,\ 0.62 v_s + 0.38 f_s + 0.08)$
      - Semantic only: $0.90 v_s$
      - Keyword only: $0.55 f_s$
-   - For the top 2 seed cards scoring $\ge \max(\text{min\_score}, 0.55)$, inbound and outbound `[[wikilinks]]` neighbors receive a bounded 1-hop boost (`0.50 * seed_score` floor or `+0.06` synergy), surfacing linked concepts (e.g., `always-on-agents` -> `[[persona-agent]]`, `[[pipe-agents]]`).
+   - Typed `relations:` edges (`depends_on`, `implements`, `governs`, `evolves_from`, `supersedes`, `inspires`, `relates_to`) plus legacy `[[wikilinks]]` build a weighted directed graph in pure `numpy`.
+   - Top seed cards diffuse activation across 2+ hops via Personalized PageRank (~0.3–1.3 ms CPU), surfacing structurally linked concepts without needing an external graph database.
    - Cards marked `status: abandoned` or with a non-null `superseded_by` are excluded by default unless `include_archived=true`.
+5. **Smooth `volatile` Time-Decay & JIT Epistemic Hints (v3.0)**
+   - Every card resolves `(trust, volatility, verified_at, age_days, is_stale, freshness_factor)` via `compute_epistemic_state()` (with 100% backward-compatible defaults for legacy cards).
+   - **Freshness factor**:
+     - `timeless` (V0) and `evolving` (V1) cards are locked at **`freshness_factor = 1.0`** permanently (vacation-safe: zero decay on personal taste, principles, or active projects).
+     - `volatile` (V2) cards decay smoothly by exponential half-life clamped to a gentle floor:
+       $$\text{freshness\_factor} = \text{floor} + (1 - \text{floor}) \cdot 0.5^{\,\text{age\_days} / \text{half\_life\_days}}$$
+       Defaults: `VOLATILE_HALF_LIFE_DAYS=90`, `VOLATILE_DECAY_FLOOR=0.75` (`0d -> 1.00x`, `30d -> ~0.95x`, `90d -> 0.875x`, `365d -> ~0.765x`, asymptotic floor `0.75x`).
+   - Direct and PPR scores are multiplied by `freshness_factor`, so newer conclusions on the same topic naturally outrank older volatile notes while dormant notes stay discoverable.
+   - When a recalled card is an aged `volatile` observation (`age_days > VOLATILE_STALE_DAYS`, default `60`) or `external_untrusted` (`T1`), `formatted_hint` attaches a **Just-In-Time (JIT) verification cue** reminding the active coding agent to check current official docs for specs/API limits or treat older empirical findings as a checklist rather than an absolute veto.
 
 ---
 
-## 4. Offline Path: 4-Stage "Dream Worker" Pipeline (`server/dream_worker.py`)
+## 4. Offline Path: 4-Stage Self-Healing "Dream Worker" (`server/dream_worker.py`)
 
-Inspired by Anthropic's Auto-Dream and Letta's Sleep-Time Compute, raw conversation logs never pollute online recall directly. Instead, an asynchronous worker compiles them into clean Wiki cards:
+Raw conversation logs never pollute online recall directly. Instead, an asynchronous worker compiles them into clean Wiki cards with automatic conflict resolution, substantive timestamp refresh, and tiered Quarantine guardrails:
 
 ```mermaid
 flowchart TD
     Q["inbox/pending/*.json<br/>(Batch up to 30 turns, grouped by session)"] --> S1["Stage 1 · Orientation<br/>Load SCHEMA.md, index.md, and existing card catalog"]
-    S1 --> S2["Stage 2 · Triage (LLM Call #1)<br/>Filter noise vs. durable signal;<br/>select up to 8 existing card slugs to load"]
-    S2 -- "worth_recording = false" --> ARCH_SKIP["Archive batch to raw/YYYY-MM/<br/>Append dream-skip to log.md -> Git Push"]
-    S2 -- "worth_recording = true" --> S3["Stage 3 · Consolidate (LLM Call #2)<br/>Read full text of selected existing cards;<br/>merge new insights, resolve dates to YYYY-MM-DD,<br/>emit structured JSON upsert plan"]
-    S3 --> S4["Stage 4 · Guarded Apply"]
-    S4 --> G1["Guard 1: Category & slug whitelist (no deletions)"]
-    G1 --> G2["Guard 2: Preserve existing valid_from + redact secrets"]
-    G2 --> G3["Guard 3: index.md line & shrinkage guard (10-160 lines, >=40% size)"]
-    G3 --> G4["Archive raw JSONL -> Update log.md -> Rebuild Index -> Git Commit & Push"]
+    S1 --> S2["Stage 2 · Triage (LLM Call #1 · DREAM_TRIAGE_MODEL)<br/>Filter noise vs. durable signal;<br/>select existing slugs + planned topics"]
+    S2 -- "worth_recording = false" --> ARCH_SKIP["Archive batch (ARCHIVE_RAW_TO_GIT toggle)<br/>Append dream-skip to log.md -> Git RLock Push"]
+    S2 -- "worth_recording = true" --> CONF["Conflict Candidate Retrieval<br/>Query local index for up to 3 high-similarity<br/>non-episode cards (total context capped at 10)"]
+    CONF --> S3["Stage 3 · Consolidate (LLM Call #2 · DREAM_CONSOLIDATE_MODEL)<br/>Read selected + conflict cards; resolve dates to YYYY-MM-DD;<br/>emit structured upserts, typed relations (incl. supersedes),<br/>and evidence_updated flag under anti-injection delimiters"]
+    S3 --> S4["Stage 4 · Guarded Apply (under Git RLock)"]
+    S4 --> G1["Guard 1: Safe yaml.safe_dump + category/slug whitelist + redaction"]
+    G1 --> G2["Guard 2: Anti-echo-chamber (no auto user_verified/validated)<br/>+ Substantive non-external verified_at auto-refresh"]
+    G2 --> G3{"Core File Tiered Routing<br/>(QUARANTINE_CORE_INDEX=true)"}
+    G3 -- "wiki/profile/*" --> QUAR_STORE["Stage diff into /data/index/quarantine/<br/>with heuristic injection risk tags"]
+    G3 -- "index.md -> evaluate_index_change()" --> GATE{"4-Gate Check:<br/>0 deleted [[slug]] / <=20% lines /<br/>10-160 lines & >=40% len / risk==none"}
+    GATE -- "Pass (purely additive safe update)" --> APPLY["Write index.md + normal wiki/ cards"]
+    GATE -- "Fail (deletion / large diff / risk)" --> QUAR_STORE
+    APPLY --> FINAL["Archive raw (toggleable) -> Update log.md<br/>Incremental ONNX Reindex -> Git Commit & Push"]
+    QUAR_STORE --> FINAL
 ```
 
 ### Trigger Conditions (Cost-Aware Off-Peak & Weekend Scheduler)
@@ -164,9 +188,11 @@ flowchart TD
 - **Weekends (Sat–Sun, All-Day Off-Peak)**: Runs at higher frequency—automatically triggering whenever `pending >= 6` (after a `90`-minute cooldown) or periodically every `120` minutes while pending items exist, plus a midnight sweep.
 - **Manual / On-Demand**: `POST /dream/trigger` (supports `?dry_run=true`) or via the MCP tool `memory_dream` (always runs immediately regardless of time window).
 
-### Atomicity & Failure Safety
+### Atomicity, Concurrency & Failure Safety
+- All Git mutations (`/cards`, `/cards/{slug}/verify`, `/reindex?pull=true`, Dream Worker, `/quarantine/*/approve`) serialize through a unified `threading.RLock`, eliminating `.git/index.lock` race conditions.
 - If the LLM API errors, times out, or produces invalid JSON, **no files are modified and pending inbox items remain untouched** for the next retry.
-- Every successful consolidation creates a clean Git commit on `main`, so you can inspect `git diff` or `git revert` any morning.
+- Budget-truncated batches archive **only** the turns actually included in the consolidation prompt, leaving remaining turns in `inbox/pending/` for the next cycle.
+- Every successful consolidation creates a clean Git commit on `main`, auditable via `git diff` and reversible via `git revert`.
 
 ---
 
@@ -174,53 +200,74 @@ flowchart TD
 
 ```text
 personal-memory/
-├── SCHEMA.md                          # Editorial constitution for Dream Worker & agents
-├── index.md                           # L0 Worldview Index (<= 150 lines, ~600 tokens)
+├── SCHEMA.md                          # Editorial constitution for Dream Worker & agents (v3.0)
+├── index.md                           # L0 Worldview Index (<= 150 lines, ~600-800 tokens)
 ├── log.md                             # Append-only audit log
 ├── wiki/                              # L1 Canonical Markdown Cards
-│   ├── profile/                       # User preferences, principles, constraints
+│   ├── profile/                       # User preferences, principles, constraints (Quarantine-protected)
 │   ├── ideas/                         # Incubating concepts & prototypes
 │   ├── concepts/                      # Mental models & cross-domain frameworks
 │   ├── projects/                      # Active/graduated projects & infra anchors
-│   └── decisions/                     # Technical decisions & lessons learned
+│   └── decisions/                     # Technical decisions, trade-offs & lessons learned
 ├── episodes/                          # L2 Date-stamped high-density session summaries
-└── raw/                               # Immutable archived JSONL transcripts (YYYY-MM/)
+└── raw/                               # Optional immutable redacted JSONL transcripts (ARCHIVE_RAW_TO_GIT)
 ```
 
-Standard bi-temporal frontmatter on every `wiki/` card:
+Standard v3.0 frontmatter on every `wiki/` card (serialized strictly via `yaml.safe_dump`):
 
 ```yaml
 ---
 title: Card Title
-status: exploring          # idea | exploring | validated | spun-off | active | abandoned
-scope: global              # global | incubator | project:<name>
-updated: 2026-12-06
+status: exploring           # idea | exploring | validated | spun-off | active | abandoned
+scope: global               # global | incubator | project:<name>
+trust: self_conversation    # user_verified (T3) | self_conversation (T2) | external_untrusted (T1)
+volatility: evolving        # timeless (V0) | evolving (V1) | volatile (V2)
+verified_at: 2026-12-12     # Last human verification or valid empirical observation date
+updated: 2026-12-12
 valid_from: 2026-06-01
-superseded_by: null        # Slug of newer card if deprecated
+superseded_by: null         # Slug of newer card if deprecated
 tags: [concept, agent-architecture]
 related: ["[[other-card]]"]
+relations:
+  - { to: other-card, type: implements }  # depends_on | implements | governs | evolves_from | supersedes | inspires | relates_to
 ---
 ```
+
+> Note: `freshness_factor` is computed dynamically at runtime from `volatility` and `verified_at`—it is never written back to Markdown files, keeping Git diffs clean.
 
 ---
 
 ## 6. HTTP & MCP API Surface
 
+### Optional Bearer Auth Middleware
+- When `MEMORY_API_TOKEN` is empty (default for private LAN/Tailnet): all routes allow zero-friction access.
+- When `MEMORY_API_TOKEN` is set: all write routes plus `/dream/*`, `/connectors/*`, `/quarantine/*`, `/reindex`, and `/mcp` enforce constant-time `Authorization: Bearer <token>`; `GET /health` remains open for container probes.
+
 ### REST Endpoints
-- `GET /` — Lightweight read-only HTML status dashboard (card count, embedder health, inbox counts, last dream run, table of all cards).
-- `GET /health` — JSON health check (`repo_head`, `doc_count`, `embed_status`, `pending_inbox`, `dream` config).
+- `GET /` — Self-contained zero-CDN **60fps Dark Optical-Glass Knowledge Constellation UI** (`UI_LOCALE=en|zh-CN`, live PPR photon-pulse visualizer, `V2` observation-age rings & `freshness_factor` gauges, `T1` hollow rings, conditional Quarantine review modal, and slide-over Markdown/2-hop inspector).
+- `GET /health` — JSON health check (`version: "3.0.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `index_auto_pass_max_ratio`, `auth_enabled`, `embed_status`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
 - `GET /l0-index` — Cached `index.md` text (auto-reloads on file mtime change).
-- `POST /recall` — Hybrid recall with Quiet Gate and formatted soft hints.
+- `POST /recall` — Hybrid + PPR + smooth `volatile` decay recall with Quiet Gate, `freshness_factor`, and JIT `formatted_hint`.
 - `POST /ingest` — Redacted, 30s-deduplicated enqueue into `inbox/pending/` (`202 Accepted`).
-- `POST /reindex?pull=true|false` — Optional `git pull --ff-only` + full index/embedding rebuild.
-- `GET /cards/{slug}` & `POST /cards` — Direct read or upsert of a wiki card.
+- `GET /graph` — Full node/edge constellation graph snapshot including `trust`, `volatility`, `age_days`, `is_stale`, `freshness_factor`, and typed predicates.
+- `GET /cards/{slug}` & `POST /cards` — Direct read or safe-YAML upsert of a wiki card (returns `409 Conflict` on cross-category slug collision; refreshes only changed card embeddings).
+- `POST /cards/{slug}/verify` — Optional 1-click verify: refreshes `verified_at` to today and upgrades `trust: user_verified` while preserving card body and `relations:` verbatim.
+- `GET /audit/stale` — Lists `volatile` cards exceeding `VOLATILE_STALE_DAYS` (default `60`) with `age_days` and live `freshness_factor`.
+- `GET /quarantine`, `POST /quarantine/{id}/approve`, `POST /quarantine/{id}/reject` — Inspect, approve (writing to repo + incremental reindex + Git push), or discard staged external clips and high-impact diff proposals.
+- `POST /connectors/clip` — SSRF-hardened (http/https only, DNS IP validation across every redirect hop, 2 MB body cap) Web/Text Quick-Clip routed directly into Quarantine.
+- `POST /connectors/gitea/sync` — Incremental Gitea repository metadata sync into inbox.
+- `POST /reindex?pull=true|false&full=true|false` — Optional `git pull --ff-only` + incremental (default) or forced full (`full=true`) index/embedding rebuild.
 - `GET /dream/status`, `POST /dream/test-llm`, `POST /dream/trigger?dry_run=true|false`.
 
 ### Native Streamable HTTP MCP Endpoint (`POST /mcp`)
-Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing 6 tools:
+Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **10 tools**:
 1. `memory_index` — Read L0 `index.md`.
-2. `memory_search` — Hybrid semantic + keyword + 1-hop graph search (`force=true`, bypasses Quiet Gate).
-3. `memory_read` — Read full card Markdown plus inbound/outbound wikilinks.
-4. `memory_graph` — Inspect a card's neighborhood or list the entire link graph.
-5. `memory_write` — Create/update a card, append `log.md`, rebuild index, and commit/push to Git.
-6. `memory_dream` — Check status, test LLM connectivity, run a `dry_run` preview, or trigger consolidation.
+2. `memory_search` — Hybrid semantic + keyword + weighted directed `numpy` PPR search (`force=true`, bypasses Quiet Gate, includes JIT epistemic hints).
+3. `memory_read` — Read full card Markdown, `trust`/`volatility`/`freshness_factor` state, typed relations, and backlinks.
+4. `memory_graph` — Inspect a card's typed relations & 2-hop PPR neighborhood, or fetch full graph stats.
+5. `memory_write` — Create/update a card (safe YAML, optional `relations` & epistemic metadata), append `log.md`, incrementally refresh embeddings, and commit/push to Git.
+6. `memory_dream` — Check status, test LLM connectivity, run a `dry_run` preview, trigger consolidation, or run `gitea_sync`.
+7. `memory_clip` — Clip an SSRF-guarded URL or raw note into Quarantine (never auto-merged into `wiki/`).
+8. `memory_quarantine` — List, approve, or reject pending Quarantine items.
+9. `memory_verify_card` — Refresh `verified_at` to today and upgrade `trust: user_verified` without altering card body or `relations:`.
+10. `memory_audit_stale` — List aged `volatile` cards exceeding `VOLATILE_STALE_DAYS` with live `freshness_factor`.

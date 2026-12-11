@@ -227,7 +227,7 @@ DreamWiki/
 
 - **私网免摩擦 + 可选公网 Bearer 鉴权**：私网 / Tailscale / WireGuard 环境下保持 `MEMORY_API_TOKEN=` 留空即可零摩擦直连；若需在共享或公网反代后暴露，设置 `MEMORY_API_TOKEN` 后所有写接口及 `/dream/*`、`/connectors/*`、`/quarantine/*`、`/reindex`、`/mcp` 将强制校验 `Authorization: Bearer <token>`（`GET /health` 保持开放供探活）。
 - **SSRF 与响应体硬限防护**：`/connectors/clip` 仅允许 `http/https`，逐跳重定向复检 DNS 解析结果，拦截回环、内网、链路本地（`169.254.0.0/16`）、CGNAT（`100.64.0.0/10`）、组播与保留 IP，响应体硬上限 2 MB。
-- **隔离审阅与防注入护栏**：外部剪藏（`T1`）与高影响面 Dream 修改（`index.md`、`wiki/profile/*`）先入 Quarantine 并执行启发式提示词注入风险标注，人工批准后才落盘提交。
+- **分级隔离审阅与防注入护栏**：外部剪藏（`T1`）、`wiki/profile/*` 修改以及删卡/大改/含风险特征的 `index.md` 变更先入 Quarantine 并执行启发式提示词注入风险标注，人工批准后才落盘；纯增量安全的 `index.md` 追加通过四重门禁后自动放行，避免 L0 底图冻结。
 - **原始对话入库隐私取舍（`ARCHIVE_RAW_TO_GIT`）**：默认 `true`，会将脱敏后的原始对话切片归档至 Git 仓 `raw/YYYY-MM/` 便于溯源；若希望 Git 仓库仅保留精炼后的 Wiki 卡片，可设为 `false`（原始切片仍仅存于容器本地 `/data/inbox/archive/`）。
 - **最小权限 Git 凭据与全链路脱敏**：始终使用单仓 SSH Deploy Key；`/ingest`、`/cards`、`/connectors/clip` 与 Dream Worker 写入前均自动抹除常见 API Key、Bearer Token、密码与私钥片段。
 

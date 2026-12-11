@@ -1,6 +1,6 @@
 # 05 · Operations, Tuning & Production Lessons
 
-This document captures real engineering lessons learned while building and validating Personal Memory Hub, plus day-to-day operational playbooks.
+This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v3.0, plus day-to-day operational playbooks.
 
 ---
 
@@ -8,7 +8,7 @@ This document captures real engineering lessons learned while building and valid
 
 ### Lesson 1: Section-Chunked Embeddings Beat Whole-Document Vectors
 - **Symptom**: A single `profile/preferences.md` card covered both *AI agent philosophy* and *LAN authentication preferences*. When querying about LAN passwords, whole-document embedding similarity dropped below threshold because the top half of the file diluted the bottom half.
-- **Fix**: `indexer.py` splits every Markdown body on `## ` H2 headings (plus a title+tags+snippet lead chunk) and computes **max-pooling** across chunks per card. Sub-topic recall jumped dramatically while keeping query latency at **6–11 ms** on a 4-core CPU.
+- **Fix**: `indexer.py` splits every Markdown body on `## ` H2 headings (plus a title+tags+snippet lead chunk) and computes **max-pooling** across chunks per card. Sub-topic recall jumped dramatically while keeping query latency at **6–20 ms** on a 4-core CPU.
 
 ### Lesson 2: Calibration Threshold `0.42 -> 0.52` Matters for Comfort
 - **Symptom**: At `min_score = 0.42`, short procedural prompts (e.g., *"Go ahead with both options and show me the config command"*) weakly matched general project cards (`score ~0.46`), injecting unnecessary context.
@@ -24,11 +24,27 @@ This document captures real engineering lessons learned while building and valid
 
 ### Lesson 5: Reasoning Models Need Generous `max_tokens` Budgets
 - **Symptom**: Models that emit internal reasoning tokens (such as `deepseek-flash` with `reasoning_content`) exhausted a `1024`-token budget during Stage 2 Triage before emitting final JSON, returning `content=""` with `finish_reason="length"`.
-- **Fix**: Stage 2 Triage uses `max_tokens=6144` and Stage 3 Consolidation uses `max_tokens=16384` (with `httpx` timeout `180s`), plus explicit prompt instructions keeping cards concise (<600 chars each, <=4 upserts per batch). Also ensure `DREAM_MODEL` matches the provider's exact API model ID (e.g., `deepseek-flash`).
+- **Fix**: Stage 2 Triage uses `max_tokens=6144` and Stage 3 Consolidation uses `max_tokens=16384` (with `httpx` timeout `180s`), plus explicit prompt instructions keeping cards concise (<600 chars each, <=4 upserts per batch). Also ensure `DREAM_MODEL` / `DREAM_TRIAGE_MODEL` / `DREAM_CONSOLIDATE_MODEL` match the provider's exact API model IDs.
 
 ### Lesson 6: Keep Online Recall CPU-Fast; Defer Heavy Reasoning to Sleep Time
-- Running heavy LLM query expansion or cross-encoder reranking synchronously on a CPU-only NAS adds 1.5–4 seconds to every user message, which ruins interactive feel.
-- By running only bilingual FTS5 + lightweight 384-dim ONNX embeddings + 1-hop wikilink expansion on the hot path (**6–15 ms**) and putting all deep LLM synthesis into the asynchronous Dream Worker, online chat stays instantaneous while memory quality still compounds overnight.
+- Running heavy LLM query expansion or cross-encoder reranking synchronously on a CPU-only NAS adds 1.5–4 seconds to every user message, ruining interactive feel.
+- By running only bilingual FTS5 + incremental `sha256`-cached 384-dim ONNX embeddings + 7-predicate weighted directed `numpy` PPR (~0.5 ms) + O(1) smooth `volatile` freshness decay on the hot path (**6–20 ms**) and putting all deep LLM synthesis into the asynchronous Dream Worker, online chat stays instantaneous while memory quality compounds overnight.
+
+### Lesson 7: Safe YAML Serialization & Global Git Locking Prevent Silent Corruption
+- **Symptom**: Hand-formatted YAML strings silently broke whenever a card title contained a colon or quotes (e.g., `Idea: voice agent`), causing `yaml.safe_load` to fail and drop `status` or `relations:`. Separately, concurrent `/cards` writes and Dream pushes raced on `.git/index.lock`.
+- **Fix**: All frontmatter writes (`write_wiki_card`, `update_card_frontmatter`, and Dream consolidation) serialize exclusively via `yaml.safe_dump(..., allow_unicode=True, sort_keys=False)`, and all Git-mutating paths acquire a unified `threading.RLock`.
+
+### Lesson 8: Incremental `sha256` Vector Caching Keeps Writes Instant
+- **Symptom**: Rebuilding ONNX embeddings for the entire repository on every single-card write scaled linearly with corpus size and added multi-second latency to `POST /cards` and Quarantine approvals.
+- **Fix**: `MemoryIndex` tracks a per-card `sha256` content fingerprint and recomputes ONNX vectors only for added or modified cards (>20x faster single-card writes). Full-corpus recomputation remains available on demand via `POST /reindex?full=true`.
+
+### Lesson 9: Data-Plane Self-Healing Beats Periodic Human Review
+- **Symptom**: Relying on humans to manually review dense `volatile` cards every 60 days—and to approve every routine `index.md` append in Quarantine—creates alert fatigue and eventually freezes L0 `index.md` whenever the user stops opening the web UI.
+- **Fix (v3.0)**:
+  - Apply smooth half-life decay strictly to `volatile` cards (`VOLATILE_HALF_LIFE_DAYS=90`, floored at `0.75x`), leaving `timeless` and `evolving` at `1.0x` permanently so vacations never cause amnesia.
+  - Shift verification to **Just-In-Time (JIT)** hints at `/recall` so the active coding agent checks live docs or treats aged empirical notes as checklists only when they actually matter.
+  - Let Dream retrieve high-similarity conflict candidates (`supersedes`) and automatically refresh `verified_at` on substantive first-party updates (never on cosmetic edits or external sources).
+  - Route `index.md` through a **4-gate tiered evaluator** (`evaluate_index_change`) so purely additive, bounded (`<= 20%`), injection-free updates auto-pass while deletions, large rewrites, `wiki/profile/*`, and external `T1` clips stay quarantined.
 
 ---
 
@@ -43,11 +59,26 @@ Every dream cycle commits to your private `personal-memory` Git repo:
   ```
 - If an entire dream commit went sideways, simply `git revert <sha>` and push, then trigger `/reindex?pull=true`.
 
-### Checking Health & Manually Triggering Consolidation
+### Checking Health, Stale Observations, Quarantine & Manual Dream
 
 ```bash
-# Service health, card count, pending queue, and embedder status
+# If MEMORY_API_TOKEN is configured, append: -H "Authorization: Bearer <TOKEN>"
+
+# Service health, version (3.0.0), card count, pending queue/quarantine, and self-healing params
 curl -s https://memory.example.com/health
+
+# Inspect aged volatile cards (> VOLATILE_STALE_DAYS) with live freshness_factor
+curl -s https://memory.example.com/audit/stale
+
+# Optional 1-click re-verify on a specific card (body & relations preserved verbatim)
+curl -s -X POST https://memory.example.com/cards/<slug>/verify
+
+# Inspect pending Quarantine items (external T1 clips, wiki/profile/*, or abnormal index.md diffs)
+curl -s https://memory.example.com/quarantine
+
+# Approve or discard a Quarantine item (or use the Constellation UI top-bar pill)
+curl -s -X POST https://memory.example.com/quarantine/<item_id>/approve
+curl -s -X POST https://memory.example.com/quarantine/<item_id>/reject
 
 # Detailed Dream Worker status and last run summary
 curl -s https://memory.example.com/dream/status
@@ -56,10 +87,17 @@ curl -s https://memory.example.com/dream/status
 curl -s -X POST "https://memory.example.com/dream/trigger?dry_run=true"
 
 # Run consolidation now
-curl -s -X POST "https://memory.example.com/dream/trigger"
+curl -s -X POST https://memory.example.com/dream/trigger
 ```
 
-You can also ask any connected agent (AGY / Pi / Codex) directly: *"Check my memory dream status"* or *"Run a memory dream consolidation now"* — it will invoke the `memory_dream` MCP tool.
+You can also ask any connected agent (AGY / Pi / Codex) directly—it will invoke the corresponding MCP tools (`memory_dream`, `memory_quarantine`, `memory_audit_stale`, `memory_verify_card`, `memory_clip`).
+
+### Tuning v3.0 Self-Healing Parameters (`.env`, No Code Changes)
+- **`VOLATILE_HALF_LIFE_DAYS`** (default `90`): Shorter (e.g., `60`) makes old external tool/model constraints yield faster; longer (e.g., `120`) softens decay.
+- **`VOLATILE_DECAY_FLOOR`** (default `0.75`): Minimum freshness multiplier for very old `volatile` cards. Keep `>= 0.70` so relevant historical notes remain discoverable even after long breaks.
+- **`VOLATILE_STALE_DAYS`** (default `60`): Age threshold at which `/recall` attaches JIT verification guidance and `/audit/stale` includes the card.
+- **`INDEX_AUTO_PASS_MAX_CHANGE_RATIO`** (default `0.20`): Max fraction of changed lines allowed for `index.md` to auto-pass under `QUARANTINE_CORE_INDEX=true` (provided zero existing `[[slug]]` links are removed and injection risk is `none`). Set `0.0` if you want to revert to quarantining every `index.md` change.
+- **`ARCHIVE_RAW_TO_GIT`** (default `true`): Set `false` to keep redacted raw conversation logs strictly inside local `/data/inbox/archive/` without committing them to `raw/` in Git.
 
 ---
 
@@ -67,13 +105,17 @@ You can also ask any connected agent (AGY / Pi / Codex) directly: *"Check my mem
 
 Because the Markdown Git repo is the sole Source of Truth:
 
-1. **Corrupted SQLite index or changed embedding model**:
+1. **Force Full Embedding Rebuild (no file deletion needed)**:
    ```bash
-   rm -rf /srv/memory-hub/index/*
-   curl -X POST http://<SERVER_IP>:8788/reindex
+   curl -X POST "http://<SERVER_IP>:8788/reindex?full=true"
    ```
-   Everything rebuilds cleanly from `/data/repo` in seconds.
-2. **Server Migration**:
+2. **Corrupted SQLite index or changed embedding model**:
+   ```bash
+   rm -f /srv/memory-hub/index/*.db /srv/memory-hub/index/*.npy /srv/memory-hub/index/*.json
+   curl -X POST "http://<SERVER_IP>:8788/reindex?full=true"
+   ```
+   *(Preserve `/srv/memory-hub/index/quarantine/` if you have unreviewed Quarantine items you want to keep.)* Everything else rebuilds cleanly from `/data/repo` in seconds.
+3. **Server Migration**:
    - Back up only two things: your private Git repo (`personal-memory`) and `/srv/memory-hub/.env` + `/srv/memory-hub/ssh/id_ed25519` (optional, since you can generate a new deploy key anytime).
    - Stand up the single Docker container on the new host, point clients' `~/.memory-hub.json` to the new URL, and you are 100% restored.
 

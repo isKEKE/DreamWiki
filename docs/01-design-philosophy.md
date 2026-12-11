@@ -4,7 +4,7 @@
 
 When base LLMs converge in raw coding and reasoning capability, **context density about the user** becomes the decisive differentiator.
 
-Two real-world observations motivated this project:
+Two real-world observations motivated DreamWiki (Personal Memory Hub):
 
 1. **The Implicit Association Moment**: In consumer chat products with global memory, you can start a fresh session and ask a terse conceptual question such as *"Explain always-on agents."* Instead of returning a generic textbook definition, the assistant spontaneously maps the concept onto your own past brainstorms—e.g., connecting *Always-on Runtime* to your persona-agent concept on one branch and your multi-agent pipeline idea on the other. Understanding happens instantly through **Analogical Mapping**: anchoring a new abstract idea onto coordinates that already exist in your personal mental model.
 2. **The Private Context Gravity Well**: Even mediocre enterprise assistants become disproportionately useful when wired into an organization's private knowledge graph (emails, docs, architecture history, team decisions). Conversely, a frontier coding agent that wakes up with amnesia every session has to re-learn who you are, how you think, and what you are incubating.
@@ -19,7 +19,7 @@ Most coding harnesses already provide project instructions (`AGENTS.md`, `CLAUDE
 
 Because memory splits into **four distinct categories**, and coding harnesses only cover the first two:
 
-| Memory Category | What It Holds | Typical Coding-Harness Tool | Status Before This Hub |
+| Memory Category | What It Holds | Typical Coding-Harness Tool | Status Before DreamWiki |
 | :--- | :--- | :--- | :--- |
 | **1. Repo State Memory** | Directory tree, tech stack, active branch/focus | `.memory/context.md`, `project-map.md` | Covered (repo-scoped, static) |
 | **2. Procedural & Correction Memory** | Workflows, style rules, "never repeat mistake X" | `AGENTS.md`, Skills, `.learnings/`, `/learn` | Covered (negative constraints & SOPs) |
@@ -38,31 +38,49 @@ Beyond content mismatch, existing mechanisms hit **three structural bottlenecks*
 
 ## 3. Architectural Synthesis: Five Theoretical Layers -> Four Practical Parts
 
-To escape vendor lock-in while reproducing—and improving upon—implicit global memory, Personal Memory Hub synthesizes ideas from five leading 2025–2026 agent memory paradigms:
+To escape vendor lock-in while reproducing—and improving upon—implicit global memory, DreamWiki synthesizes ideas from five leading 2025–2026 agent memory paradigms:
 
 | Paradigm / Project | Idea Adopted | Trade-Offs Avoided |
 | :--- | :--- | :--- |
 | **Karpathy LLM Wiki** | Immutable `raw/` archive + LLM-compiled `wiki/` + `index.md` + `log.md` + `SCHEMA.md` in plain Markdown | Pure grep-only search (weak on cross-lingual semantic analogy) |
 | **OpenViking (L0/L1/L2)** | Progressive disclosure: compact L0 worldview index -> L1 topical cards -> L2 full episodes/raw logs | Heavy dedicated virtual-FS server stack for a single-user setup |
-| **Graphiti (Zep)** | Bi-temporal metadata (`valid_from`, `updated`, `superseded_by`) so evolving opinions do not silently corrupt history | Running a heavy external graph database (Neo4j/FalkorDB) for a personal brain |
-| **Anthropic Auto-Dream & Letta Sleep-Time Compute** | Asynchronous 4-stage offline consolidation (Orientation -> Gather -> Consolidate -> Prune & Reindex) during idle hours | Doing heavy LLM synthesis synchronously on the hot interaction path |
-| **Local Hybrid Search (QMD / SQLite FTS5 + ONNX)** | Local-first, zero-cloud hybrid keyword + semantic retrieval over Markdown files | Running slow CPU cross-encoder rerankers or LLM query expansion inside latency-sensitive pre-prompt hooks |
+| **Graphiti (Zep)** | Bi-temporal metadata (`valid_from`, `updated`, `superseded_by`) + 7-predicate micro-ontology so evolving opinions preserve lineage | Running a heavy external graph database (Neo4j/FalkorDB) for a personal brain |
+| **Anthropic Auto-Dream & Letta Sleep-Time Compute** | Asynchronous 4-stage offline consolidation (Orientation -> Gather/Triage -> Consolidate -> Guarded Apply & Reindex) during idle hours | Doing heavy LLM synthesis synchronously on the hot interaction path |
+| **Local Hybrid Search (SQLite FTS5 + ONNX + `numpy` PPR)** | Local-first, zero-cloud bilingual keyword + incremental `sha256` section-chunked ONNX + weighted directed Personalized PageRank (PPR) multi-hop retrieval | Slow CPU cross-encoder rerankers or LLM query expansion inside latency-sensitive pre-prompt hooks |
 
 ### Collapsing Complexity into 4 Concrete Components
 
 In day-to-day operation, the entire design reduces to **four simple, orthogonal parts**:
 
 1. **The Notebook (Canonical Source of Truth)**: A private Git repository of plain Markdown files (`personal-memory`). Human-readable, editable in Obsidian or any editor, auditable via `git diff`, and completely independent of any AI vendor or database.
-2. **The Search Engine (Disposable Derived Cache)**: A fast local hybrid index (bilingual SQLite FTS5 + section-chunked multilingual ONNX embeddings + 1-hop `[[wikilink]]` graph diffusion) running in memory on a lightweight 24x7 home server/VPS. If deleted, it rebuilds from the Markdown repo in ~1–2 seconds.
-3. **The Night-Shift Archivist (Dream Worker)**: A scheduled background worker that reads raw captured conversation turns from an inbox queue, filters noise, merges durable insights into existing cards or creates new ones, updates `index.md`, commits and pushes to Git, and refreshes the index.
-4. **The Adapters (Dual-Channel Push + Pull)**: Ultra-thin harness hooks/extensions (Push: L0 on start, top-K soft hints before prompts, async capture on stop) paired with a standard Streamable HTTP MCP endpoint (Pull: deep reads, explicit graph traversal, immediate writes, manual dream trigger).
+2. **The Search Engine (Disposable Derived Cache)**: A fast local hybrid index (bilingual SQLite FTS5 + `sha256`-cached section-chunked multilingual ONNX embeddings + 7-predicate weighted directed `numpy` PPR + smooth `volatile` freshness decay) running in memory on a lightweight 24x7 home server/VPS. If deleted, it rebuilds from the Markdown repo in ~1–2 seconds.
+3. **The Night-Shift Archivist (Dream Worker)**: A scheduled background worker that reads raw captured conversation turns from an inbox queue, filters noise, retrieves high-similarity conflict candidates, merges durable insights into existing cards (emitting `supersedes` links and auto-refreshing `verified_at` on substantive empirical updates), runs tiered `index.md` / `profile/*` guardrails, commits and pushes to Git, and refreshes the index incrementally.
+4. **The Adapters (Dual-Channel Push + Pull)**: Ultra-thin harness hooks/extensions (Push: L0 on start, top-K soft hints with JIT epistemic guidance before prompts, async capture on stop) paired with a standard Streamable HTTP MCP endpoint (Pull: deep reads, explicit graph traversal, immediate writes, Quarantine review, stale audit, quick clip, and manual dream trigger).
 
 ---
 
-## 4. Non-Negotiable Design Rules
+## 4. Epistemic Hygiene & Zero-Burden Self-Healing (v2.5 -> v3.0)
 
-1. **Git Markdown is the Sole Source of Truth**: Databases, embeddings, and queues are ephemeral; your Markdown repository is forever.
+Once a personal memory system runs for months, **two subtle failure modes** emerge that plain RAG never solves:
+
+1. **Prior Poisoning & Echo Chambers**: Fast-moving external observations—such as *"Model X cannot handle long tool chains"* or *"Framework Y breaks on Windows"*—quickly go stale as upstream ecosystems ship fixes. If injected verbatim alongside timeless personal preferences, an agent treats a 4-month-old limitation as eternal law and prematurely vetoes better solutions. Worse, unverified Assistant guesses or untrusted clipped web pages can silently inject false facts or prompt-injection payloads into long-term memory.
+2. **The Human-Review Trap**: Asking a busy user to manually audit dense, compressed Wiki cards every 60 days—and click "re-verify" buttons or approve every routine `index.md` append—fails in practice. High-density technical claims often require real experiments or checking live vendor docs; humans do not have the bandwidth to patrol old notes, so review queues pile up and the L0 index freezes.
+
+DreamWiki v3.0 solves both problems by shifting epistemic freshness into the **data plane** (inspired by HTTP *Stale-While-Revalidate* and human associative memory):
+
+- **Trust × Volatility Classification**: Every card carries `trust` (`user_verified` T3 / `self_conversation` T2 / `external_untrusted` T1) and `volatility` (`timeless` V0 / `evolving` V1 / `volatile` V2) plus `verified_at`.
+- **Vacation-Safe Smooth Decay (`volatile` Only)**: `timeless` and `evolving` cards stay at **`1.0x` permanently**—taking a month off never causes amnesia. Only `volatile` external observations smoothly decay with a configurable exponential half-life (`VOLATILE_HALF_LIFE_DAYS=90`) and a gentle floor (`VOLATILE_DECAY_FLOOR=0.75`), so older external notes never vanish or become unsearchable—they simply yield naturally when fresher conclusions exist on the same topic.
+- **Just-In-Time (JIT) Verification on Read**: Rather than nagging the user in advance, `/recall` attaches lightweight JIT verification guidance only when an aged `volatile` card (`> 60d`) or `external_untrusted` note actually enters context—instructing the active agent to check current official docs for API/model specs or treat past empirical findings as a checklist to validate when relevant.
+- **Self-Healing Metabolism on Write**: During overnight consolidation, Dream automatically retrieves high-similarity existing cards to detect conflicts (`supersedes`) and automatically refreshes `verified_at` whenever a first-party user conversation substantively updates a card's body—while strictly forbidding cosmetic edits or external-only inputs from washing timestamps.
+- **Tiered Quarantine Guardrails**: External `T1` clips and high-impact `wiki/profile/*` edits always stage into Quarantine with heuristic prompt-injection checks. Meanwhile, `index.md` passes through a **4-gate tiered evaluator**—purely additive, bounded, injection-free updates auto-pass so L0 never freezes even if you rarely open the web UI, while deletions, large rewrites (`> 20%`), or suspicious payloads are blocked for human review.
+
+---
+
+## 5. Non-Negotiable Design Rules
+
+1. **Git Markdown is the Sole Source of Truth**: Databases, embeddings, and queues are ephemeral; your Markdown repository (serialized strictly via `yaml.safe_dump` under a global Git `RLock`) is forever.
 2. **Zero Blocking on the Hot Path**: Client hooks enforce strict short timeouts (500–800 ms) and degrade silently to `{}` if the server is unreachable. Your coding flow must never stall because of memory infrastructure.
-3. **Soft Hints, Never Bossy Orders**: Implicitly recalled snippets are framed as optional context hints—models are instructed to weave them in naturally only when helpful, and ignore them during routine debugging.
-4. **Two-Way Hygiene (Quiet Gate + Redaction)**: Low-signal inputs (greetings, shell commands, stack traces) skip recall; outbound captures and Dream writes pass through credential redaction before touching disk or Git.
-5. **Global Brain, Scoped Knowledge**: Adapters install globally on every workstation rather than tying to a single workspace. Cards carry a `scope` (`global`, `incubator`, or `project:<name>`) so your sandbox brainstorming and isolated production repos coexist cleanly without polluting each other.
+3. **Zero Periodic Human Maintenance**: Freshness, conflict resolution, and safe L0 growth must self-heal automatically during normal use; human review is reserved exclusively for untrusted external inputs (`T1`), `wiki/profile/*`, and destructive/anomalous `index.md` diffs.
+4. **Soft Hints, Never Bossy Orders**: Implicitly recalled snippets are framed as optional context hints (with explicit JIT caution for aged `volatile` or `T1` items)—models weave them in naturally when helpful and ignore them during routine debugging.
+5. **Defense-in-Depth Hygiene**: Quiet Gate filters noise on recall; redaction strips secrets before touching disk or Git; SSRF & 2 MB guards protect URL clipping; optional `MEMORY_API_TOKEN` Bearer auth secures shared or public reverse-proxied deployments while keeping private LAN/Tailnet zero-friction.
+6. **Global Brain, Scoped Knowledge**: Adapters install globally on every workstation rather than tying to a single workspace. Cards carry a `scope` (`global`, `incubator`, or `project:<name>`) so sandbox brainstorming and isolated production repos coexist cleanly without polluting each other.
