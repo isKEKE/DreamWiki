@@ -462,7 +462,7 @@
   <div class="brand">
     <div class="brand-orb">D</div>
     <div>
-      <div class="brand-title">DreamWiki <span style="font-family:var(--mono);font-size:10.5px;color:#22d3ee;font-weight:500">v2.5</span></div>
+      <div class="brand-title">DreamWiki <span style="font-family:var(--mono);font-size:10.5px;color:#22d3ee;font-weight:500">v3.0</span></div>
       <div class="brand-sub" id="hudSub">
         <span class="dot-live" id="statusDot"></span>
         <span id="hudStats">Loading constellation…</span>
@@ -674,8 +674,8 @@
       btnClose: 'Close',
       btnPulse: '⚡ Pulse PPR',
       btnEgo: '◎ Ego Focus',
-      btnReverify: '✓ Re-verify',
-      btnReverifying: 'Verifying…',
+      btnReverify: '✓ Confirm Today',
+      btnReverifying: 'Updating…',
       btnGit: 'Git ↗',
       tabOverview: '📄 Content & Outbound',
       tabRelations: (n) => `☍ Full Relations & 2-Hop (${n})`,
@@ -689,8 +689,8 @@
       btnPhysicsPlay: '▶ Physics',
       tableTitle: 'Memory Wiki Index',
       tableFilter: 'Filter by title, slug, tag, or category…',
-      staleToggle: '⚠ Stale / Volatile',
-      staleRingHint: 'Stale V2',
+      staleToggle: '◷ Aged / Volatile',
+      staleRingHint: 'Aged V2',
       t1RingHint: 'T1 External',
       qModalTitle: '⚠ Quarantine Review Queue',
       qRefresh: '⟳ Refresh',
@@ -720,7 +720,7 @@
       clipFail: (e) => `Clip blocked/failed: ${e}`,
       trustLabels: { user_verified: '✓ T3 Verified', self_conversation: '◎ T2 Self', external_untrusted: '◌ T1 External' },
       volLabels: { timeless: 'V0 Timeless', evolving: 'V1 Evolving', volatile: 'V2 Volatile' },
-      staleLabel: (d) => `⚠ V2 Stale (${d}d)`,
+      staleLabel: (d, f) => `◷ V2 Aged ${d}d${f}`,
       ageUnit: (d) => `${d}d`,
       offPeak: (wk) => `<span style="color:#34d399">Off-Peak</span> (${wk ? 'Weekend' : 'Weekday'})`,
       peakPaused: (w) => `<span style="color:#fbbf24">Peak Paused</span> (${w})`,
@@ -739,8 +739,8 @@
       btnClose: '关闭',
       btnPulse: '⚡ 触发 PPR 脉冲',
       btnEgo: '◎ 聚焦邻域',
-      btnReverify: '✓ 标记今日仍有效',
-      btnReverifying: '复核中…',
+      btnReverify: '✓ 标记今日有效',
+      btnReverifying: '更新中…',
       btnGit: 'Gitea ↗',
       tabOverview: '📄 正文与核心出边',
       tabRelations: (n) => `☍ 全量关系与 2-Hop (${n})`,
@@ -754,8 +754,8 @@
       btnPhysicsPlay: '▶ 物理',
       tableTitle: '全量记忆卡片索引',
       tableFilter: '按标题、slug、标签或分类筛选…',
-      staleToggle: '⚠ 易过时/待复核',
-      staleRingHint: '老化 V2 环',
+      staleToggle: '◷ 外部时龄观测',
+      staleRingHint: '陈旧观测环',
       t1RingHint: 'T1 外部空心环',
       qModalTitle: '⚠ Quarantine 隔离审阅队列',
       qRefresh: '⟳ 刷新',
@@ -785,7 +785,7 @@
       clipFail: (e) => `剪藏失败或被拦截: ${e}`,
       trustLabels: { user_verified: '✓ T3 已核验', self_conversation: '◎ T2 自对话', external_untrusted: '◌ T1 外部未审' },
       volLabels: { timeless: 'V0 长期稳定', evolving: 'V1 演进中', volatile: 'V2 易变' },
-      staleLabel: (d) => `⚠ V2 待复核 (${d}天)`,
+      staleLabel: (d, f) => `◷ V2 观测${d}天${f}`,
       ageUnit: (d) => `${d}天`,
       offPeak: (wk) => `<span style="color:#34d399">半价谷时</span> (${wk ? '周末高频' : '工作日00点'})`,
       peakPaused: (w) => `<span style="color:#fbbf24">峰时静默</span> (${w})`,
@@ -943,17 +943,20 @@
     return `<span class="pill ${cls}">${esc(lbl)}</span>`;
   }
 
-  function volatilityPillHtml(vol, ageDays, isStale) {
+  function volatilityPillHtml(vol, ageDays, isStale, freshnessFactor) {
     const t = T();
     const key = vol || 'evolving';
+    const decayStr = (key === 'volatile' && typeof freshnessFactor === 'number' && freshnessFactor < 0.995)
+      ? ` · ${freshnessFactor.toFixed(2)}x`
+      : '';
     if (isStale) {
       const age = ageDays != null ? ageDays : '?';
-      return `<span class="pill pill-stale">${esc(t.staleLabel(age))}</span>`;
+      return `<span class="pill pill-stale">${esc(t.staleLabel(age, decayStr))}</span>`;
     }
     const cls = key === 'timeless' ? 'pill-vol-v0' : (key === 'volatile' ? 'pill-vol-v2' : 'pill-vol-v1');
     const base = t.volLabels[key] || key;
     const ageSuffix = (key !== 'timeless' && ageDays != null) ? ` · ${t.ageUnit(ageDays)}` : '';
-    return `<span class="pill ${cls}">${esc(base + ageSuffix)}</span>`;
+    return `<span class="pill ${cls}">${esc(base + ageSuffix + decayStr)}</span>`;
   }
 
   function showToast(msg) {
@@ -1403,7 +1406,7 @@
         state.cam.zoom >= 1.25;
 
       if (showLabel && nodeAlpha > 0.25) {
-        const prefix = isStaleV2 && (state.onlyStaleVolatile || isHovered || isSelected) ? '⚠ ' : '';
+        const prefix = isStaleV2 && (state.onlyStaleVolatile || isHovered || isSelected) ? '◷ ' : '';
         const rawTitle = prefix + n.title;
         const labelText = rawTitle.length > 22 ? rawTitle.slice(0, 21) + '…' : rawTitle;
         ctx.font = (isSeed || isSelected || n.pagerank > 0.6 || (state.onlyStaleVolatile && isStaleV2))
@@ -1546,9 +1549,12 @@
     document.getElementById('ttTitle').textContent = node.title;
     const heat = state.recallTrace ? state.recallTrace.heat.get(node.slug) : null;
     const heatStr = heat ? ` · PPR ${heat.toFixed(2)}` : '';
+    const fStr = (node.volatility === 'volatile' && typeof node.freshness_factor === 'number' && node.freshness_factor < 0.995)
+      ? ` ${node.freshness_factor.toFixed(2)}x`
+      : '';
     const epTag = node.is_stale
-      ? ` · ⚠ STALE (${node.age_days}d)`
-      : (node.trust === 'external_untrusted' ? ' · ◌ T1' : ` · ${node.volatility || 'evolving'}`);
+      ? ` · ◷ ${node.age_days}d${fStr}`
+      : (node.trust === 'external_untrusted' ? ' · ◌ T1' : ` · ${node.volatility || 'evolving'}${fStr}`);
     document.getElementById('ttSub').textContent = `${node.category} · ${node.status}${epTag}${heatStr}`;
     document.getElementById('ttSnip').textContent = cleanSnippet(node.snippet).slice(0, 115);
     tt.style.display = 'block';
@@ -1638,7 +1644,7 @@
       const reverifyBtn = document.getElementById('btnReverify');
       const showVerify = Boolean(cardRes.is_stale || cardRes.volatility === 'volatile' || cardRes.trust !== 'user_verified');
       reverifyBtn.style.display = showVerify ? 'inline-flex' : 'none';
-      reverifyBtn.className = cardRes.is_stale ? 'btn btn-sm btn-amber' : 'btn btn-sm btn-emerald';
+      reverifyBtn.className = 'btn btn-sm';
       reverifyBtn.textContent = t.btnReverify;
       reverifyBtn.disabled = false;
 
@@ -1648,7 +1654,7 @@
         `<span class="pill" style="border-color:${cm.color}66;color:${cm.color}">${esc(catLabel)}</span>`,
         `<span class="pill">${esc(cardRes.status)}</span>`,
         trustPillHtml(cardRes.trust),
-        volatilityPillHtml(cardRes.volatility, cardRes.age_days, cardRes.is_stale),
+        volatilityPillHtml(cardRes.volatility, cardRes.age_days, cardRes.is_stale, cardRes.freshness_factor),
         `<span class="pill">PR ${(cardRes.pagerank || 0).toFixed(2)}</span>`,
         cardRes.verified_at ? `<span class="pill">✓ ${esc(cardRes.verified_at)}</span>` : '',
         ...(cardRes.tags || []).slice(0, 5).map(tag => `<span class="pill">#${esc(tag)}</span>`),
@@ -1881,7 +1887,7 @@
           const hopCls = isSeed ? 'seed' : (it.hop >= 2 ? 'hop2' : 'hop1');
           const hopLbl = isSeed ? 'SEED · Hop 0' : (it.hop >= 2 ? 'PPR · Hop 2' : 'PPR · Hop 1');
           const hopPill = isSeed ? 'pill-seed' : (it.hop >= 2 ? 'pill-hop2' : 'pill-hop1');
-          const staleTag = it.is_stale ? volatilityPillHtml(it.volatility, it.age_days, true) : '';
+          const staleTag = it.is_stale ? volatilityPillHtml(it.volatility, it.age_days, true, it.freshness_factor) : '';
           const extTag = it.trust === 'external_untrusted' ? trustPillHtml(it.trust) : '';
           const reasonPills = (it.reasons || []).slice(0, 2).map(r => `<span class="pill">${esc(r)}</span>`).join('');
           return `<div class="hit-card ${hopCls}" data-slug="${esc(it.slug)}">
@@ -1992,7 +1998,7 @@
         <td style="font-weight:500;color:#f8fafc">${esc(n.title)}</td>
         <td><span class="pill" style="border-color:${cm.color}55;color:${cm.color}">${esc(catLbl)}</span></td>
         <td><span class="pill">${esc(n.status)}</span></td>
-        <td><div style="display:flex;gap:4px;flex-wrap:wrap">${trustPillHtml(n.trust)}${volatilityPillHtml(n.volatility, n.age_days, n.is_stale)}</div></td>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap">${trustPillHtml(n.trust)}${volatilityPillHtml(n.volatility, n.age_days, n.is_stale, n.freshness_factor)}</div></td>
         <td style="font-family:var(--mono);color:#94a3b8">${n.in_degree} / ${n.out_degree}</td>
         <td style="font-family:var(--mono);color:#67e8f9">${(n.pagerank || 0).toFixed(2)}</td>
         <td style="font-family:var(--mono);color:#94a3b8">${esc(n.updated || '—')}</td>
@@ -2031,7 +2037,7 @@
 
       const dot = document.getElementById('statusDot');
       dot.classList.toggle('dot-warn', h.embed_status !== 'ready');
-      const staleHud = (h.stale_count || 0) > 0 ? ` · ${h.stale_count} Stale` : '';
+      const staleHud = (h.stale_count || 0) > 0 ? ` · ${h.stale_count} Aged V2` : '';
       document.getElementById('hudStats').textContent =
         `${h.doc_count} Nodes · ${h.typed_edge_count}/${h.edge_count} Typed Edges${staleHud} · HEAD ${h.repo_head} · ${h.embed_status}`;
       const pb = document.getElementById('pendingBadge');

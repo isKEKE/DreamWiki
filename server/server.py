@@ -25,6 +25,8 @@ from indexer import (
     MemoryIndex,
     compute_epistemic_state,
     get_ui_locale,
+    get_volatile_decay_floor,
+    get_volatile_half_life_days,
     get_volatile_stale_days,
     normalize_date_str,
     normalize_trust,
@@ -33,9 +35,9 @@ from indexer import (
     render_markdown_card,
     update_card_frontmatter,
 )
-from quarantine import QuarantineStore
+from quarantine import QuarantineStore, get_index_auto_pass_max_ratio
 
-VERSION = "2.5.0"
+VERSION = "3.0.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -532,6 +534,9 @@ def health():
         "typed_edge_count": g_stats.get("typed_edge_count", 0),
         "stale_count": g_stats.get("stale_count", 0),
         "volatile_stale_days": get_volatile_stale_days(),
+        "volatile_half_life_days": get_volatile_half_life_days(),
+        "volatile_decay_floor": get_volatile_decay_floor(),
+        "index_auto_pass_max_ratio": get_index_auto_pass_max_ratio(),
         "embed_model": EMBED_MODEL,
         "embed_status": index.embed_status,
         "embed_error": index.embed_error,
@@ -1031,7 +1036,7 @@ async def mcp_post(request: Request):
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "personal-memory-hub", "version": VERSION},
-                    "instructions": "Local-first personal memory wiki with micro-ontology typed edges, numpy PPR multi-hop recall, and Trust x Volatility epistemic governance.",
+                    "instructions": "Local-first personal memory wiki with micro-ontology typed edges, numpy PPR multi-hop recall, smooth volatile time-decay, JIT verification hints, and self-healing Dream metabolism.",
                 },
             }
         if method == "ping":

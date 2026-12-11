@@ -42,12 +42,13 @@
 ## 核心特性
 
 - **本地主权与轻量微本体**：所有记忆卡片均为兼容 Obsidian 的标准 Markdown，统一采用 `yaml.safe_dump` 安全序列化 Frontmatter，携带双时序字段（`valid_from`、`updated`、`superseded_by`）、**Trust × Volatility 认知治理字段**（`trust`、`volatility`、`verified_at`）、`[[wikilinks]]` 以及 **7 种动作语义有向谓词边**（`depends_on`、`implements`、`governs`、`evolves_from`、`supersedes`、`inspires`、`relates_to`）。
-- **抗投毒认知治理引擎（v2.5）**：
-  - **Trust × Volatility 矩阵**：区分来源信任度（`user_verified` T3 / `self_conversation` T2 / `external_untrusted` T1）与时效易变性（`timeless` V0 / `evolving` V1 / `volatile` V2）。对超过 `VOLATILE_STALE_DAYS`（默认 `60` 天）的易变卡及外部未审卡，`/recall` 自动输出带观察日期与天数的醒目降级提醒，防止过时的外部模型/工具限制造成“先验投毒”。
-  - **Quarantine 隔离审阅闭环**：外部剪藏（`/connectors/clip` 与 `memory_clip`）以及开启 `QUARANTINE_CORE_INDEX=true` 时 Dream 对 `index.md` 与 `wiki/profile/*` 的高影响面修改，先进入 `/data/index/quarantine/` 并附启发式提示词注入风险检测与 Diff 预览，人工一键批准或丢弃；日常个人会话（`T2`）更新普通 `wiki/` 卡片继续全自动夜间整理，保持零摩擦。
-  - **一键复核与过期审计**：`POST /cards/{slug}/verify` 在完全保留正文与既有 `relations:` 的前提下将 `verified_at` 刷新为今日并提升 `trust: user_verified`；`GET /audit/stale` 一键列出全部待复核老化卡。
-- **纯 CPU ~10–20 ms 双语混合 + 增量向量 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5、按卡片 `sha256` 指纹增量缓存的段落级 ONNX 向量（单卡写入仅重算变更卡片，较全量重建提速 >20x；`POST /reindex?full=true` 支持强制全量重建）与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），无需图数据库或 GPU。
-- **暗色光学玻璃交互式知识星图 UI（v2.5）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、老化 `V2` 琥珀色虚线环、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）、检查器 `Trust/Volatility` 微徽章与一键 `✓ 标记今日仍有效`，以及左下角 `⚠ 易过时/待复核` 过滤开关。
+- **零负担自愈认知治理引擎（v3.0）**：
+  - **平滑时间衰减 + 按需 JIT 核验（消灭定期人工巡检）**：按 `Trust × Volatility` 区分卡片信任度（`T3`/`T2`/`T1`）与易变性（`V0`/`V1`/`V2`）。`timeless`/`evolving` 永久保持 `1.0x`（休假不失忆）；仅对 `volatile` 外部结论应用平滑指数衰减（半衰期 `VOLATILE_HALF_LIFE_DAYS=90`、温和下限 `VOLATILE_DECAY_FLOOR=0.75` 永不归零），超期卡在 `/recall` 输出 **按需 JIT 核验指引**，由当下主 Agent 按需查证文档或将其降级为待验证先验，无需人工定期巡检。
+  - **Dream 夜间自动新陈代谢**：合并阶段自动检索高相似冲突旧卡生成 `supersedes` / 演进记录；当本人对话产生实质性正文更新（或显式实测证据）时自动刷新 `verified_at`，而格式微调与纯外部来源绝不误洗白时间戳。
+  - **分级 Quarantine 隔离护栏**：外部剪藏（`T1`）与 `wiki/profile/*` 始终进入 `/data/index/quarantine/` 并附启发式注入风险标记；`index.md` 采用四重门禁分级放行——纯增量追加且无删卡行、改动占比 ≤ `INDEX_AUTO_PASS_MAX_CHANGE_RATIO`（默认 `0.20`）且零注入风险时自动落盘（长期不开星图 L0 底图也不会冻结），删卡/大改/高风险仍强制拦截进隔离审阅。
+  - **可选快捷复核与时龄审计**：保留 `POST /cards/{slug}/verify` 作为低干扰可选捷径；`GET /audit/stale` 列出带实时 `freshness_factor` 的陈旧易变卡。
+- **纯 CPU ~10–20 ms 双语混合 + 增量向量 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5、按卡片 `sha256` 指纹增量缓存的段落级 ONNX 向量（单卡写入仅重算变更卡片，较全量重建提速 >20x；`POST /reindex?full=true` 支持强制全量重建）、平滑时效加权与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），无需图数据库或 GPU。
+- **暗色光学玻璃交互式知识星图 UI（v3.0）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、客观的陈旧 `V2` 观测时龄环与衰减标尺（`freshness_factor`）、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）以及左下角 `◷ 外部时龄观测` 快捷过滤。
 - **工程与安全加固**：统一 Git `RLock` 互斥锁消除 `.git/index.lock` 并发冲突；可选 `MEMORY_API_TOKEN` Bearer 鉴权中间件（留空保持私网免鉴权直连，非空时保护写接口、`/dream/*`、`/connectors/*`、`/quarantine/*`、`/reindex` 与 `/mcp`，`GET /health` 保持可探活）；`/connectors/clip` SSRF 防护（仅允许 `http/https`、含重定向复检拦截内网/回环/链路本地/CGNAT IP、响应体硬上限 2MB）；跨目录同名 slug 冲突保护（409）；`ARCHIVE_RAW_TO_GIT` 原始对话入库开关。
 - **Push + Pull 双通道接入**：
   - **Push 隐式通道（Hooks / Extension）**：会话启动注入精炼的 L0 认知底图；提问前经静音门控与分数阈值过滤后静默注入带认知降级提示的软线索；回合结束异步脱敏采集入队。
@@ -195,7 +196,8 @@ DreamWiki/
 │   ├── dream_worker.py                 # 四阶段整理器、分层模型路由、防回音室与核心文件隔离护栏
 │   ├── server.py                       # FastAPI REST、可选 Bearer 鉴权、Git 互斥锁、10 个 MCP 工具与星图入口
 │   ├── static/index.html               # 零 CDN 60fps 暗色光学玻璃星图前端（双语、老化环与审阅弹窗）
-│   ├── tests/test_dreamwiki_v25.py     # Pytest 回归测试集（YAML、SSRF、鉴权、增量向量、隔离闭环与老化降级）
+│   ├── tests/test_dreamwiki_v25.py     # v2.5 工程加固、SSRF、鉴权、隔离队列与 MCP 回归测试集
+│   ├── tests/test_dreamwiki_v30.py     # v3.0 平滑衰减、JIT 召回、Dream 自动新陈代谢与 index 分级放行回归测试集
 │   ├── docker-compose.example.yaml     # 参数化 Compose 模板
 │   └── .env.example                    # 参数化环境变量模板
 ├── wiki-template/                      # 私有个人记忆仓初始化模板

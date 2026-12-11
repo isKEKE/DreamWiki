@@ -1,11 +1,14 @@
 import datetime
 import difflib
 import json
+import os
 import re
 import threading
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+WIKILINK_SLUG_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
 
 INJECTION_RULES: List[Tuple[str, str, str, re.Pattern]] = [
     (
@@ -109,6 +112,89 @@ def make_unified_diff(old_text: str, new_text: str, rel_path: str) -> str:
         )
     )
     return "".join(diff_lines)
+
+
+def get_index_auto_pass_max_ratio() -> float:
+    try:
+        val = float(os.environ.get("INDEX_AUTO_PASS_MAX_CHANGE_RATIO", "0.20"))
+        return max(0.0, min(1.0, val))
+    except Exception:
+        return 0.20
+
+
+def _extract_index_slugs(text: str) -> set:
+    slugs = set()
+    for m in WIKILINK_SLUG_RE.finditer(text or ""):
+        raw = m.group(1).strip().lower()
+        if raw:
+            slugs.add(Path(raw).stem)
+    return slugs
+
+
+def evaluate_index_change(
+    old_text: str,
+    new_text: str,
+    max_change_ratio: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Tiered guardrail for L0 index.md updates.
+
+    Auto-passes purely additive/minor updates when ALL four gates hold:
+      1. No existing [[slug]] entries removed and no non-empty existing lines deleted outright.
+      2. Changed line ratio <= INDEX_AUTO_PASS_MAX_CHANGE_RATIO (default 0.20).
+      3. Line count (10..160) and length (>= 40% of previous) remain healthy.
+      4. Heuristic prompt-injection detector reports risk_level == 'none'.
+    """
+    threshold = get_index_auto_pass_max_ratio() if max_change_ratio is None else max(0.0, min(1.0, float(max_change_ratio)))
+    old_raw = old_text or ""
+    new_raw = new_text or ""
+    old_lines = [ln.rstrip() for ln in old_raw.splitlines()]
+    new_lines = [ln.rstrip() for ln in new_raw.splitlines()]
+
+    old_slugs = _extract_index_slugs(old_raw)
+    new_slugs = _extract_index_slugs(new_raw)
+    removed_slugs = sorted(old_slugs - new_slugs)
+    added_slugs = sorted(new_slugs - old_slugs)
+
+    sm = difflib.SequenceMatcher(None, old_lines, new_lines)
+    changed_lines = 0
+    deleted_nonempty_lines = 0
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            continue
+        changed_lines += max(i2 - i1, j2 - j1)
+        if tag == "delete":
+            deleted_nonempty_lines += sum(1 for ln in old_lines[i1:i2] if ln.strip())
+
+    denom = max(len(old_lines), 1)
+    change_ratio = round(changed_lines / denom, 4)
+    risk = detect_injection_risks(new_raw)
+
+    reasons: List[str] = []
+    if not old_raw.strip():
+        reasons.append("empty_baseline_index")
+    if removed_slugs:
+        reasons.append(f"removed_existing_links:{','.join(removed_slugs[:5])}")
+    if deleted_nonempty_lines > 0:
+        reasons.append(f"deleted_existing_lines:{deleted_nonempty_lines}")
+    if change_ratio > threshold:
+        reasons.append(f"change_ratio_exceeded:{change_ratio}>{threshold}")
+    if not (10 <= len(new_lines) <= 160):
+        reasons.append(f"line_count_out_of_bounds:{len(new_lines)}")
+    if old_raw and len(new_raw) < int(len(old_raw) * 0.4):
+        reasons.append("content_shrunk_excessively")
+    if risk["risk_level"] != "none":
+        reasons.append(f"injection_risk:{risk['risk_level']}")
+
+    return {
+        "auto_pass": len(reasons) == 0,
+        "reasons": reasons,
+        "removed_slugs": removed_slugs,
+        "added_slugs": added_slugs,
+        "change_ratio": change_ratio,
+        "max_change_ratio": threshold,
+        "risk_level": risk["risk_level"],
+        "risk_flags": risk["risk_flags"],
+    }
 
 
 def _safe_slug(raw: str) -> str:

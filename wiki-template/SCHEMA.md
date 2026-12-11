@@ -1,10 +1,10 @@
 # DreamWiki · Personal Memory Wiki Schema
 
 This repository is the canonical, local-first personal knowledge store for DreamWiki (Personal Memory Hub).
-It follows a Local-First LLM Wiki + L0/L1/L2 progressive disclosure + bi-temporal frontmatter + **Trust × Volatility epistemic governance** specification (v2.5).
+It follows a Local-First LLM Wiki + L0/L1/L2 progressive disclosure + bi-temporal frontmatter + **zero-burden self-healing Trust × Volatility governance** specification (v3.0).
 
 ## 1. Directory Layout
-- `index.md` (**L0 Worldview Index**): Strictly capped under **150 lines (~800 tokens)**. Injected at session startup across harnesses; holds core preferences and one-line coordinates of active ideas, concepts, and projects. High-blast-radius Dream changes are staged to Quarantine when `QUARANTINE_CORE_INDEX=true`.
+- `index.md` (**L0 Worldview Index**): Strictly capped under **150 lines (~800 tokens)**. Injected at session startup across harnesses; holds core preferences and one-line coordinates of active ideas, concepts, and projects. Under `QUARANTINE_CORE_INDEX=true`, purely additive safe updates (no removed `[[slug]]`, changed lines ≤ `INDEX_AUTO_PASS_MAX_CHANGE_RATIO`, zero injection signals) auto-pass while abnormal/destructive diffs stage into Quarantine.
 - `wiki/` (**L1 Topical & Concept Cards**):
   - `wiki/profile/` — Long-term preferences, communication taste, and engineering guardrails (staged to Quarantine on Dream updates).
   - `wiki/ideas/` — Incubating concepts, experiments, and half-formed product visions.
@@ -51,11 +51,11 @@ relations:
 - **Volatility Tiers (`volatility`)**:
   - `timeless` (**V0**): Enduring personal taste, values, and first-principles mental models (legacy default for `profile`).
   - `evolving` (**V1**): Active projects, incubating ideas, and evolving workflows (legacy default for general cards).
-  - `volatile` (**V2**): Fast-changing external model limits, pricing, API quirks, and tool benchmarks (legacy default for `decisions`). Cards older than `VOLATILE_STALE_DAYS` (default `60`) are flagged `is_stale=true` with downgrade cautions in `/recall` and amber aging rings in the constellation UI.
+  - `volatile` (**V2**): Fast-changing external model limits, pricing, API quirks, and tool benchmarks (legacy default for `decisions`). Instead of nagging humans for periodic manual review, `volatile` cards apply smooth exponential time-decay (`VOLATILE_HALF_LIFE_DAYS=90`, floored at `VOLATILE_DECAY_FLOOR=0.75` so dormant cards never vanish), surface JIT verification hints in `/recall` once older than `VOLATILE_STALE_DAYS` (`60`), and automatically refresh `verified_at` when Dream consolidates substantive user empirical updates.
 
 ## 3. Consolidation Rules (Dream Worker)
 1. **Absolute Dates**: Convert relative dates ("today", "yesterday", "last week") to `YYYY-MM-DD`.
-2. **Merge, Do Not Duplicate**: Always load and merge into existing cards rather than spawning numbered clones. Mark abandoned or replaced concepts via `status: abandoned` or `superseded_by`.
-3. **Anti-Echo-Chamber & Quarantine**: Never promote unilateral Assistant guesses to `trust: user_verified` or `status: validated`. Routine `T2` conversation cards auto-consolidate smoothly; external `T1` clips and high-blast-radius edits (`index.md`, `wiki/profile/*`) stage into Quarantine for explicit review.
+2. **Merge & Conflict Resolution**: Always load related/conflicting existing cards before merging rather than spawning numbered clones. When a new decision replaces an earlier approach, record `supersedes` relations or evolution notes automatically.
+3. **Anti-Echo-Chamber, Substantive Auto-Refresh & Tiered Quarantine**: Never promote unilateral Assistant guesses to `trust: user_verified` or `status: validated`. Substantive updates from first-party user conversations auto-refresh `verified_at` (cosmetic tweaks and external sources never wash timestamps). External `T1` clips, `wiki/profile/*`, and non-additive/risky `index.md` edits stage into Quarantine, while purely additive safe `index.md` appends and routine `T2` cards flow automatically.
 4. **Safe YAML & Strict Redaction**: Always serialize frontmatter via `yaml.safe_dump(..., allow_unicode=True, sort_keys=False)` and strip API keys, tokens, passwords, cookies, or private keys before writing to disk.
 5. **High Signal Density**: Keep cards concise (core thesis, current state, links, open questions); never dump raw logs into `wiki/`.
