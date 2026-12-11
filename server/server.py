@@ -1,22 +1,41 @@
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, Request
+import yaml
+from fastapi import Body, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from connectors import ConnectorManager
-from dream_worker import DreamWorker
-from indexer import PREDICATES, MemoryIndex, redact_text
+from connectors import ConnectorManager, SSRFBlockedError
+from dream_worker import ALLOWED_CATEGORIES, DreamWorker
+from indexer import (
+    FRONTMATTER_RE,
+    PREDICATES,
+    MemoryIndex,
+    compute_epistemic_state,
+    get_ui_locale,
+    get_volatile_stale_days,
+    normalize_date_str,
+    normalize_trust,
+    normalize_volatility,
+    redact_text,
+    render_markdown_card,
+    update_card_frontmatter,
+)
+from quarantine import QuarantineStore
+
+VERSION = "2.5.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -35,7 +54,12 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 INBOX_DIR.mkdir(parents=True, exist_ok=True)
 (INBOX_DIR / "pending").mkdir(parents=True, exist_ok=True)
 
+GIT_LOCK = threading.RLock()
 _RECENT_INGEST_HASHES: Dict[str, float] = {}
+
+
+class SlugCollisionError(ValueError):
+    """Raised when attempting to create a card whose slug already exists in another category."""
 
 
 def prepare_ssh() -> Dict[str, str]:
@@ -55,39 +79,43 @@ def prepare_ssh() -> Dict[str, str]:
 
 
 def git_run(args: List[str], check: bool = False) -> Tuple[int, str, str]:
-    env = prepare_ssh()
-    subprocess.run(
-        ["git", "config", "--global", "--add", "safe.directory", str(REPO_DIR)],
-        capture_output=True,
-        text=True,
-    )
-    r = subprocess.run(["git", *args], cwd=str(REPO_DIR), env=env, capture_output=True, text=True)
-    if check and r.returncode != 0:
-        raise RuntimeError(f"git {args} failed: {r.stderr or r.stdout}")
-    return r.returncode, r.stdout.strip(), r.stderr.strip()
+    with GIT_LOCK:
+        env = prepare_ssh()
+        subprocess.run(
+            ["git", "config", "--global", "--add", "safe.directory", str(REPO_DIR)],
+            capture_output=True,
+            text=True,
+        )
+        r = subprocess.run(["git", *args], cwd=str(REPO_DIR), env=env, capture_output=True, text=True)
+        if check and r.returncode != 0:
+            raise RuntimeError(f"git {args} failed: {r.stderr or r.stdout}")
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
 def git_sync_push(commit_msg: str) -> Dict[str, Any]:
-    if GIT_REMOTE_URL:
+    with GIT_LOCK:
         if GIT_REMOTE_URL:
             git_run(["remote", "set-url", "origin", GIT_REMOTE_URL])
-    git_run(["config", "user.name", GIT_USER_NAME])
-    git_run(["config", "user.email", GIT_USER_EMAIL])
-    git_run(["add", "-A"])
-    _, status, _ = git_run(["status", "--porcelain"])
-    if not status:
-        return {"committed": False, "pushed": False, "note": "nothing_to_commit"}
-    rc_c, out_c, err_c = git_run(["commit", "-m", commit_msg])
-    if rc_c != 0:
-        return {"committed": False, "pushed": False, "error": err_c or out_c}
-    rc_p, out_p, err_p = git_run(["push", "origin", "main"])
-    _, sha, _ = git_run(["rev-parse", "--short", "HEAD"])
-    return {
-        "committed": True,
-        "commit": sha,
-        "pushed": rc_p == 0,
-        "push_error": "" if rc_p == 0 else (err_p or out_p),
-    }
+        git_run(["config", "user.name", GIT_USER_NAME])
+        git_run(["config", "user.email", GIT_USER_EMAIL])
+        git_run(["add", "-A"])
+        _, status, _ = git_run(["status", "--porcelain"])
+        if not status:
+            return {"committed": False, "pushed": False, "note": "nothing_to_commit"}
+        rc_c, out_c, err_c = git_run(["commit", "-m", commit_msg])
+        if rc_c != 0:
+            return {"committed": False, "pushed": False, "error": err_c or out_c}
+        if not GIT_REMOTE_URL:
+            _, sha, _ = git_run(["rev-parse", "--short", "HEAD"])
+            return {"committed": True, "commit": sha, "pushed": False, "push_error": "no_remote_configured"}
+        rc_p, out_p, err_p = git_run(["push", "origin", "main"])
+        _, sha, _ = git_run(["rev-parse", "--short", "HEAD"])
+        return {
+            "committed": True,
+            "commit": sha,
+            "pushed": rc_p == 0,
+            "push_error": "" if rc_p == 0 else (err_p or out_p),
+        }
 
 
 def git_head() -> str:
@@ -95,10 +123,58 @@ def git_head() -> str:
     return out if rc == 0 else "unknown"
 
 
+quarantine = QuarantineStore(INDEX_DIR)
 index = MemoryIndex(REPO_DIR, INDEX_DIR, MODELS_DIR, EMBED_MODEL)
-connectors = ConnectorManager(INBOX_DIR, INDEX_DIR)
-dream_worker = DreamWorker(REPO_DIR, INBOX_DIR, INDEX_DIR, index, git_sync_push)
-app = FastAPI(title="Personal Memory Hub", version="2.0.0")
+connectors = ConnectorManager(INBOX_DIR, INDEX_DIR, quarantine=quarantine)
+dream_worker = DreamWorker(
+    REPO_DIR,
+    INBOX_DIR,
+    INDEX_DIR,
+    index,
+    git_sync_push,
+    quarantine=quarantine,
+    git_lock=GIT_LOCK,
+)
+app = FastAPI(title="DreamWiki · Personal Memory Hub", version=VERSION)
+
+
+def _route_requires_auth(method: str, path: str) -> bool:
+    m = method.upper()
+    if m == "OPTIONS":
+        return False
+    if m in ("GET", "HEAD") and path in ("/health", "/"):
+        return False
+    if m not in ("GET", "HEAD"):
+        return True
+    protected_prefixes = (
+        "/dream",
+        "/connectors",
+        "/quarantine",
+        "/reindex",
+        "/mcp",
+        "/audit",
+        "/cards",
+        "/l0-index",
+        "/graph",
+    )
+    return any(path == p or path.startswith(p + "/") for p in protected_prefixes)
+
+
+@app.middleware("http")
+async def bearer_auth_middleware(request: Request, call_next):
+    expected = os.environ.get("MEMORY_API_TOKEN", "").strip()
+    if expected and _route_requires_auth(request.method, request.url.path):
+        auth_header = (request.headers.get("authorization") or "").strip()
+        provided = ""
+        if auth_header.lower().startswith("bearer "):
+            provided = auth_header[7:].strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            return JSONResponse(
+                {"detail": "Unauthorized: valid Bearer token required"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    return await call_next(request)
 
 
 @app.on_event("startup")
@@ -117,12 +193,14 @@ class RecallRequest(BaseModel):
     scope: Optional[str] = None
     harness: Optional[str] = None
     workspace: Optional[str] = None
+    device: Optional[str] = ""
 
 
 class IngestRequest(BaseModel):
     harness: str
     session_id: str = ""
     workspace: str = ""
+    device: Optional[str] = ""
     user_input: str = ""
     assistant_output: str = ""
     transcript_path: str = ""
@@ -136,9 +214,17 @@ class WriteCardRequest(BaseModel):
     content: str
     status: str = "exploring"
     scope: str = "global"
+    trust: Optional[str] = None
+    volatility: Optional[str] = None
+    verified_at: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
     related: List[str] = Field(default_factory=list)
     relations: List[Dict[str, str]] = Field(default_factory=list)
+    push: bool = True
+
+
+class VerifyCardRequest(BaseModel):
+    volatility: Optional[str] = None
     push: bool = True
 
 
@@ -150,68 +236,275 @@ class ClipRequest(BaseModel):
     tags: List[str] = Field(default_factory=list)
 
 
+class ApproveQuarantineRequest(BaseModel):
+    category: Optional[str] = None
+    slug: Optional[str] = None
+    title: Optional[str] = None
+    trust: Optional[str] = None
+    volatility: Optional[str] = None
+    status: Optional[str] = None
+    tags: Optional[List[str]] = None
+    push: bool = True
+
+
+class RejectQuarantineRequest(BaseModel):
+    reason: str = ""
+
+
+def _safe_slug(raw: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip().lower()).strip("-")
+
+
+def _append_log(today: str, action: str, detail: str) -> None:
+    log_file = REPO_DIR / "log.md"
+    log_entry = f"\n## [{today}] {action} | {detail}\n"
+    with open(log_file, "a", encoding="utf-8", newline="\n") as f:
+        f.write(log_entry)
+
+
 def write_wiki_card(req: WriteCardRequest) -> Dict[str, Any]:
-    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", req.slug.strip().lower()).strip("-")
+    safe_slug = _safe_slug(req.slug)
     if not safe_slug:
         raise ValueError("invalid slug")
     today = datetime.date.today().isoformat()
     rel_path = f"wiki/{req.category}/{safe_slug}.md"
-    target = REPO_DIR / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
 
-    clean_content = redact_text(req.content.strip())
-    typed_map: Dict[str, str] = {}
-    for r in req.relations:
-        if isinstance(r, dict):
-            to_s = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(r.get("to") or r.get("target") or "").strip().strip("[]").lower()).strip("-")
-            tp = str(r.get("type") or r.get("predicate") or "relates_to").strip().lower()
-            if to_s and to_s != safe_slug:
-                typed_map[to_s] = tp if tp in PREDICATES else "relates_to"
+    with GIT_LOCK:
+        existing = index.docs.get(safe_slug)
+        if existing and existing["path"] != rel_path:
+            raise SlugCollisionError(
+                f"Slug '{safe_slug}' already exists at '{existing['path']}'; "
+                f"update category '{existing['category']}' or choose a distinct slug."
+            )
 
-    rel_slugs: List[str] = []
-    for x in req.related:
-        s = re.sub(r"[^a-zA-Z0-9_-]+", "-", x.strip().strip("[]").lower()).strip("-")
-        if s and s != safe_slug:
-            rel_slugs.append(s)
-            typed_map.setdefault(s, "relates_to")
-    for s in sorted(typed_map.keys()):
-        if s not in rel_slugs:
-            rel_slugs.append(s)
+        target = REPO_DIR / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
 
-    rel_links = [f'"[[{s}]]"' for s in rel_slugs]
-    tags_yaml = ", ".join(req.tags)
-    related_yaml = ", ".join(rel_links)
-    relations_block = ""
-    if typed_map:
-        relations_block = "relations:\n" + "\n".join(
-            f"  - {{ to: {to_s}, type: {tp} }}" for to_s, tp in sorted(typed_map.items())
-        ) + "\n"
+        valid_from = today
+        if target.exists():
+            try:
+                old_raw = target.read_text(encoding="utf-8")
+                m = FRONTMATTER_RE.match(old_raw)
+                if m:
+                    parsed = yaml.safe_load(m.group(1))
+                    if isinstance(parsed, dict) and parsed.get("valid_from"):
+                        valid_from = normalize_date_str(parsed["valid_from"]) or today
+            except Exception:
+                pass
 
-    md = (
-        f"---\n"
-        f"title: {req.title.strip()}\n"
-        f"status: {req.status.strip()}\n"
-        f"scope: {req.scope.strip()}\n"
-        f"updated: {today}\n"
-        f"valid_from: {today}\n"
-        f"superseded_by: null\n"
-        f"tags: [{tags_yaml}]\n"
-        f"related: [{related_yaml}]\n"
-        f"{relations_block}"
-        f"---\n\n"
-        f"{clean_content}\n"
-    )
-    with open(target, "w", encoding="utf-8", newline="\n") as f:
-        f.write(md)
+        clean_content = redact_text(req.content.strip())
+        typed_map: Dict[str, str] = {}
+        for r in req.relations:
+            if isinstance(r, dict):
+                to_s = _safe_slug(str(r.get("to") or r.get("target") or "").strip("[]"))
+                tp = str(r.get("type") or r.get("predicate") or "relates_to").strip().lower()
+                if to_s and to_s != safe_slug:
+                    typed_map[to_s] = tp if tp in PREDICATES else "relates_to"
 
-    log_file = REPO_DIR / "log.md"
-    log_entry = f"\n## [{today}] write | {req.title.strip()} (`{rel_path}`)\n- Updated via Memory Hub API/MCP.\n"
-    with open(log_file, "a", encoding="utf-8", newline="\n") as f:
-        f.write(log_entry)
+        rel_slugs: List[str] = []
+        for x in req.related:
+            s = _safe_slug(x.strip().strip("[]"))
+            if s and s != safe_slug:
+                rel_slugs.append(s)
+                typed_map.setdefault(s, "relates_to")
+        for s in sorted(typed_map.keys()):
+            if s not in rel_slugs:
+                rel_slugs.append(s)
 
-    reindex_info = index.rebuild(with_embeddings=True)
-    git_info = git_sync_push(f"memory: update {rel_path}") if req.push else {"committed": False}
-    return {"path": rel_path, "slug": safe_slug, "reindex": reindex_info, "git": git_info}
+        trust = normalize_trust(req.trust, req.category)
+        volatility = normalize_volatility(req.volatility, req.category)
+        verified_at = normalize_date_str(req.verified_at) or today
+        clean_tags = [str(t).strip() for t in req.tags if str(t).strip()]
+
+        meta: Dict[str, Any] = {
+            "title": req.title.strip(),
+            "status": req.status.strip().lower(),
+            "scope": req.scope.strip().lower(),
+            "trust": trust,
+            "volatility": volatility,
+            "verified_at": verified_at,
+            "updated": today,
+            "valid_from": valid_from,
+            "superseded_by": None,
+            "tags": clean_tags,
+            "related": [f"[[{s}]]" for s in rel_slugs],
+        }
+        if typed_map:
+            meta["relations"] = [{"to": to_s, "type": tp} for to_s, tp in sorted(typed_map.items())]
+
+        md = render_markdown_card(meta, clean_content)
+        target.write_text(md, encoding="utf-8", newline="\n")
+
+        _append_log(today, "write", f"{req.title.strip()} (`{rel_path}`)")
+
+        reindex_info = index.rebuild(with_embeddings=True)
+        git_info = git_sync_push(f"memory: update {rel_path}") if req.push else {"committed": False}
+        return {
+            "path": rel_path,
+            "slug": safe_slug,
+            "trust": trust,
+            "volatility": volatility,
+            "verified_at": verified_at,
+            "reindex": reindex_info,
+            "git": git_info,
+        }
+
+
+def verify_wiki_card(slug: str, volatility: Optional[str] = None, push: bool = True) -> Optional[Dict[str, Any]]:
+    with GIT_LOCK:
+        card = index.get_card(slug)
+        if not card:
+            return None
+        target = REPO_DIR / card["path"]
+        if not target.exists():
+            return None
+
+        today = datetime.date.today().isoformat()
+        raw_text = target.read_text(encoding="utf-8")
+        new_vol = normalize_volatility(volatility, card["category"]) if volatility else card["volatility"]
+        updates = {
+            "trust": "user_verified",
+            "volatility": new_vol,
+            "verified_at": today,
+            "updated": today,
+        }
+        updated_md = update_card_frontmatter(raw_text, updates)
+        target.write_text(updated_md, encoding="utf-8", newline="\n")
+
+        _append_log(today, "verify", f"{card['title']} (`{card['path']}`) — re-verified as user_verified")
+        reindex_info = index.rebuild(with_embeddings=True)
+        git_info = git_sync_push(f"memory: verify {card['path']}") if push else {"committed": False}
+
+        refreshed = index.get_card(card["slug"]) or {}
+        ep = compute_epistemic_state(refreshed) if refreshed else {
+            "trust": "user_verified",
+            "volatility": new_vol,
+            "verified_at": today,
+            "age_days": 0,
+            "is_stale": False,
+        }
+        return {
+            "ok": True,
+            "slug": card["slug"],
+            "path": card["path"],
+            **ep,
+            "reindex": reindex_info,
+            "git": git_info,
+        }
+
+
+def _is_safe_core_target(target_path: str) -> bool:
+    norm = (target_path or "").replace("\\", "/").strip("/")
+    if ".." in norm.split("/"):
+        return False
+    if norm == "index.md":
+        return True
+    return norm.startswith("wiki/profile/") and norm.endswith(".md") and len(norm.split("/")) == 3
+
+
+def approve_quarantine_item(item_id: str, req: Optional[ApproveQuarantineRequest] = None) -> Dict[str, Any]:
+    opts = req or ApproveQuarantineRequest()
+    today = datetime.date.today().isoformat()
+
+    with GIT_LOCK:
+        item = quarantine.get(item_id)
+        if not item:
+            return {"ok": False, "error": f"quarantine item not found: {item_id}", "status_code": 404}
+
+        kind = item.get("kind")
+        if kind == "core_proposal":
+            rel_path = str(item.get("target_path") or "")
+            if not _is_safe_core_target(rel_path):
+                return {"ok": False, "error": f"unsafe core proposal target: {rel_path}", "status_code": 400}
+            target = REPO_DIR / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            proposed = redact_text(str(item.get("content") or ""))
+            if not proposed.strip():
+                return {"ok": False, "error": "empty proposed content", "status_code": 400}
+            target.write_text(proposed if proposed.endswith("\n") else proposed + "\n", encoding="utf-8", newline="\n")
+            _append_log(today, "quarantine-approve", f"{item.get('title', rel_path)} (`{rel_path}`)")
+            quarantine.mark_resolved(item_id, "approved", {"applied_path": rel_path})
+            reindex_info = index.rebuild(with_embeddings=True)
+            git_info = git_sync_push(f"quarantine: approve {rel_path}") if opts.push else {"committed": False}
+            return {
+                "ok": True,
+                "id": item_id,
+                "action": "approved",
+                "kind": kind,
+                "path": rel_path,
+                "slug": item.get("proposed_slug", ""),
+                "reindex": reindex_info,
+                "git": git_info,
+            }
+
+        # Clip approval -> create/update external wiki card
+        cat = (opts.category or item.get("proposed_category") or "ideas").strip().lower()
+        if cat not in ALLOWED_CATEGORIES:
+            cat = "ideas"
+        raw_slug = opts.slug or item.get("proposed_slug") or f"clip-{item_id[-6:]}"
+        slug = _safe_slug(raw_slug) or f"clip-{item_id[-6:]}"
+        rel_path = f"wiki/{cat}/{slug}.md"
+
+        existing = index.docs.get(slug)
+        if existing and existing["path"] != rel_path:
+            if opts.slug:
+                raise SlugCollisionError(
+                    f"Slug '{slug}' already exists at '{existing['path']}'; choose a distinct slug."
+                )
+            slug = f"{slug}-clip-{item_id[-4:]}"
+            rel_path = f"wiki/{cat}/{slug}.md"
+
+        title = (opts.title or item.get("title") or slug).strip()
+        trust = normalize_trust(opts.trust or item.get("trust") or "external_untrusted", cat)
+        volatility = normalize_volatility(opts.volatility or item.get("volatility") or "volatile", cat)
+        status = (opts.status or "exploring").strip().lower()
+        tags = opts.tags if opts.tags is not None else (item.get("tags") or [])
+        tags = [str(t).strip() for t in tags if str(t).strip()]
+        if "clip" not in [t.lower() for t in tags]:
+            tags.append("clip")
+
+        body_parts: List[str] = []
+        if item.get("url"):
+            body_parts.append(f"> Source: {item['url']} (clipped {today})")
+        if item.get("note"):
+            body_parts.append(f"## Note\n\n{redact_text(str(item['note']).strip())}")
+        if item.get("content"):
+            body_parts.append(f"## Excerpt\n\n{redact_text(str(item['content']).strip())}")
+        body = "\n\n".join(body_parts).strip() or title
+
+        meta: Dict[str, Any] = {
+            "title": title,
+            "status": status,
+            "scope": "global",
+            "trust": trust,
+            "volatility": volatility,
+            "verified_at": today,
+            "updated": today,
+            "valid_from": today,
+            "superseded_by": None,
+            "tags": tags,
+            "related": [],
+        }
+        target = REPO_DIR / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(render_markdown_card(meta, body), encoding="utf-8", newline="\n")
+
+        _append_log(today, "quarantine-approve", f"Clip '{title}' (`{rel_path}`, trust={trust})")
+        quarantine.mark_resolved(item_id, "approved", {"applied_path": rel_path, "applied_slug": slug})
+        reindex_info = index.rebuild(with_embeddings=True)
+        git_info = git_sync_push(f"quarantine: approve clip {rel_path}") if opts.push else {"committed": False}
+        return {
+            "ok": True,
+            "id": item_id,
+            "action": "approved",
+            "kind": kind or "clip",
+            "path": rel_path,
+            "slug": slug,
+            "trust": trust,
+            "volatility": volatility,
+            "reindex": reindex_info,
+            "git": git_info,
+        }
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -219,7 +512,7 @@ def dashboard():
     ui_file = STATIC_DIR / "index.html"
     if ui_file.exists():
         return FileResponse(ui_file, media_type="text/html; charset=utf-8")
-    return HTMLResponse("<h1>Personal Memory Hub v2.0</h1><p>UI static/index.html missing.</p>")
+    return HTMLResponse(f"<h1>DreamWiki v{VERSION}</h1><p>UI static/index.html missing.</p>")
 
 
 @app.get("/health")
@@ -228,17 +521,22 @@ def health():
     g_stats = index.get_graph().get("stats", {})
     return {
         "status": "ok",
-        "version": "2.0.0",
+        "version": VERSION,
+        "ui_locale": get_ui_locale(),
         "repo_head": git_head(),
         "owner": MEMORY_OWNER_NAME,
         "repo_web_url": MEMORY_REPO_WEB_URL,
+        "auth_enabled": bool(os.environ.get("MEMORY_API_TOKEN", "").strip()),
         "doc_count": len(index.docs),
         "edge_count": g_stats.get("edge_count", 0),
         "typed_edge_count": g_stats.get("typed_edge_count", 0),
+        "stale_count": g_stats.get("stale_count", 0),
+        "volatile_stale_days": get_volatile_stale_days(),
         "embed_model": EMBED_MODEL,
         "embed_status": index.embed_status,
         "embed_error": index.embed_error,
         "pending_inbox": ds["pending_items"],
+        "pending_quarantine": quarantine.pending_count(),
         "dream": ds["config"],
         "connectors": connectors.status(),
     }
@@ -289,7 +587,12 @@ def ingest(req: IngestRequest):
     if len(u_clean) < 4 and len(a_clean) < 20:
         return {"queued": False, "reason": "empty_or_too_short"}
 
-    sig = hashlib.sha1(f"{req.harness}:{req.session_id}:{u_clean[:300]}:{a_clean[:300]}".encode("utf-8")).hexdigest()
+    meta = dict(req.metadata or {})
+    device = (req.device or "").strip() or str(meta.get("device") or "").strip()
+    if device and not meta.get("device"):
+        meta["device"] = device
+
+    sig = hashlib.sha1(f"{req.harness}:{device}:{req.session_id}:{u_clean[:300]}:{a_clean[:300]}".encode("utf-8")).hexdigest()
     now_ts = time.time()
     prev_ts = _RECENT_INGEST_HASHES.get(sig, 0.0)
     if now_ts - prev_ts < 30.0:
@@ -306,12 +609,13 @@ def ingest(req: IngestRequest):
         "id": item_id,
         "received_at": now,
         "harness": req.harness,
+        "device": device,
         "session_id": req.session_id,
         "workspace": req.workspace,
         "transcript_path": req.transcript_path,
         "user_input": u_clean,
         "assistant_output": a_clean,
-        "metadata": req.metadata,
+        "metadata": meta,
     }
     out_file = INBOX_DIR / "pending" / f"{item_id}.json"
     out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -319,20 +623,26 @@ def ingest(req: IngestRequest):
 
 
 @app.post("/reindex")
-def reindex(pull: bool = False):
-    pull_info = {}
-    if pull:
-        if GIT_REMOTE_URL:
-            git_run(["remote", "set-url", "origin", GIT_REMOTE_URL])
-        rc, out, err = git_run(["pull", "--ff-only", "origin", "main"])
-        pull_info = {"ok": rc == 0, "out": out, "err": err}
-    info = index.rebuild(with_embeddings=True)
-    return {"pull": pull_info, "reindex": info, "repo_head": git_head()}
+def reindex(pull: bool = False, full: bool = False):
+    with GIT_LOCK:
+        pull_info = {}
+        if pull:
+            if GIT_REMOTE_URL:
+                git_run(["remote", "set-url", "origin", GIT_REMOTE_URL])
+            rc, out, err = git_run(["pull", "--ff-only", "origin", "main"])
+            pull_info = {"ok": rc == 0, "out": out, "err": err}
+        info = index.rebuild(with_embeddings=True, force_full_embeddings=full)
+        return {"pull": pull_info, "reindex": info, "repo_head": git_head()}
 
 
 @app.post("/cards")
 def create_or_update_card(req: WriteCardRequest):
-    return write_wiki_card(req)
+    try:
+        return write_wiki_card(req)
+    except SlugCollisionError as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
 
 
 @app.get("/cards/{slug}")
@@ -341,6 +651,52 @@ def read_card_http(slug: str):
     if not card:
         return JSONResponse({"error": f"card not found: {slug}"}, status_code=404)
     return card
+
+
+@app.post("/cards/{slug}/verify")
+def verify_card_http(slug: str, req: Optional[VerifyCardRequest] = Body(default=None)):
+    opts = req or VerifyCardRequest()
+    res = verify_wiki_card(slug, volatility=opts.volatility, push=opts.push)
+    if not res:
+        return JSONResponse({"error": f"card not found: {slug}"}, status_code=404)
+    return res
+
+
+@app.get("/audit/stale")
+def audit_stale(days: Optional[int] = None):
+    return index.get_stale_cards(stale_days=days)
+
+
+# ---------------- Quarantine Governance Endpoints (/quarantine) ----------------
+
+
+@app.get("/quarantine")
+def quarantine_list():
+    items = quarantine.list_pending()
+    return {"count": len(items), "items": items}
+
+
+@app.post("/quarantine/{item_id}/approve")
+def quarantine_approve(item_id: str, req: Optional[ApproveQuarantineRequest] = Body(default=None)):
+    try:
+        res = approve_quarantine_item(item_id, req)
+    except SlugCollisionError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    if not res.get("ok"):
+        return JSONResponse({"ok": False, "error": res.get("error", "approve failed")}, status_code=res.get("status_code", 400))
+    return res
+
+
+@app.post("/quarantine/{item_id}/reject")
+def quarantine_reject(item_id: str, req: Optional[RejectQuarantineRequest] = Body(default=None)):
+    opts = req or RejectQuarantineRequest()
+    resolved = quarantine.mark_resolved(item_id, "rejected", {"reject_reason": opts.reason.strip()})
+    if not resolved:
+        return JSONResponse({"ok": False, "error": f"quarantine item not found: {item_id}"}, status_code=404)
+    return {"ok": True, "id": item_id, "action": "rejected", "reason": opts.reason.strip()}
+
+
+# ---------------- Dream Worker Endpoints (/dream) ----------------
 
 
 @app.get("/dream/status")
@@ -373,13 +729,21 @@ def connectors_gitea_sync(force: bool = False, dry_run: bool = False, max_repos:
 
 @app.post("/connectors/clip")
 def connectors_clip(req: ClipRequest):
-    return connectors.ingest_clip(
-        title=req.title,
-        url=req.url,
-        text=req.text,
-        note=req.note,
-        tags=req.tags,
-    )
+    try:
+        res = connectors.ingest_clip(
+            title=req.title,
+            url=req.url,
+            text=req.text,
+            note=req.note,
+            tags=req.tags,
+        )
+        if not res.get("ok"):
+            return JSONResponse(res, status_code=400)
+        return res
+    except SSRFBlockedError as e:
+        return JSONResponse({"ok": False, "blocked": True, "error": f"SSRF blocked: {e}"}, status_code=400)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "blocked": True, "error": str(e)}, status_code=400)
 
 
 # ---------------- Native MCP Streamable HTTP Endpoint (/mcp) ----------------
@@ -392,7 +756,7 @@ MCP_TOOLS = [
     },
     {
         "name": "memory_search",
-        "description": "Hybrid semantic + keyword + weighted directed PPR multi-hop search over the user's personal local-first memory wiki.",
+        "description": "Hybrid semantic + keyword + weighted directed PPR multi-hop search over the user's personal local-first memory wiki with epistemic trust/volatility/staleness hints.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -406,7 +770,7 @@ MCP_TOOLS = [
     },
     {
         "name": "memory_read",
-        "description": "Read the full Markdown content, typed outbound/inbound predicate relations, and backlinks of a specific personal memory card.",
+        "description": "Read the full Markdown content, epistemic metadata (trust/volatility/verified_at), typed outbound/inbound predicate relations, and backlinks of a specific personal memory card.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -427,7 +791,7 @@ MCP_TOOLS = [
     },
     {
         "name": "memory_write",
-        "description": "Create or update a Markdown wiki card in the user's personal memory (supports typed micro-ontology relations), commit & push to Gitea, and refresh index.",
+        "description": "Create or update a Markdown wiki card in the user's personal memory (supports typed micro-ontology relations and epistemic trust/volatility fields), commit & push to Git, and refresh index.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -437,6 +801,9 @@ MCP_TOOLS = [
                 "content": {"type": "string", "description": "Markdown body without frontmatter."},
                 "status": {"type": "string", "default": "exploring"},
                 "scope": {"type": "string", "default": "global"},
+                "trust": {"type": "string", "enum": ["user_verified", "self_conversation", "external_untrusted"]},
+                "volatility": {"type": "string", "enum": ["timeless", "evolving", "volatile"]},
+                "verified_at": {"type": "string", "description": "Optional YYYY-MM-DD verification date."},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "related": {"type": "array", "items": {"type": "string"}, "description": "Related card slugs for wikilinks."},
                 "relations": {
@@ -467,7 +834,7 @@ MCP_TOOLS = [
     },
     {
         "name": "memory_clip",
-        "description": "Quickly clip a web URL, excerpt, or fleeting insight into the user's Memory Hub inbox for sleep-time consolidation.",
+        "description": "Quickly clip a web URL (SSRF-guarded), excerpt, or fleeting note into the Quarantine review queue (external untrusted input is never merged straight into wiki/ without approval).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -476,6 +843,45 @@ MCP_TOOLS = [
                 "text": {"type": "string"},
                 "note": {"type": "string"},
                 "tags": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "name": "memory_quarantine",
+        "description": "List, approve, or reject pending Quarantine items (untrusted external clips and high-blast-radius index.md / wiki/profile/* proposals).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "approve", "reject"], "default": "list"},
+                "item_id": {"type": "string", "description": "Required for approve/reject."},
+                "category": {"type": "string", "enum": ["profile", "ideas", "concepts", "projects", "decisions"]},
+                "slug": {"type": "string"},
+                "title": {"type": "string"},
+                "trust": {"type": "string", "enum": ["user_verified", "self_conversation", "external_untrusted"]},
+                "volatility": {"type": "string", "enum": ["timeless", "evolving", "volatile"]},
+                "reason": {"type": "string", "description": "Optional rejection reason."},
+            },
+        },
+    },
+    {
+        "name": "memory_verify_card",
+        "description": "Re-verify an existing wiki card: updates verified_at to today and promotes trust to user_verified while preserving body and relations verbatim.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Card slug to re-verify."},
+                "volatility": {"type": "string", "enum": ["timeless", "evolving", "volatile"]},
+            },
+            "required": ["slug"],
+        },
+    },
+    {
+        "name": "memory_audit_stale",
+        "description": "List stale volatile cards whose verified_at exceeds VOLATILE_STALE_DAYS (default 60 days) and should be re-verified.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "minimum": 1, "description": "Optional stale threshold in days."},
             },
         },
     },
@@ -506,7 +912,9 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         out_rels = [f"{e['type']} -> [[{e['slug']}]]" for e in card.get("outbound", [])]
         in_rels = [f"[[{e['slug']}]] -{e['type']}->" for e in card.get("inbound", [])]
         out = (
-            f"# File: {card['path']} (status={card['status']}, scope={card['scope']}, pagerank={card.get('pagerank', 0)})\n"
+            f"# File: {card['path']} (status={card['status']}, scope={card['scope']}, "
+            f"trust={card['trust']}, volatility={card['volatility']}, verified_at={card['verified_at']}, "
+            f"age_days={card['age_days']}, is_stale={card['is_stale']}, pagerank={card.get('pagerank', 0)})\n"
             f"Outbound typed relations: {out_rels}\n"
             f"Inbound typed relations: {in_rels}\n\n"
             f"{card['raw']}"
@@ -523,6 +931,9 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             content=args["content"],
             status=args.get("status", "exploring"),
             scope=args.get("scope", "global"),
+            trust=args.get("trust"),
+            volatility=args.get("volatility"),
+            verified_at=args.get("verified_at"),
             tags=args.get("tags") or [],
             related=args.get("related") or [],
             relations=args.get("relations") or [],
@@ -546,13 +957,51 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             return _mcp_text_result(f"Unknown dream action: {action}", is_error=True)
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     if name == "memory_clip":
-        res = connectors.ingest_clip(
-            title=str(args.get("title") or ""),
-            url=str(args.get("url") or ""),
-            text=str(args.get("text") or ""),
-            note=str(args.get("note") or ""),
-            tags=args.get("tags") or [],
-        )
+        try:
+            res = connectors.ingest_clip(
+                title=str(args.get("title") or ""),
+                url=str(args.get("url") or ""),
+                text=str(args.get("text") or ""),
+                note=str(args.get("note") or ""),
+                tags=args.get("tags") or [],
+            )
+            return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2), is_error=not res.get("ok", False))
+        except (SSRFBlockedError, ValueError) as e:
+            return _mcp_text_result(f"Clip blocked: {e}", is_error=True)
+    if name == "memory_quarantine":
+        action = str(args.get("action") or "list")
+        if action == "list":
+            items = quarantine.list_pending()
+            return _mcp_text_result(json.dumps({"count": len(items), "items": items}, ensure_ascii=False, indent=2))
+        item_id = str(args.get("item_id") or "").strip()
+        if not item_id:
+            return _mcp_text_result("item_id is required for approve/reject", is_error=True)
+        if action == "approve":
+            req = ApproveQuarantineRequest(
+                category=args.get("category"),
+                slug=args.get("slug"),
+                title=args.get("title"),
+                trust=args.get("trust"),
+                volatility=args.get("volatility"),
+            )
+            res = approve_quarantine_item(item_id, req)
+            return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2), is_error=not res.get("ok", False))
+        if action == "reject":
+            reason = str(args.get("reason") or "")
+            resolved = quarantine.mark_resolved(item_id, "rejected", {"reject_reason": reason})
+            if not resolved:
+                return _mcp_text_result(f"Quarantine item not found: {item_id}", is_error=True)
+            return _mcp_text_result(json.dumps({"ok": True, "id": item_id, "action": "rejected"}, ensure_ascii=False, indent=2))
+        return _mcp_text_result(f"Unknown quarantine action: {action}", is_error=True)
+    if name == "memory_verify_card":
+        slug = str(args.get("slug") or "").strip()
+        res = verify_wiki_card(slug, volatility=args.get("volatility"))
+        if not res:
+            return _mcp_text_result(f"Card not found: {slug}", is_error=True)
+        return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
+    if name == "memory_audit_stale":
+        days = args.get("days")
+        res = index.get_stale_cards(stale_days=int(days) if days is not None else None)
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     return _mcp_text_result(f"Unknown tool: {name}", is_error=True)
 
@@ -581,8 +1030,8 @@ async def mcp_post(request: Request):
                 "result": {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "personal-memory-hub", "version": "2.0.0"},
-                    "instructions": "Local-first personal memory wiki with micro-ontology typed edges and numpy PPR multi-hop recall.",
+                    "serverInfo": {"name": "personal-memory-hub", "version": VERSION},
+                    "instructions": "Local-first personal memory wiki with micro-ontology typed edges, numpy PPR multi-hop recall, and Trust x Volatility epistemic governance.",
                 },
             }
         if method == "ping":

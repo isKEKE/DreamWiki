@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,7 +9,7 @@
     --bg: #06090f;
     --bg-radial: #0d1628;
     --glass: rgba(11, 16, 28, 0.78);
-    --glass-strong: rgba(10, 15, 26, 0.90);
+    --glass-strong: rgba(10, 15, 26, 0.92);
     --glass-hover: rgba(24, 34, 56, 0.85);
     --border: rgba(148, 163, 184, 0.16);
     --border-bright: rgba(148, 163, 184, 0.30);
@@ -19,6 +19,7 @@
     --accent: #22d3ee;
     --accent-glow: rgba(34, 211, 238, 0.25);
     --gold: #fbbf24;
+    --amber: #f59e0b;
     --emerald: #34d399;
     --violet: #a78bfa;
     --coral: #fb923c;
@@ -82,7 +83,7 @@
 
   /* Command Search Bar */
   .search-wrap {
-    flex: 1; max-width: 580px; margin: 0 auto; position: relative;
+    flex: 1; max-width: 540px; margin: 0 auto; position: relative;
     display: flex; align-items: center; gap: 6px;
     background: rgba(6, 10, 18, 0.72);
     border: 1px solid var(--border);
@@ -121,11 +122,28 @@
     transition: all 0.15s; white-space: nowrap;
   }
   .btn:hover, .btn-icon:hover { background: var(--glass-hover); border-color: var(--border-bright); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn-primary {
     background: linear-gradient(135deg, rgba(34, 211, 238, 0.22), rgba(59, 130, 246, 0.22));
     border-color: rgba(34, 211, 238, 0.45); color: #cffafe;
   }
   .btn-primary:hover { background: linear-gradient(135deg, rgba(34, 211, 238, 0.34), rgba(59, 130, 246, 0.32)); }
+  .btn-amber {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(217, 119, 6, 0.18));
+    border-color: rgba(251, 191, 36, 0.55); color: #fef3c7;
+    box-shadow: 0 0 18px rgba(245, 158, 11, 0.18);
+  }
+  .btn-amber:hover { background: linear-gradient(135deg, rgba(245, 158, 11, 0.36), rgba(217, 119, 6, 0.28)); border-color: #fbbf24; }
+  .btn-emerald {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(52, 211, 153, 0.48); color: #a7f3d0;
+  }
+  .btn-emerald:hover { background: rgba(16, 185, 129, 0.30); border-color: #34d399; }
+  .btn-danger {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.42); color: #fecdd3;
+  }
+  .btn-danger:hover { background: rgba(244, 63, 94, 0.26); border-color: #f43f5e; }
   .btn-active { background: rgba(34, 211, 238, 0.18); border-color: rgba(34, 211, 238, 0.45); color: #67e8f9; }
   .btn-sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
   .top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -133,12 +151,15 @@
     font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 99px;
     background: rgba(251, 191, 36, 0.18); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.32);
   }
+  .review-pill { display: none; }
+  .review-pill.visible { display: inline-flex; }
 
   /* Quick Recall Preset Strip */
   .preset-bar {
     position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 25;
-    display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; justify-content: center;
-    max-width: calc(100vw - 820px); overflow-x: auto; scrollbar-width: none; pointer-events: auto;
+    display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; justify-content: safe center;
+    max-width: calc(100vw - 420px); overflow-x: auto; scrollbar-width: none; pointer-events: auto;
+    padding: 0 4px;
   }
   .preset-bar::-webkit-scrollbar { display: none; }
   .preset-chip {
@@ -176,10 +197,21 @@
   .pill {
     font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 5px;
     border: 1px solid var(--border); color: var(--text-dim); background: rgba(15, 23, 42, 0.65);
+    display: inline-flex; align-items: center; gap: 3px;
   }
   .pill-seed { border-color: rgba(251, 191, 36, 0.45); color: #fde68a; background: rgba(251, 191, 36, 0.12); }
   .pill-hop1 { border-color: rgba(34, 211, 238, 0.45); color: #a5f3fc; background: rgba(34, 211, 238, 0.12); }
   .pill-hop2 { border-color: rgba(167, 139, 250, 0.45); color: #ddd6fe; background: rgba(167, 139, 250, 0.14); }
+  .pill-trust-t3 { border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7; background: rgba(16, 185, 129, 0.12); }
+  .pill-trust-t2 { border-color: rgba(56, 189, 248, 0.35); color: #bae6fd; background: rgba(14, 165, 233, 0.10); }
+  .pill-trust-t1 { border-color: rgba(244, 63, 94, 0.48); color: #fda4af; background: rgba(244, 63, 94, 0.12); }
+  .pill-vol-v0 { border-color: rgba(148, 163, 184, 0.32); color: #cbd5e1; background: rgba(148, 163, 184, 0.10); }
+  .pill-vol-v1 { border-color: rgba(129, 140, 248, 0.35); color: #c7d2fe; background: rgba(129, 140, 248, 0.10); }
+  .pill-vol-v2 { border-color: rgba(251, 191, 36, 0.35); color: #fde68a; background: rgba(251, 191, 36, 0.10); }
+  .pill-stale { border-color: rgba(245, 158, 11, 0.65); color: #fef08a; background: rgba(245, 158, 11, 0.22); }
+  .pill-risk-high { border-color: rgba(244, 63, 94, 0.65); color: #fecdd3; background: rgba(244, 63, 94, 0.22); }
+  .pill-risk-med { border-color: rgba(245, 158, 11, 0.55); color: #fde68a; background: rgba(245, 158, 11, 0.18); }
+  .pill-risk-none { border-color: rgba(52, 211, 153, 0.40); color: #6ee7b7; background: rgba(16, 185, 129, 0.10); }
   .hit-snip { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
   /* Right Card Inspector Drawer */
@@ -261,30 +293,48 @@
   /* Bottom-Left Filter Legend */
   .legend-panel {
     position: fixed; left: 16px; bottom: 16px; z-index: 24;
-    padding: 8px 10px; border-radius: 12px; max-width: 520px;
+    padding: 8px 10px; border-radius: 12px; max-width: 560px;
     display: flex; flex-direction: column; gap: 5px;
     transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s;
   }
   .legend-panel.shifted { left: 348px; max-width: calc(100vw - 835px); }
   .legend-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-  .legend-label { font-family: var(--mono); font-size: 10px; color: var(--text-muted); width: 42px; flex-shrink: 0; }
+  .legend-label { font-family: var(--mono); font-size: 10px; color: var(--text-muted); width: 46px; flex-shrink: 0; }
   .filter-pill {
     display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 6px;
     font-size: 11px; cursor: pointer; border: 1px solid var(--border);
     background: rgba(15, 23, 42, 0.55); color: var(--text); transition: all 0.14s;
   }
   .filter-pill.muted { opacity: 0.34; }
+  .filter-pill.active-warn {
+    border-color: rgba(251, 191, 36, 0.65);
+    background: rgba(245, 158, 11, 0.20);
+    color: #fef08a;
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.20);
+  }
   .filter-pill:hover { border-color: var(--border-bright); }
   .swatch { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   .swatch-line { width: 11px; height: 2px; border-radius: 2px; display: inline-block; }
+  .swatch-dashed {
+    width: 10px; height: 10px; border-radius: 50%; display: inline-block;
+    border: 1.5px dashed #fbbf24;
+  }
+  .swatch-hollow {
+    width: 9px; height: 9px; border-radius: 50%; display: inline-block;
+    border: 1.8px solid #fb7185; background: rgba(6, 9, 15, 0.9);
+  }
+  .legend-hint {
+    font-size: 10.5px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px;
+    margin-left: 4px;
+  }
 
   /* Bottom-Right Canvas Controls */
   .canvas-ctrls {
     position: fixed; right: 16px; bottom: 16px; z-index: 24;
     display: flex; gap: 6px; padding: 6px; border-radius: 11px;
-    transition: right 0.26s;
+    transition: right 0.2s;
   }
-  .canvas-ctrls.shifted { right: 472px; }
+  .canvas-ctrls.shifted { right: 476px; }
 
   /* Table View Overlay */
   .table-view {
@@ -307,22 +357,27 @@
   tbody tr:hover { background: rgba(34, 211, 238, 0.08); }
   tbody td { padding: 8px 12px; }
 
-  /* Modals / Popovers (Clip & Ops) */
+  /* Modals / Popovers (Clip, Ops, Quarantine) */
   .modal-backdrop {
-    position: fixed; inset: 0; z-index: 50; background: rgba(3, 6, 12, 0.65);
-    backdrop-filter: blur(6px); display: none; place-items: center; padding: 16px;
+    position: fixed; inset: 0; z-index: 50; background: rgba(3, 6, 12, 0.68);
+    backdrop-filter: blur(8px); display: none; place-items: center; padding: 16px;
   }
   .modal-backdrop.open { display: grid; }
   .modal {
-    width: 520px; max-width: 100%; border-radius: 16px; overflow: hidden;
+    width: 540px; max-width: 100%; max-height: 86vh; border-radius: 16px; overflow: hidden;
     background: var(--glass-strong); border: 1px solid var(--border-bright);
-    box-shadow: 0 24px 64px rgba(0,0,0,0.7);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.75);
+    display: flex; flex-direction: column;
   }
+  .modal-wide { width: 720px; }
   .modal-head {
     padding: 13px 16px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
   }
-  .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .modal-body {
+    padding: 16px; display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto; user-select: text;
+  }
   .field label { display: block; font-size: 11.5px; color: var(--text-dim); margin-bottom: 4px; font-family: var(--mono); }
   .field input, .field textarea {
     width: 100%; background: rgba(6, 10, 18, 0.8); border: 1px solid var(--border);
@@ -343,11 +398,32 @@
     overflow-y: auto; white-space: pre-wrap; word-break: break-word; user-select: text;
   }
 
+  /* Quarantine Review Cards */
+  .q-card {
+    background: rgba(15, 23, 42, 0.62); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .q-card.risk-high { border-color: rgba(244, 63, 94, 0.48); box-shadow: inset 3px 0 0 #f43f5e; }
+  .q-card.risk-medium { border-color: rgba(245, 158, 11, 0.45); box-shadow: inset 3px 0 0 #f59e0b; }
+  .q-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .q-title { font-weight: 600; font-size: 13.5px; color: #f8fafc; line-height: 1.35; }
+  .q-meta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .q-preview {
+    font-family: var(--mono); font-size: 11px; line-height: 1.5; color: #cbd5e1;
+    background: rgba(5, 9, 17, 0.86); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 10px; max-height: 190px; overflow: auto;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .diff-add { color: #6ee7b7; background: rgba(16, 185, 129, 0.12); display: block; }
+  .diff-del { color: #fda4af; background: rgba(244, 63, 94, 0.12); display: block; }
+  .diff-hunk { color: #67e8f9; display: block; }
+  .q-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
   /* Hover Tooltip */
   .tooltip {
     position: fixed; z-index: 40; pointer-events: none; display: none;
-    max-width: 290px; padding: 8px 10px; border-radius: 10px;
-    background: rgba(8, 13, 24, 0.92); border: 1px solid var(--border-bright);
+    max-width: 300px; padding: 8px 10px; border-radius: 10px;
+    background: rgba(8, 13, 24, 0.94); border: 1px solid var(--border-bright);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   }
   .tooltip-title { font-weight: 600; font-size: 12.5px; color: #f8fafc; }
@@ -386,7 +462,7 @@
   <div class="brand">
     <div class="brand-orb">D</div>
     <div>
-      <div class="brand-title">DreamWiki <span style="font-family:var(--mono);font-size:10.5px;color:#22d3ee;font-weight:500">v2.0</span></div>
+      <div class="brand-title">DreamWiki <span style="font-family:var(--mono);font-size:10.5px;color:#22d3ee;font-weight:500">v2.5</span></div>
       <div class="brand-sub" id="hudSub">
         <span class="dot-live" id="statusDot"></span>
         <span id="hudStats">Loading constellation…</span>
@@ -406,6 +482,7 @@
     <button class="btn btn-active" id="btnGraphView" title="Constellation View">✦ Graph</button>
     <button class="btn" id="btnTableView" title="Table View">☰ Table</button>
     <button class="btn btn-primary" id="btnOpenClip">+ Clip</button>
+    <button class="btn btn-amber review-pill" id="btnOpenQuarantine">⚠ Review 0</button>
     <button class="btn" id="btnOpenOps">⟳ Ops <span class="badge-count" id="pendingBadge">0</span></button>
   </div>
 </header>
@@ -417,7 +494,7 @@
 <aside class="recall-rail glass" id="recallRail">
   <div class="rail-head">
     <div>
-      <div style="font-weight:600;font-size:12.5px">Live Recall · Multi-Hop PPR</div>
+      <div style="font-weight:600;font-size:12.5px" id="recallTitle">Live Recall · Multi-Hop PPR</div>
       <div class="rail-meta" id="recallMeta">—</div>
     </div>
     <button class="btn btn-sm" id="btnCloseRecall">Close</button>
@@ -436,28 +513,29 @@
     <div class="insp-actions">
       <button class="btn btn-sm btn-primary" id="btnSimPpr">⚡ Pulse PPR</button>
       <button class="btn btn-sm" id="btnFocusEgo">◎ Ego Focus</button>
+      <button class="btn btn-sm btn-emerald" id="btnReverify" style="display:none">✓ Re-verify</button>
       <a class="btn btn-sm" id="btnGiteaLink" href="#" target="_blank" style="text-decoration:none">Git ↗</a>
     </div>
   </div>
   <div class="insp-tabs">
-    <div class="insp-tab active" id="tabOverview">📄 Content & Outbound</div>
-    <div class="insp-tab" id="tabRelations">☍ Full Relations & 2-Hop (<span id="relTotalCount">0</span>)</div>
+    <div class="insp-tab active" id="tabOverview">📄 Content &amp; Outbound</div>
+    <div class="insp-tab" id="tabRelations">☍ Full Relations &amp; 2-Hop (<span id="relTotalCount">0</span>)</div>
   </div>
   <div class="insp-body">
     <div id="paneOverview">
-      <div class="insp-section-title" style="margin-top:0"><span>Core Outbound</span><span id="outCountMini">0</span></div>
+      <div class="insp-section-title" style="margin-top:0"><span id="lblCoreOut">Core Outbound</span><span id="outCountMini">0</span></div>
       <div class="rel-chips" id="inspOutMini" style="margin-bottom:10px"></div>
       <div class="insp-section-title"><span>Card Content · Markdown</span><span id="inspPath" style="color:#64748b"></span></div>
       <div class="md-content" id="inspBody"></div>
     </div>
     <div id="paneRelations" style="display:none">
-      <div class="insp-section-title" style="margin-top:0"><span>Outbound Relations</span><span id="outCount">0</span></div>
+      <div class="insp-section-title" style="margin-top:0"><span id="lblFullOut">Outbound Relations</span><span id="outCount">0</span></div>
       <div class="rel-chips" id="inspOut"></div>
 
-      <div class="insp-section-title"><span>Inbound Relations</span><span id="inCount">0</span></div>
+      <div class="insp-section-title"><span id="lblFullIn">Inbound Relations</span><span id="inCount">0</span></div>
       <div class="rel-chips" id="inspIn"></div>
 
-      <div class="insp-section-title"><span>PPR 2-Hop Suggestions</span><span id="twoHopCount">0</span></div>
+      <div class="insp-section-title"><span id="lblTwoHop">PPR 2-Hop Suggestions</span><span id="twoHopCount">0</span></div>
       <div class="rel-chips" id="inspTwoHop"></div>
     </div>
   </div>
@@ -467,6 +545,7 @@
 <div class="legend-panel glass" id="legendPanel">
   <div class="legend-row" id="catFilters"><span class="legend-label">NODES</span></div>
   <div class="legend-row" id="predFilters"><span class="legend-label">EDGES</span></div>
+  <div class="legend-row" id="epistemicFilters"><span class="legend-label">STATE</span></div>
 </div>
 
 <!-- Bottom-Right Canvas Controls -->
@@ -482,7 +561,7 @@
 <section class="table-view glass" id="tableView">
   <div class="table-bar">
     <div style="display:flex;align-items:center;gap:10px">
-      <strong style="font-size:13.5px">Memory Wiki Index</strong>
+      <strong style="font-size:13.5px" id="tableTitle">Memory Wiki Index</strong>
       <span class="pill" id="tableCount">0 cards</span>
     </div>
     <input id="tableFilter" type="text" placeholder="Filter by title, slug, tag, or category…" style="width:260px;background:rgba(6,10,18,0.8);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);outline:none" />
@@ -492,12 +571,13 @@
       <thead>
         <tr>
           <th>Slug</th>
-          <th>Title</th>
-          <th>Category</th>
-          <th>Status</th>
+          <th id="thTitle">Title</th>
+          <th id="thCategory">Category</th>
+          <th id="thStatus">Status</th>
+          <th id="thEpistemic">Trust / Freshness</th>
           <th>In / Out</th>
           <th>PR</th>
-          <th>Updated</th>
+          <th id="thUpdated">Updated</th>
         </tr>
       </thead>
       <tbody id="tableBody"></tbody>
@@ -505,22 +585,38 @@
   </div>
 </section>
 
+<!-- Quarantine Review Modal -->
+<div class="modal-backdrop" id="quarantineModal">
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <strong id="qModalTitle">⚠ Quarantine Review Queue</strong>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button class="btn btn-sm" id="btnRefreshQuarantine">⟳ Refresh</button>
+        <button class="btn btn-sm" id="btnCloseQuarantine">✕</button>
+      </div>
+    </div>
+    <div class="modal-body" id="quarantineList">
+      <div style="color:var(--text-muted);text-align:center;padding:24px">Loading…</div>
+    </div>
+  </div>
+</div>
+
 <!-- Quick Clip Modal -->
 <div class="modal-backdrop" id="clipModal">
   <div class="modal">
     <div class="modal-head">
-      <strong>+ Quick Clip · Web / Note</strong>
+      <strong id="clipModalTitle">+ Quick Clip · Quarantine Staging</strong>
       <button class="btn btn-sm" id="btnCloseClip">✕</button>
     </div>
     <div class="modal-body">
-      <div class="field"><label>URL (可选 — 留空正文将自动抓取网页可读正文)</label><input id="clipUrl" placeholder="https://..." /></div>
-      <div class="field"><label>标题 (可选)</label><input id="clipTitle" placeholder="一句话标题" /></div>
-      <div class="field"><label>你的批注 / 启发 (Your Note)</label><textarea id="clipNote" rows="2" placeholder="为什么值得记住？和哪个项目/想法相关？"></textarea></div>
-      <div class="field"><label>原文摘录 (可选)</label><textarea id="clipText" rows="4" placeholder="粘贴片段文本（或留空自动抓取 URL）"></textarea></div>
-      <div class="field"><label>标签 (逗号分隔)</label><input id="clipTags" placeholder="agent, video, idea" /></div>
+      <div class="field"><label id="lblClipUrl">URL (optional — fetches readable text with SSRF guard)</label><input id="clipUrl" placeholder="https://..." /></div>
+      <div class="field"><label id="lblClipTitle">Title (optional)</label><input id="clipTitle" placeholder="Short descriptive title" /></div>
+      <div class="field"><label id="lblClipNote">Your Note</label><textarea id="clipNote" rows="2" placeholder="Why is this worth remembering?"></textarea></div>
+      <div class="field"><label id="lblClipText">Excerpt (optional)</label><textarea id="clipText" rows="4" placeholder="Paste excerpt or leave empty to fetch URL"></textarea></div>
+      <div class="field"><label id="lblClipTags">Tags (comma-separated)</label><input id="clipTags" placeholder="agent, design, idea" /></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
         <button class="btn" id="btnCancelClip">Cancel</button>
-        <button class="btn btn-primary" id="btnSubmitClip">Queue to Inbox</button>
+        <button class="btn btn-primary" id="btnSubmitClip">Stage to Quarantine</button>
       </div>
     </div>
   </div>
@@ -530,14 +626,14 @@
 <div class="modal-backdrop" id="opsModal">
   <div class="modal" style="width:580px">
     <div class="modal-head">
-      <strong>⟳ Control Console · Dream &amp; Connectors</strong>
+      <strong id="opsModalTitle">⟳ Control Console · Dream &amp; Connectors</strong>
       <button class="btn btn-sm" id="btnCloseOps">✕</button>
     </div>
     <div class="modal-body">
       <div class="ops-grid">
         <div class="stat-box"><div class="stat-k">WIKI NODES / TYPED EDGES</div><div class="stat-v" id="opsGraphStat">—</div></div>
         <div class="stat-box"><div class="stat-k">DREAM SCHEDULE WINDOW</div><div class="stat-v" id="opsWindowStat">—</div></div>
-        <div class="stat-box"><div class="stat-k">INBOX PENDING / ARCHIVED</div><div class="stat-v" id="opsInboxStat">—</div></div>
+        <div class="stat-box"><div class="stat-k">INBOX PENDING / QUARANTINE</div><div class="stat-v" id="opsInboxStat">—</div></div>
         <div class="stat-box"><div class="stat-k">GITEA / CLIP CONNECTORS</div><div class="stat-v" id="opsConnStat">—</div></div>
       </div>
       <div class="stat-box">
@@ -566,13 +662,149 @@
 
 <script>
 (() => {
+  const I18N = {
+    en: {
+      searchPlaceholder: 'Search any concept or idea to watch live PPR multi-hop recall…',
+      btnGraph: '✦ Graph',
+      btnTable: '☰ Table',
+      btnClip: '+ Clip',
+      btnOps: '⟳ Ops',
+      reviewPill: (n) => `⚠ Review ${n}`,
+      recallTitle: 'Live Recall · Multi-Hop PPR',
+      btnClose: 'Close',
+      btnPulse: '⚡ Pulse PPR',
+      btnEgo: '◎ Ego Focus',
+      btnReverify: '✓ Re-verify',
+      btnReverifying: 'Verifying…',
+      btnGit: 'Git ↗',
+      tabOverview: '📄 Content & Outbound',
+      tabRelations: (n) => `☍ Full Relations & 2-Hop (${n})`,
+      lblCoreOut: 'Core Outbound',
+      lblFullOut: 'Outbound Relations',
+      lblFullIn: 'Inbound Relations',
+      lblTwoHop: 'PPR 2-Hop Suggestions',
+      btnFit: '⌖ Fit',
+      btnLabels: 'Aa Labels',
+      btnPhysicsPause: '⏸ Physics',
+      btnPhysicsPlay: '▶ Physics',
+      tableTitle: 'Memory Wiki Index',
+      tableFilter: 'Filter by title, slug, tag, or category…',
+      staleToggle: '⚠ Stale / Volatile',
+      staleRingHint: 'Stale V2',
+      t1RingHint: 'T1 External',
+      qModalTitle: '⚠ Quarantine Review Queue',
+      qRefresh: '⟳ Refresh',
+      qEmpty: 'Quarantine queue is empty — no pending external clips or core proposals.',
+      qApprove: '✓ Approve & Commit',
+      qReject: '✕ Discard',
+      qNoRisk: '✓ No injection signals',
+      qRiskPrefix: 'Risk:',
+      qClipKind: 'EXTERNAL CLIP · T1',
+      qPropKind: 'CORE DIFF PROPOSAL',
+      clipModalTitle: '+ Quick Clip · Quarantine Staging',
+      lblClipUrl: 'URL (optional — SSRF-guarded readable fetch)',
+      lblClipTitle: 'Title (optional)',
+      lblClipNote: 'Your Note',
+      lblClipText: 'Excerpt (optional)',
+      lblClipTags: 'Tags (comma-separated)',
+      btnCancel: 'Cancel',
+      btnSubmitClip: 'Stage to Quarantine',
+      opsModalTitle: '⟳ Control Console · Dream & Connectors',
+      noRecallHits: 'No matching memory cards (Quiet Gate)',
+      egoLocked: (s) => `Locked ego neighborhood: ${s}`,
+      egoUnlocked: 'Cleared ego neighborhood lock',
+      verifiedToast: (s) => `Re-verified ${s} as user_verified (today)`,
+      approvedToast: (p) => `Approved & committed: ${p}`,
+      rejectedToast: (id) => `Discarded quarantine item ${id}`,
+      clipSuccess: (id, title) => `Staged to Quarantine (${id}) · ${title}`,
+      clipFail: (e) => `Clip blocked/failed: ${e}`,
+      trustLabels: { user_verified: '✓ T3 Verified', self_conversation: '◎ T2 Self', external_untrusted: '◌ T1 External' },
+      volLabels: { timeless: 'V0 Timeless', evolving: 'V1 Evolving', volatile: 'V2 Volatile' },
+      staleLabel: (d) => `⚠ V2 Stale (${d}d)`,
+      ageUnit: (d) => `${d}d`,
+      offPeak: (wk) => `<span style="color:#34d399">Off-Peak</span> (${wk ? 'Weekend' : 'Weekday'})`,
+      peakPaused: (w) => `<span style="color:#fbbf24">Peak Paused</span> (${w})`,
+      opsGraph: (n, e) => `${n} cards / ${e} typed edges`,
+      opsInbox: (p, q) => `${p} inbox / ${q} quarantine`,
+      opsConn: (g, c) => `Gitea ${g} repos · Clips ${c}`,
+    },
+    zh: {
+      searchPlaceholder: '输入任意概念或想法，实时观察 PPR 多跳联想脉冲…',
+      btnGraph: '✦ 星图',
+      btnTable: '☰ 列表',
+      btnClip: '+ 剪藏',
+      btnOps: '⟳ 控制台',
+      reviewPill: (n) => `⚠ 待审 ${n}`,
+      recallTitle: 'Live Recall · 多跳联想',
+      btnClose: '关闭',
+      btnPulse: '⚡ 触发 PPR 脉冲',
+      btnEgo: '◎ 聚焦邻域',
+      btnReverify: '✓ 标记今日仍有效',
+      btnReverifying: '复核中…',
+      btnGit: 'Gitea ↗',
+      tabOverview: '📄 正文与核心出边',
+      tabRelations: (n) => `☍ 全量关系与 2-Hop (${n})`,
+      lblCoreOut: 'Core Outbound 有向出边',
+      lblFullOut: 'Outbound 有向出边',
+      lblFullIn: 'Inbound 有向入边',
+      lblTwoHop: 'PPR 2-Hop 潜在跨界联想',
+      btnFit: '⌖ 居中',
+      btnLabels: 'Aa 标签',
+      btnPhysicsPause: '⏸ 物理',
+      btnPhysicsPlay: '▶ 物理',
+      tableTitle: '全量记忆卡片索引',
+      tableFilter: '按标题、slug、标签或分类筛选…',
+      staleToggle: '⚠ 易过时/待复核',
+      staleRingHint: '老化 V2 环',
+      t1RingHint: 'T1 外部空心环',
+      qModalTitle: '⚠ Quarantine 隔离审阅队列',
+      qRefresh: '⟳ 刷新',
+      qEmpty: '隔离队列已清空 — 当前无待审外部剪藏或核心提案。',
+      qApprove: '✓ 批准并落盘提交',
+      qReject: '✕ 丢弃',
+      qNoRisk: '✓ 未检出注入特征',
+      qRiskPrefix: '风险标记:',
+      qClipKind: '外部剪藏 · T1',
+      qPropKind: '核心文件 Diff 提案',
+      clipModalTitle: '+ Quick Clip · 隔离待审剪藏',
+      lblClipUrl: 'URL（可选 — 自动执行 SSRF 防护与正文抓取）',
+      lblClipTitle: '标题（可选）',
+      lblClipNote: '你的批注 / 启发',
+      lblClipText: '原文摘录（可选）',
+      lblClipTags: '标签（逗号分隔）',
+      btnCancel: '取消',
+      btnSubmitClip: '送入待审队列',
+      opsModalTitle: '⟳ 运维控制台 · Dream & 连接器',
+      noRecallHits: '未命中相关记忆卡片（静默门控）',
+      egoLocked: (s) => `已锁定邻域：${s}`,
+      egoUnlocked: '已取消邻域锁定',
+      verifiedToast: (s) => `已复核 ${s} 为今日有效 (T3 user_verified)`,
+      approvedToast: (p) => `已批准落盘并提交：${p}`,
+      rejectedToast: (id) => `已丢弃待审条目 ${id}`,
+      clipSuccess: (id, title) => `已进入待审队列 (${id}) · ${title}`,
+      clipFail: (e) => `剪藏失败或被拦截: ${e}`,
+      trustLabels: { user_verified: '✓ T3 已核验', self_conversation: '◎ T2 自对话', external_untrusted: '◌ T1 外部未审' },
+      volLabels: { timeless: 'V0 长期稳定', evolving: 'V1 演进中', volatile: 'V2 易变' },
+      staleLabel: (d) => `⚠ V2 待复核 (${d}天)`,
+      ageUnit: (d) => `${d}天`,
+      offPeak: (wk) => `<span style="color:#34d399">半价谷时</span> (${wk ? '周末高频' : '工作日00点'})`,
+      peakPaused: (w) => `<span style="color:#fbbf24">峰时静默</span> (${w})`,
+      opsGraph: (n, e) => `${n} 卡片 / ${e} 有向谓词边`,
+      opsInbox: (p, q) => `${p} 收件箱 / ${q} 待审隔离`,
+      opsConn: (g, c) => `Gitea ${g} 仓 · 剪藏 ${c}`,
+    },
+  };
+
+  let lang = 'en';
+  const T = () => I18N[lang] || I18N.en;
+
   const CAT_META = {
-    profile:   { label: 'Profile',   color: '#fbbf24', angle: -Math.PI / 2 },
-    concepts:  { label: 'Concepts',  color: '#22d3ee', angle: -Math.PI / 6 },
-    projects:  { label: 'Projects',  color: '#34d399', angle:  Math.PI / 4 },
-    ideas:     { label: 'Ideas',     color: '#a78bfa', angle:  3 * Math.PI / 4 },
-    decisions: { label: 'Decisions', color: '#fb923c', angle: -5 * Math.PI / 6 },
-    episodes:  { label: 'Episodes',  color: '#64748b', angle:  Math.PI / 2 },
+    profile:   { label: 'Profile',   zh: '画像', color: '#fbbf24', angle: -Math.PI / 2 },
+    concepts:  { label: 'Concepts',  zh: '概念', color: '#22d3ee', angle: -Math.PI / 6 },
+    projects:  { label: 'Projects',  zh: '项目', color: '#34d399', angle:  Math.PI / 4 },
+    ideas:     { label: 'Ideas',     zh: '构想', color: '#a78bfa', angle:  3 * Math.PI / 4 },
+    decisions: { label: 'Decisions', zh: '决策', color: '#fb923c', angle: -5 * Math.PI / 6 },
+    episodes:  { label: 'Episodes',  zh: '纪要', color: '#64748b', angle:  Math.PI / 2 },
   };
   const DEFAULT_PREDS = {
     depends_on:   { label: 'Depends On',   color: '#f59e0b', weight: 1.0 },
@@ -591,15 +823,17 @@
     predicates: { ...DEFAULT_PREDS },
     health: null,
     dream: null,
+    graphStats: {},
     activeCats: new Set(Object.keys(CAT_META)),
     activePreds: new Set(Object.keys(DEFAULT_PREDS)),
+    onlyStaleVolatile: false,
     showAllLabels: false,
     physicsRunning: true,
     usePpr: true,
     selectedSlug: null,
     hoveredSlug: null,
     egoFocusSlug: null,
-    recallTrace: null, // { seeds: Map, heat: Map, activeEdges: Array, pulseStart: ts }
+    recallTrace: null,
     particles: [],
     cam: { x: 0, y: 0, zoom: 0.92, targetX: 0, targetY: 0, targetZoom: 0.92 },
     dragNode: null,
@@ -608,7 +842,70 @@
     didDrag: false,
     frame: 0,
     energy: 1.0,
+    initializedPhysics: false,
   };
+
+  // Optional Bearer token support when server enables MEMORY_API_TOKEN
+  function getStoredToken() {
+    try { return sessionStorage.getItem('dreamwiki_bearer_token') || ''; } catch (_) { return ''; }
+  }
+  async function apiFetch(url, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    const tok = getStoredToken();
+    if (tok && !headers['Authorization']) {
+      headers['Authorization'] = 'Bearer ' + tok;
+    }
+    const resp = await fetch(url, Object.assign({}, opts, { headers }));
+    if (resp.status === 401 && url !== '/health') {
+      const entered = window.prompt('DreamWiki API Token (MEMORY_API_TOKEN) required:');
+      if (entered && entered.trim()) {
+        try { sessionStorage.setItem('dreamwiki_bearer_token', entered.trim()); } catch (_) {}
+        headers['Authorization'] = 'Bearer ' + entered.trim();
+        return fetch(url, Object.assign({}, opts, { headers }));
+      }
+    }
+    return resp;
+  }
+
+  function applyLocale(localeStr) {
+    const urlLang = new URLSearchParams(window.location.search).get('lang');
+    const raw = (urlLang || localeStr || 'en').toLowerCase();
+    lang = raw.startsWith('zh') ? 'zh' : 'en';
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    const t = T();
+    document.getElementById('searchInput').placeholder = t.searchPlaceholder;
+    document.getElementById('btnGraphView').textContent = t.btnGraph;
+    document.getElementById('btnTableView').textContent = t.btnTable;
+    document.getElementById('btnOpenClip').textContent = t.btnClip;
+    document.getElementById('btnOpenOps').innerHTML = `${t.btnOps} <span class="badge-count" id="pendingBadge">${state.dream ? (state.dream.pending_items || 0) : 0}</span>`;
+    document.getElementById('recallTitle').textContent = t.recallTitle;
+    document.getElementById('btnCloseRecall').textContent = t.btnClose;
+    document.getElementById('btnSimPpr').textContent = t.btnPulse;
+    document.getElementById('btnFocusEgo').textContent = t.btnEgo;
+    document.getElementById('btnReverify').textContent = t.btnReverify;
+    document.getElementById('btnGiteaLink').textContent = t.btnGit;
+    document.getElementById('tabOverview').textContent = t.tabOverview;
+    document.getElementById('lblCoreOut').textContent = t.lblCoreOut;
+    document.getElementById('lblFullOut').textContent = t.lblFullOut;
+    document.getElementById('lblFullIn').textContent = t.lblFullIn;
+    document.getElementById('lblTwoHop').textContent = t.lblTwoHop;
+    document.getElementById('btnResetCam').textContent = t.btnFit;
+    document.getElementById('btnToggleLabels').textContent = t.btnLabels;
+    document.getElementById('btnTogglePhysics').textContent = state.physicsRunning ? t.btnPhysicsPause : t.btnPhysicsPlay;
+    document.getElementById('tableTitle').textContent = t.tableTitle;
+    document.getElementById('tableFilter').placeholder = t.tableFilter;
+    document.getElementById('qModalTitle').textContent = t.qModalTitle;
+    document.getElementById('btnRefreshQuarantine').textContent = t.qRefresh;
+    document.getElementById('clipModalTitle').textContent = t.clipModalTitle;
+    document.getElementById('lblClipUrl').textContent = t.lblClipUrl;
+    document.getElementById('lblClipTitle').textContent = t.lblClipTitle;
+    document.getElementById('lblClipNote').textContent = t.lblClipNote;
+    document.getElementById('lblClipText').textContent = t.lblClipText;
+    document.getElementById('lblClipTags').textContent = t.lblClipTags;
+    document.getElementById('btnCancelClip').textContent = t.btnCancel;
+    document.getElementById('btnSubmitClip').textContent = t.btnSubmitClip;
+    document.getElementById('opsModalTitle').textContent = t.opsModalTitle;
+  }
 
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d');
@@ -638,15 +935,35 @@
       .trim();
   }
 
+  function trustPillHtml(trust) {
+    const t = T();
+    const key = trust || 'self_conversation';
+    const cls = key === 'user_verified' ? 'pill-trust-t3' : (key === 'external_untrusted' ? 'pill-trust-t1' : 'pill-trust-t2');
+    const lbl = t.trustLabels[key] || key;
+    return `<span class="pill ${cls}">${esc(lbl)}</span>`;
+  }
+
+  function volatilityPillHtml(vol, ageDays, isStale) {
+    const t = T();
+    const key = vol || 'evolving';
+    if (isStale) {
+      const age = ageDays != null ? ageDays : '?';
+      return `<span class="pill pill-stale">${esc(t.staleLabel(age))}</span>`;
+    }
+    const cls = key === 'timeless' ? 'pill-vol-v0' : (key === 'volatile' ? 'pill-vol-v2' : 'pill-vol-v1');
+    const base = t.volLabels[key] || key;
+    const ageSuffix = (key !== 'timeless' && ageDays != null) ? ` · ${t.ageUnit(ageDays)}` : '';
+    return `<span class="pill ${cls}">${esc(base + ageSuffix)}</span>`;
+  }
+
   function showToast(msg) {
     const t = document.getElementById('toast');
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(t._tid);
-    t._tid = setTimeout(() => t.classList.remove('show'), 2800);
+    t._tid = setTimeout(() => t.classList.remove('show'), 3000);
   }
 
-  // Coordinate conversions
   function worldToScreen(wx, wy) {
     return {
       x: (wx - state.cam.x) * state.cam.zoom + W / 2,
@@ -663,7 +980,6 @@
   function flyTo(slug, zoomLevel = 1.45) {
     const n = state.nodeMap.get(slug);
     if (!n) return;
-    // Offset slightly left when inspector is open
     const inspOpen = document.getElementById('inspector').classList.contains('open');
     state.cam.targetX = n.x + (inspOpen ? 120 / zoomLevel : 0);
     state.cam.targetY = n.y;
@@ -676,8 +992,8 @@
     state.cam.targetZoom = Math.min(W, H) < 760 ? 0.62 : 0.88;
   }
 
-  // Seed initial positions in balanced category sectors
-  function initPhysics(nodes, edges) {
+  function initPhysics(nodes, edges, preserveLayout = false) {
+    const prevPos = preserveLayout ? new Map(state.nodes.map(n => [n.slug, { x: n.x, y: n.y, vx: n.vx, vy: n.vy }])) : null;
     const catGroups = {};
     nodes.forEach(n => {
       (catGroups[n.category] = catGroups[n.category] || []).push(n);
@@ -685,16 +1001,21 @@
 
     nodes.forEach((n, idx) => {
       const cm = CAT_META[n.category] || { color: '#94a3b8', angle: 0 };
-      const grp = catGroups[n.category] || [n];
-      const posInGrp = grp.indexOf(n);
-      const frac = grp.length > 1 ? (posInGrp / grp.length) : 0;
-      const spread = (frac - 0.5) * 1.15;
-      const baseR = n.category === 'profile' ? 95 : (n.category === 'episodes' ? 350 : 185 + (1 - (n.pagerank || 0)) * 175);
-      const ang = cm.angle + spread + (idx % 3 - 1) * 0.08;
-      n.x = Math.cos(ang) * baseR;
-      n.y = Math.sin(ang) * baseR;
-      n.vx = 0;
-      n.vy = 0;
+      const prev = prevPos ? prevPos.get(n.slug) : null;
+      if (prev) {
+        n.x = prev.x; n.y = prev.y; n.vx = prev.vx || 0; n.vy = prev.vy || 0;
+      } else {
+        const grp = catGroups[n.category] || [n];
+        const posInGrp = grp.indexOf(n);
+        const frac = grp.length > 1 ? (posInGrp / grp.length) : 0;
+        const spread = (frac - 0.5) * 1.15;
+        const baseR = n.category === 'profile' ? 95 : (n.category === 'episodes' ? 350 : 185 + (1 - (n.pagerank || 0)) * 175);
+        const ang = cm.angle + spread + (idx % 3 - 1) * 0.08;
+        n.x = Math.cos(ang) * baseR;
+        n.y = Math.sin(ang) * baseR;
+        n.vx = 0;
+        n.vy = 0;
+      }
       n.r = 6.5 + Math.sqrt((n.in_degree || 0) + (n.out_degree || 0) * 0.4) * 2.1 + (n.pagerank || 0) * 4.5;
       n.color = cm.color;
     });
@@ -702,14 +1023,18 @@
     state.nodes = nodes;
     state.nodeMap = new Map(nodes.map(n => [n.slug, n]));
     state.edges = edges.filter(e => state.nodeMap.has(e.source) && state.nodeMap.has(e.target));
-    state.energy = 1.0;
 
-    // Pre-settle 90 steps synchronously so initial paint already looks gorgeous!
-    for (let i = 0; i < 95; i++) stepPhysics(true);
-    resetCamera();
-    state.cam.x = state.cam.targetX;
-    state.cam.y = state.cam.targetY;
-    state.cam.zoom = state.cam.targetZoom;
+    if (!preserveLayout || !state.initializedPhysics) {
+      state.energy = 1.0;
+      for (let i = 0; i < 95; i++) stepPhysics(true);
+      resetCamera();
+      state.cam.x = state.cam.targetX;
+      state.cam.y = state.cam.targetY;
+      state.cam.zoom = state.cam.targetZoom;
+      state.initializedPhysics = true;
+    } else {
+      state.energy = Math.max(state.energy, 0.25);
+    }
   }
 
   function stepPhysics(warmup = false) {
@@ -723,7 +1048,6 @@
     const gravity = 0.0055;
     const damp = warmup ? 0.80 : 0.84;
 
-    // Repulsion
     for (let i = 0; i < N; i++) {
       const a = nodes[i];
       for (let j = i + 1; j < N; j++) {
@@ -742,7 +1066,6 @@
       }
     }
 
-    // Spring edges
     for (const e of state.edges) {
       const s = state.nodeMap.get(e.source);
       const t = state.nodeMap.get(e.target);
@@ -759,7 +1082,6 @@
       t.vx -= fx; t.vy -= fy;
     }
 
-    // Center gravity + integrate
     let maxSpeed = 0;
     for (const n of nodes) {
       if (n === state.dragNode) { n.vx = 0; n.vy = 0; continue; }
@@ -788,7 +1110,6 @@
   function computeCurve(s, t) {
     const dx = t.x - s.x, dy = t.y - s.y;
     const dist = Math.hypot(dx, dy) || 1;
-    // Slight deterministic arc curve so bidirectional edges don't overlap
     const curve = Math.min(34, dist * 0.14);
     const nx = -dy / dist, ny = dx / dist;
     return {
@@ -813,13 +1134,17 @@
     return { nb, edgeSet };
   }
 
+  function matchesEpistemicFilter(n) {
+    if (!state.onlyStaleVolatile) return true;
+    return Boolean(n.is_stale || n.volatility === 'volatile');
+  }
+
   function draw() {
     state.frame++;
     if (state.physicsRunning && (state.energy > 0.04 || state.dragNode)) {
       stepPhysics(false);
     }
 
-    // Smooth camera interpolation
     if (!state.isPanning) {
       state.cam.x += (state.cam.targetX - state.cam.x) * 0.12;
       state.cam.y += (state.cam.targetY - state.cam.y) * 0.12;
@@ -830,7 +1155,6 @@
     ctx.scale(DPR, DPR);
     ctx.clearRect(0, 0, W, H);
 
-    // Determine focus highlight mode
     const focusSlug = state.hoveredSlug || state.egoFocusSlug || state.selectedSlug;
     const focusInfo = focusSlug ? getNeighborhood(focusSlug) : null;
     const trace = state.recallTrace;
@@ -842,7 +1166,6 @@
       }
     }
 
-    // Track screen-space occupied rectangles so edge pills & labels never collide!
     const placedBoxes = [];
     const canPlace = (x, y, w, h, pad = 3) => {
       for (const b of placedBoxes) {
@@ -853,7 +1176,6 @@
       placedBoxes.push({ x, y, w, h });
       return true;
     };
-    // Reserve active node discs first so edge badges never sit over node cores
     for (const n of state.nodes) {
       if (!state.activeCats.has(n.category)) continue;
       const p = worldToScreen(n.x, n.y);
@@ -878,7 +1200,9 @@
       let alpha = e.type === 'relates_to' ? 0.12 : 0.28;
       let width = e.type === 'relates_to' ? 0.85 : 1.15;
 
-      if (trace) {
+      if (state.onlyStaleVolatile && !matchesEpistemicFilter(s) && !matchesEpistemicFilter(t)) {
+        alpha = 0.03;
+      } else if (trace) {
         if (traceEdge) {
           alpha = traceEdge.hop === 1 ? 0.92 : 0.72;
           width = traceEdge.hop === 1 ? 2.2 : 1.6;
@@ -914,7 +1238,6 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Directional arrowhead near target boundary
       if (alpha >= 0.25) {
         const tR = (t.r * state.cam.zoom) + 4;
         const tFrac = Math.max(0.55, 1 - tR / Math.max(12, Math.hypot(tp.x - sp.x, tp.y - sp.y)));
@@ -932,7 +1255,6 @@
         ctx.fill();
       }
 
-      // Queue non-generic predicate micro-badge (drawn after collision check, never for relates_to)
       if (e.type !== 'relates_to' && ((isFocusEdge && state.cam.zoom > 0.72) || (traceEdge && traceEdge.hop === 1))) {
         const mid = quadPoint(sp.x, sp.y, cp.x, cp.y, tp.x, tp.y, 0.48);
         pendingBadges.push({
@@ -968,7 +1290,7 @@
       }
     }
 
-    // -------- 3. Draw Glowing Semantic Nodes --------
+    // -------- 3. Draw Glowing Semantic Nodes + Epistemic Encodings --------
     const now = performance.now();
     for (const n of state.nodes) {
       if (!state.activeCats.has(n.category)) continue;
@@ -980,9 +1302,14 @@
       const isSeed = trace && trace.seeds.has(n.slug);
       const heat = trace ? (trace.heat.get(n.slug) || 0) : 0;
       const inFocus = focusInfo ? focusInfo.nb.has(n.slug) : true;
+      const isStaleV2 = Boolean(n.is_stale && n.volatility === 'volatile');
+      const isExternalT1 = n.trust === 'external_untrusted';
+      const matchesEp = matchesEpistemicFilter(n);
 
       let nodeAlpha = 0.92;
-      if (trace) {
+      if (state.onlyStaleVolatile && !matchesEp && !isSelected && !isHovered) {
+        nodeAlpha = 0.10;
+      } else if (trace) {
         if (isSeed || heat >= 0.08 || isSelected || isHovered) nodeAlpha = 1.0;
         else nodeAlpha = 0.16;
       } else if (focusInfo && !inFocus) {
@@ -1001,60 +1328,90 @@
       }
 
       // Soft Atmospheric Glow Halo
-      const glowMult = isSeed ? 3.8 : (heat > 0.15 ? 3.0 : (isSelected || isHovered ? 3.1 : (n.pagerank > 0.55 ? 2.2 : 1.7)));
+      const glowMult = isSeed ? 3.8 : (heat > 0.15 ? 3.0 : (isSelected || isHovered || (state.onlyStaleVolatile && isStaleV2) ? 3.1 : (n.pagerank > 0.55 ? 2.2 : 1.7)));
       const glowR = r * glowMult;
       const grad = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, glowR);
-      const haloColor = isSeed ? '#fbbf24' : (heat > 0.25 ? '#22d3ee' : n.color);
+      const haloColor = isSeed ? '#fbbf24' : (heat > 0.25 ? '#22d3ee' : (isStaleV2 ? '#f59e0b' : (isExternalT1 ? '#fb7185' : n.color)));
       grad.addColorStop(0, haloColor);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.globalAlpha = nodeAlpha * (isSeed || heat > 0.2 ? 0.52 : 0.26);
+      ctx.globalAlpha = nodeAlpha * (isSeed || heat > 0.2 || isStaleV2 ? 0.48 : 0.25);
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Core Node Disc
+      // Core Node Disc (T1 External = hollow subtle-glow ring; T2/T3 = solid glowing disc)
       ctx.globalAlpha = nodeAlpha;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = isSeed ? '#fef3c7' : n.color;
-      ctx.fill();
-
-      // Specular inner rim
-      ctx.lineWidth = isSelected || isHovered || isSeed ? 2 : 1;
-      ctx.strokeStyle = isSeed ? '#fbbf24' : (isSelected ? '#ffffff' : 'rgba(255,255,255,0.35)');
-      ctx.stroke();
-
-      // Orbital ring for selected node
-      if (isSelected) {
+      if (isExternalT1 && !isSeed) {
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.90)';
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.8, r * 0.22);
+        ctx.strokeStyle = isSelected ? '#ffffff' : '#fb7185';
+        ctx.stroke();
+        // Faint inner hollow shimmer ring
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2);
-        ctx.strokeStyle = '#67e8f9';
-        ctx.lineWidth = 1.2;
+        ctx.arc(p.x, p.y, Math.max(2, r - 2.6), 0, Math.PI * 2);
+        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = n.color;
+        ctx.globalAlpha = nodeAlpha * 0.65;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = isSeed ? '#fef3c7' : n.color;
+        ctx.fill();
+        ctx.lineWidth = isSelected || isHovered || isSeed ? 2 : 1;
+        ctx.strokeStyle = isSeed ? '#fbbf24' : (isSelected ? '#ffffff' : 'rgba(255,255,255,0.35)');
+        ctx.stroke();
+      }
+
+      // Epistemic Aging Halo: Amber Dashed Ring for stale V2 volatile nodes
+      if (isStaleV2) {
+        const pulse = 0.72 + 0.24 * Math.sin(now / 650 + (n.x || 0) * 0.02);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = isSelected || state.onlyStaleVolatile ? 2.0 : 1.5;
+        ctx.globalAlpha = Math.min(1, nodeAlpha * pulse);
         ctx.setLineDash([4, 3]);
         ctx.stroke();
         ctx.setLineDash([]);
       }
 
-      // Crisp Label Rendering (with 2D collision avoidance; priority nodes always draw first)
+      // Orbital ring for selected node
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + (isStaleV2 ? 8 : 5), 0, Math.PI * 2);
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 0.95;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Crisp Label Rendering
       const showLabel =
         state.showAllLabels ||
         isSelected ||
         isHovered ||
         isSeed ||
+        (state.onlyStaleVolatile && matchesEp) ||
         heat >= 0.18 ||
         (focusInfo && inFocus) ||
         (n.pagerank >= 0.48 && state.cam.zoom >= 0.75) ||
         state.cam.zoom >= 1.25;
 
       if (showLabel && nodeAlpha > 0.25) {
-        const labelText = n.title.length > 20 ? n.title.slice(0, 19) + '…' : n.title;
-        ctx.font = (isSeed || isSelected || n.pagerank > 0.6)
+        const prefix = isStaleV2 && (state.onlyStaleVolatile || isHovered || isSelected) ? '⚠ ' : '';
+        const rawTitle = prefix + n.title;
+        const labelText = rawTitle.length > 22 ? rawTitle.slice(0, 21) + '…' : rawTitle;
+        ctx.font = (isSeed || isSelected || n.pagerank > 0.6 || (state.onlyStaleVolatile && isStaleV2))
           ? '600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif'
           : '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
         const lw = ctx.measureText(labelText).width + 6;
-        const ly = p.y + r + 5;
-        const forceLabel = isSelected || isHovered || isSeed;
+        const ly = p.y + r + (isStaleV2 ? 8 : 5);
+        const forceLabel = isSelected || isHovered || isSeed || (state.onlyStaleVolatile && isStaleV2);
         if (forceLabel || canPlace(p.x - lw / 2, ly, lw, 14, 2)) {
           if (forceLabel) placedBoxes.push({ x: p.x - lw / 2, y: ly, w: lw, h: 14 });
           ctx.textAlign = 'center';
@@ -1062,7 +1419,7 @@
           ctx.globalAlpha = Math.min(1, nodeAlpha + 0.06);
           ctx.fillStyle = 'rgba(5, 8, 15, 0.90)';
           ctx.fillText(labelText, p.x + 1, ly + 1);
-          ctx.fillStyle = isSeed ? '#fde68a' : (heat >= 0.18 ? '#cffafe' : '#e2e8f0');
+          ctx.fillStyle = isSeed ? '#fde68a' : (isStaleV2 && state.onlyStaleVolatile ? '#fcd34d' : (heat >= 0.18 ? '#cffafe' : '#e2e8f0'));
           ctx.fillText(labelText, p.x, ly);
         }
       }
@@ -1094,7 +1451,6 @@
     requestAnimationFrame(draw);
   }
 
-  // Hit-testing
   function findNodeAt(sx, sy) {
     const w = screenToWorld(sx, sy);
     let best = null, bestDist = Infinity;
@@ -1109,7 +1465,6 @@
     return best;
   }
 
-  // Mouse & Wheel Interactions
   canvas.addEventListener('mousedown', (e) => {
     const hit = findNodeAt(e.clientX, e.clientY);
     state.didDrag = false;
@@ -1191,17 +1546,19 @@
     document.getElementById('ttTitle').textContent = node.title;
     const heat = state.recallTrace ? state.recallTrace.heat.get(node.slug) : null;
     const heatStr = heat ? ` · PPR ${heat.toFixed(2)}` : '';
-    document.getElementById('ttSub').textContent = `${node.category} · ${node.status} · in:${node.in_degree} out:${node.out_degree}${heatStr}`;
+    const epTag = node.is_stale
+      ? ` · ⚠ STALE (${node.age_days}d)`
+      : (node.trust === 'external_untrusted' ? ' · ◌ T1' : ` · ${node.volatility || 'evolving'}`);
+    document.getElementById('ttSub').textContent = `${node.category} · ${node.status}${epTag}${heatStr}`;
     document.getElementById('ttSnip').textContent = cleanSnippet(node.snippet).slice(0, 115);
     tt.style.display = 'block';
-    const left = Math.min(W - 310, x + 16);
-    const top = Math.min(H - 120, y + 14);
+    const left = Math.min(W - 315, x + 16);
+    const top = Math.min(H - 125, y + 14);
     tt.style.left = left + 'px';
     tt.style.top = top + 'px';
   }
   function hideTooltip() { document.getElementById('tooltip').style.display = 'none'; }
 
-  // Lightweight Safe Markdown Renderer
   function renderMarkdown(md) {
     const lines = String(md || '').split('\n');
     let out = [];
@@ -1245,41 +1602,60 @@
     return out.join('\n');
   }
 
+  function renderDiffHtml(diffText) {
+    return String(diffText || '').split('\n').map(line => {
+      if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="diff-add">${esc(line)}</span>`;
+      if (line.startsWith('-') && !line.startsWith('---')) return `<span class="diff-del">${esc(line)}</span>`;
+      if (line.startsWith('@@')) return `<span class="diff-hunk">${esc(line)}</span>`;
+      return `<span>${esc(line)}\n</span>`;
+    }).join('');
+  }
+
   // Open Card Inspector Drawer
-  async function openInspector(slug) {
+  async function openInspector(slug, keepCam = false) {
     state.selectedSlug = slug;
     document.getElementById('inspector').classList.add('open');
     document.getElementById('canvasCtrls').classList.add('shifted');
-    // Close table view if inspecting from table
     document.getElementById('tableView').classList.remove('open');
     document.getElementById('btnGraphView').classList.add('btn-active');
     document.getElementById('btnTableView').classList.remove('btn-active');
-    flyTo(slug, Math.max(state.cam.targetZoom, 1.35));
+    if (!keepCam) flyTo(slug, Math.max(state.cam.targetZoom, 1.35));
 
     try {
       const [cardRes, egoRes] = await Promise.all([
-        fetch('/cards/' + encodeURIComponent(slug)).then(r => r.json()),
-        fetch('/graph/' + encodeURIComponent(slug)).then(r => r.json()),
+        apiFetch('/cards/' + encodeURIComponent(slug)).then(r => r.json()),
+        apiFetch('/graph/' + encodeURIComponent(slug)).then(r => r.json()),
       ]);
       if (cardRes.error) { showToast(cardRes.error); return; }
 
+      const t = T();
       document.getElementById('inspTitle').textContent = cardRes.title;
       document.getElementById('inspPath').textContent = cardRes.path;
       const repoBase = (state.health && state.health.repo_web_url) ? state.health.repo_web_url.replace(/\/+$/, '') : '';
       const giteaBtn = document.getElementById('btnGiteaLink');
       if (repoBase) { giteaBtn.href = repoBase + '/src/branch/main/' + cardRes.path; giteaBtn.style.display = 'inline-flex'; } else { giteaBtn.style.display = 'none'; }
 
+      const reverifyBtn = document.getElementById('btnReverify');
+      const showVerify = Boolean(cardRes.is_stale || cardRes.volatility === 'volatile' || cardRes.trust !== 'user_verified');
+      reverifyBtn.style.display = showVerify ? 'inline-flex' : 'none';
+      reverifyBtn.className = cardRes.is_stale ? 'btn btn-sm btn-amber' : 'btn btn-sm btn-emerald';
+      reverifyBtn.textContent = t.btnReverify;
+      reverifyBtn.disabled = false;
+
       const cm = CAT_META[cardRes.category] || { color: '#94a3b8', label: cardRes.category };
+      const catLabel = lang === 'zh' ? (cm.zh || cm.label) : cm.label;
       const metaHtml = [
-        `<span class="pill" style="border-color:${cm.color}66;color:${cm.color}">${esc(cm.label)}</span>`,
+        `<span class="pill" style="border-color:${cm.color}66;color:${cm.color}">${esc(catLabel)}</span>`,
         `<span class="pill">${esc(cardRes.status)}</span>`,
+        trustPillHtml(cardRes.trust),
+        volatilityPillHtml(cardRes.volatility, cardRes.age_days, cardRes.is_stale),
         `<span class="pill">PR ${(cardRes.pagerank || 0).toFixed(2)}</span>`,
-        cardRes.valid_from ? `<span class="pill">${esc(cardRes.valid_from)} → ${esc(cardRes.updated || 'now')}</span>` : '',
-        ...(cardRes.tags || []).slice(0, 6).map(t => `<span class="pill">#${esc(t)}</span>`),
+        cardRes.verified_at ? `<span class="pill">✓ ${esc(cardRes.verified_at)}</span>` : '',
+        ...(cardRes.tags || []).slice(0, 5).map(tag => `<span class="pill">#${esc(tag)}</span>`),
       ].join('');
       document.getElementById('inspMeta').innerHTML = metaHtml;
 
-      const renderRelChips = (list, dir) => {
+      const renderRelChips = (list) => {
         if (!list || !list.length) return '<span style="color:#64748b;font-size:11.5px">—</span>';
         return list.map(e => {
           const pm = state.predicates[e.type] || DEFAULT_PREDS.relates_to;
@@ -1297,10 +1673,11 @@
       document.getElementById('outCountMini').textContent = outList.length;
       document.getElementById('inCount').textContent = inList.length;
       document.getElementById('twoHopCount').textContent = twoHop.length;
-      document.getElementById('relTotalCount').textContent = outList.length + inList.length + twoHop.length;
-      document.getElementById('inspOut').innerHTML = renderRelChips(outList, 'out');
-      document.getElementById('inspOutMini').innerHTML = renderRelChips(outList.slice(0, 5), 'out');
-      document.getElementById('inspIn').innerHTML = renderRelChips(inList, 'in');
+      const totalRels = outList.length + inList.length + twoHop.length;
+      document.getElementById('tabRelations').innerHTML = `${esc(t.tabRelations(totalRels)).replace(`(${totalRels})`, `(<span id="relTotalCount">${totalRels}</span>)`)}`;
+      document.getElementById('inspOut').innerHTML = renderRelChips(outList);
+      document.getElementById('inspOutMini').innerHTML = renderRelChips(outList.slice(0, 5));
+      document.getElementById('inspIn').innerHTML = renderRelChips(inList);
       document.getElementById('inspTwoHop').innerHTML = twoHop.length
         ? twoHop.map(x => `<span class="rel-chip" data-slug="${esc(x.slug)}"><span class="rel-pred" style="background:rgba(167,139,250,0.18);color:#c4b5fd">${(x.ppr*100).toFixed(1)}%</span><span>${esc(x.title)}</span></span>`).join('')
         : '<span style="color:#64748b;font-size:11.5px">—</span>';
@@ -1321,6 +1698,135 @@
     document.getElementById('canvasCtrls').classList.remove('shifted');
   }
 
+  // Re-verify Card Action
+  document.getElementById('btnReverify').onclick = async () => {
+    const slug = state.selectedSlug;
+    if (!slug) return;
+    const btn = document.getElementById('btnReverify');
+    btn.disabled = true;
+    btn.textContent = T().btnReverifying;
+    try {
+      const resp = await apiFetch('/cards/' + encodeURIComponent(slug) + '/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ push: true }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.error) throw new Error(data.error || `HTTP ${resp.status}`);
+      showToast(T().verifiedToast(slug));
+      await loadAll(true);
+      await openInspector(slug, true);
+    } catch (err) {
+      showToast('Verify failed: ' + err.message);
+      btn.disabled = false;
+      btn.textContent = T().btnReverify;
+    }
+  };
+
+  // Quarantine Review Modal
+  const quarantineModal = document.getElementById('quarantineModal');
+  async function loadQuarantineModal() {
+    const listEl = document.getElementById('quarantineList');
+    const t = T();
+    listEl.innerHTML = '<div style="color:var(--text-muted);text-align:center;padding:24px">Loading…</div>';
+    try {
+      const data = await apiFetch('/quarantine').then(r => r.json());
+      const items = data.items || [];
+      updateReviewCapsule(items.length);
+      if (!items.length) {
+        listEl.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:28px">${esc(t.qEmpty)}</div>`;
+        return;
+      }
+      listEl.innerHTML = items.map(it => {
+        const isProp = it.kind === 'core_proposal';
+        const kindBadge = isProp
+          ? `<span class="pill pill-hop2">${esc(t.qPropKind)}</span>`
+          : `<span class="pill pill-trust-t1">${esc(t.qClipKind)}</span>`;
+        const riskCls = it.risk_level === 'high' ? 'risk-high' : (it.risk_level === 'medium' ? 'risk-medium' : '');
+        const flagsHtml = (it.risk_flags && it.risk_flags.length)
+          ? it.risk_flags.map(f => `<span class="pill ${f.severity === 'high' ? 'pill-risk-high' : 'pill-risk-med'}">⚠ ${esc(f.label)}: ${esc(f.match)}</span>`).join('')
+          : `<span class="pill pill-risk-none">${esc(t.qNoRisk)}</span>`;
+
+        let previewHtml = '';
+        if (isProp && it.diff) {
+          previewHtml = `<div class="q-preview">${renderDiffHtml(it.diff)}</div>`;
+        } else {
+          const lines = [];
+          if (it.url) lines.push(`URL: ${it.url}`);
+          if (it.note) lines.push(`Note: ${it.note}`);
+          if (it.content) lines.push(it.content);
+          previewHtml = `<div class="q-preview">${esc(lines.join('\n\n') || '(empty)')}</div>`;
+        }
+
+        return `<div class="q-card ${riskCls}" data-qid="${esc(it.id)}">
+          <div class="q-head">
+            <div>
+              <div class="q-title">${esc(it.title || it.target_path || it.id)}</div>
+              <div class="q-meta" style="margin-top:5px">
+                ${kindBadge}
+                <span class="pill">${esc(it.source || 'external')}</span>
+                <span class="pill">${esc(it.target_path || '')}</span>
+                <span class="pill">${esc(String(it.created_at || '').slice(0, 19).replace('T', ' '))}</span>
+              </div>
+            </div>
+          </div>
+          <div class="q-meta">${flagsHtml}</div>
+          ${previewHtml}
+          <div class="q-actions">
+            <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-muted)">ID: ${esc(it.id)}</span>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-sm btn-danger" data-qact="reject" data-qid="${esc(it.id)}">${esc(t.qReject)}</button>
+              <button class="btn btn-sm btn-emerald" data-qact="approve" data-qid="${esc(it.id)}">${esc(t.qApprove)}</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('');
+
+      listEl.querySelectorAll('[data-qact]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const qid = btn.dataset.qid;
+          const act = btn.dataset.qact;
+          btn.disabled = true;
+          try {
+            const resp = await apiFetch(`/quarantine/${encodeURIComponent(qid)}/${act}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({}),
+            });
+            const res = await resp.json();
+            if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+            showToast(act === 'approve' ? t.approvedToast(res.path || qid) : t.rejectedToast(qid));
+            await loadQuarantineModal();
+            await loadAll(true);
+          } catch (err) {
+            showToast('Action failed: ' + err.message);
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      listEl.innerHTML = `<div style="color:#fda4af;padding:18px">Error: ${esc(err.message)}</div>`;
+    }
+  }
+
+  function updateReviewCapsule(count) {
+    const btn = document.getElementById('btnOpenQuarantine');
+    const n = Number(count || 0);
+    if (n > 0) {
+      btn.textContent = T().reviewPill(n);
+      btn.classList.add('visible');
+    } else {
+      btn.classList.remove('visible');
+    }
+  }
+
+  document.getElementById('btnOpenQuarantine').onclick = () => {
+    quarantineModal.classList.add('open');
+    loadQuarantineModal();
+  };
+  document.getElementById('btnCloseQuarantine').onclick = () => quarantineModal.classList.remove('open');
+  document.getElementById('btnRefreshQuarantine').onclick = loadQuarantineModal;
+
   // Live Multi-Hop PPR Recall
   async function runRecall(query) {
     const q = (query || '').trim();
@@ -1329,7 +1835,7 @@
     document.getElementById('clearSearchBtn').style.display = 'inline-block';
 
     try {
-      const resp = await fetch('/recall', {
+      const resp = await apiFetch('/recall', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: q, top_k: 8, min_score: 0.30, force: true, use_ppr: state.usePpr }),
@@ -1341,7 +1847,6 @@
       const heatMap = new Map(Object.entries(trace.ppr_heat || {}));
       const activeEdges = trace.active_edges || [];
 
-      // Spawn glowing particles along every activated PPR edge!
       const particles = [];
       for (const ae of activeEdges) {
         const pm = state.predicates[ae.type] || DEFAULT_PREDS.relates_to;
@@ -1361,7 +1866,6 @@
       state.recallTrace = { seeds: seedMap, heat: heatMap, activeEdges, pulseStart: performance.now() };
       state.particles = particles;
 
-      // Render Left Recall Rail + shift Legend right so they never overlap
       const rail = document.getElementById('recallRail');
       rail.classList.add('open');
       document.getElementById('legendPanel').classList.add('shifted');
@@ -1370,27 +1874,28 @@
 
       const listEl = document.getElementById('recallList');
       if (!data.items.length) {
-        listEl.innerHTML = '<div style="padding:18px;text-align:center;color:#64748b">未命中相关记忆cards（静默门控）</div>';
+        listEl.innerHTML = `<div style="padding:18px;text-align:center;color:#64748b">${esc(T().noRecallHits)}</div>`;
       } else {
         listEl.innerHTML = data.items.map(it => {
           const isSeed = seedMap.has(it.slug);
           const hopCls = isSeed ? 'seed' : (it.hop >= 2 ? 'hop2' : 'hop1');
           const hopLbl = isSeed ? 'SEED · Hop 0' : (it.hop >= 2 ? 'PPR · Hop 2' : 'PPR · Hop 1');
           const hopPill = isSeed ? 'pill-seed' : (it.hop >= 2 ? 'pill-hop2' : 'pill-hop1');
+          const staleTag = it.is_stale ? volatilityPillHtml(it.volatility, it.age_days, true) : '';
+          const extTag = it.trust === 'external_untrusted' ? trustPillHtml(it.trust) : '';
           const reasonPills = (it.reasons || []).slice(0, 2).map(r => `<span class="pill">${esc(r)}</span>`).join('');
           return `<div class="hit-card ${hopCls}" data-slug="${esc(it.slug)}">
             <div class="hit-top">
               <div class="hit-title">${esc(it.title)}</div>
               <div class="hit-score">${it.score.toFixed(3)}</div>
             </div>
-            <div class="hit-tags"><span class="pill ${hopPill}">${hopLbl}</span>${reasonPills}</div>
+            <div class="hit-tags"><span class="pill ${hopPill}">${hopLbl}</span>${staleTag}${extTag}${reasonPills}</div>
             <div class="hit-snip">${esc(cleanSnippet(it.snippet))}</div>
           </div>`;
         }).join('');
         listEl.querySelectorAll('.hit-card').forEach(el => {
           el.addEventListener('click', () => openInspector(el.dataset.slug));
         });
-        // Gently center on top seed
         flyTo(data.items[0].slug, 1.12);
       }
     } catch (err) {
@@ -1407,16 +1912,20 @@
     document.getElementById('legendPanel').classList.remove('shifted');
   }
 
-  // Render Filter Legend
+  // Render Filter Legend (including Stale / Volatile quick toggle & visual key)
   function buildLegend(stats) {
+    state.graphStats = stats || {};
+    const t = T();
+
     const catRow = document.getElementById('catFilters');
     catRow.innerHTML = '<span class="legend-label">NODES</span>';
     for (const [cat, meta] of Object.entries(CAT_META)) {
       const cnt = (stats.category_counts || {})[cat] || 0;
       if (!cnt) continue;
       const btn = document.createElement('span');
+      const lbl = lang === 'zh' ? meta.zh : meta.label;
       btn.className = 'filter-pill' + (state.activeCats.has(cat) ? '' : ' muted');
-      btn.innerHTML = `<span class="swatch" style="background:${meta.color}"></span>${meta.label} <span style="opacity:.6">${cnt}</span>`;
+      btn.innerHTML = `<span class="swatch" style="background:${meta.color}"></span>${esc(lbl)} <span style="opacity:.6">${cnt}</span>`;
       btn.onclick = () => {
         if (state.activeCats.has(cat)) state.activeCats.delete(cat);
         else state.activeCats.add(cat);
@@ -1431,7 +1940,7 @@
       const cnt = (stats.predicate_counts || {})[pred] || 0;
       const btn = document.createElement('span');
       btn.className = 'filter-pill' + (state.activePreds.has(pred) ? '' : ' muted');
-      btn.innerHTML = `<span class="swatch-line" style="background:${meta.color}"></span>${meta.label} <span style="opacity:.6">${cnt}</span>`;
+      btn.innerHTML = `<span class="swatch-line" style="background:${meta.color}"></span>${esc(meta.label)} <span style="opacity:.6">${cnt}</span>`;
       btn.onclick = () => {
         if (state.activePreds.has(pred)) state.activePreds.delete(pred);
         else state.activePreds.add(pred);
@@ -1439,6 +1948,30 @@
       };
       predRow.appendChild(btn);
     }
+
+    const epRow = document.getElementById('epistemicFilters');
+    epRow.innerHTML = '<span class="legend-label">STATE</span>';
+    const staleCnt = stats.stale_count || 0;
+    const volCnt = stats.volatile_count || 0;
+    const staleBtn = document.createElement('span');
+    staleBtn.id = 'btnFilterStale';
+    staleBtn.className = 'filter-pill' + (state.onlyStaleVolatile ? ' active-warn' : '');
+    staleBtn.innerHTML = `${esc(t.staleToggle)} <span style="font-family:var(--mono);opacity:.78">${staleCnt}/${volCnt}</span>`;
+    staleBtn.onclick = () => {
+      state.onlyStaleVolatile = !state.onlyStaleVolatile;
+      staleBtn.classList.toggle('active-warn', state.onlyStaleVolatile);
+    };
+    epRow.appendChild(staleBtn);
+
+    const hint1 = document.createElement('span');
+    hint1.className = 'legend-hint';
+    hint1.innerHTML = `<span class="swatch-dashed"></span>${esc(t.staleRingHint)}`;
+    epRow.appendChild(hint1);
+
+    const hint2 = document.createElement('span');
+    hint2.className = 'legend-hint';
+    hint2.innerHTML = `<span class="swatch-hollow"></span>${esc(t.t1RingHint)}`;
+    epRow.appendChild(hint2);
   }
 
   // Render Table View
@@ -1446,17 +1979,20 @@
     const q = filterText.trim().toLowerCase();
     const list = state.nodes.filter(n =>
       !q || n.slug.includes(q) || n.title.toLowerCase().includes(q) ||
-      n.category.includes(q) || (n.tags || []).some(t => t.toLowerCase().includes(q))
+      n.category.includes(q) || (n.trust || '').includes(q) || (n.volatility || '').includes(q) ||
+      (n.tags || []).some(t => t.toLowerCase().includes(q))
     );
     document.getElementById('tableCount').textContent = `${list.length} / ${state.nodes.length} cards`;
     const tb = document.getElementById('tableBody');
     tb.innerHTML = list.map(n => {
       const cm = CAT_META[n.category] || { color: '#94a3b8', label: n.category };
+      const catLbl = lang === 'zh' ? (cm.zh || cm.label) : cm.label;
       return `<tr data-slug="${esc(n.slug)}">
         <td style="font-family:var(--mono);color:#7dd3fc">${esc(n.slug)}</td>
         <td style="font-weight:500;color:#f8fafc">${esc(n.title)}</td>
-        <td><span class="pill" style="border-color:${cm.color}55;color:${cm.color}">${esc(cm.label)}</span></td>
+        <td><span class="pill" style="border-color:${cm.color}55;color:${cm.color}">${esc(catLbl)}</span></td>
         <td><span class="pill">${esc(n.status)}</span></td>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap">${trustPillHtml(n.trust)}${volatilityPillHtml(n.volatility, n.age_days, n.is_stale)}</div></td>
         <td style="font-family:var(--mono);color:#94a3b8">${n.in_degree} / ${n.out_degree}</td>
         <td style="font-family:var(--mono);color:#67e8f9">${(n.pagerank || 0).toFixed(2)}</td>
         <td style="font-family:var(--mono);color:#94a3b8">${esc(n.updated || '—')}</td>
@@ -1468,33 +2004,39 @@
   }
 
   // Load All Data
-  async function loadAll() {
+  async function loadAll(preserveLayout = false) {
     try {
-      const [g, h, d] = await Promise.all([
-        fetch('/graph').then(r => r.json()),
-        fetch('/health').then(r => r.json()),
-        fetch('/dream/status').then(r => r.json()),
-      ]);
+      const h = await apiFetch('/health').then(r => r.json());
       state.health = h;
+      applyLocale(h.ui_locale || 'en');
+
+      const [g, d] = await Promise.all([
+        apiFetch('/graph').then(r => r.json()),
+        apiFetch('/dream/status').then(r => r.json()),
+      ]);
       state.dream = d;
       if (g.predicates) state.predicates = g.predicates;
 
-      initPhysics(g.nodes || [], g.edges || []);
+      initPhysics(g.nodes || [], g.edges || [], preserveLayout);
       buildLegend(g.stats || {});
+
       const pBar = document.getElementById('presetBar');
       const topHubs = [...(g.nodes || [])].filter(n => n.category !== 'episodes').sort((a, b) => (b.pagerank || 0) - (a.pagerank || 0)).slice(0, 6);
-      pBar.innerHTML = topHubs.map(h => {
-        const lbl = h.title.length > 14 ? h.title.slice(0, 13) + '…' : h.title;
-        return `<span class="preset-chip" data-q="${esc(h.title + ' ' + (h.tags || []).slice(0, 2).join(' '))}">✦ ${esc(lbl)}</span>`;
+      pBar.innerHTML = topHubs.map(hub => {
+        const lbl = hub.title.length > 14 ? hub.title.slice(0, 13) + '…' : hub.title;
+        return `<span class="preset-chip" data-q="${esc(hub.title + ' ' + (hub.tags || []).slice(0, 2).join(' '))}">✦ ${esc(lbl)}</span>`;
       }).join('');
       pBar.querySelectorAll('.preset-chip').forEach(ch => ch.addEventListener('click', () => runRecall(ch.dataset.q)));
-      renderTable('');
+      renderTable(document.getElementById('tableFilter').value || '');
 
       const dot = document.getElementById('statusDot');
       dot.classList.toggle('dot-warn', h.embed_status !== 'ready');
+      const staleHud = (h.stale_count || 0) > 0 ? ` · ${h.stale_count} Stale` : '';
       document.getElementById('hudStats').textContent =
-        `${h.doc_count} Nodes · ${h.typed_edge_count}/${h.edge_count} Typed Edges · HEAD ${h.repo_head} · ${h.embed_status}`;
-      document.getElementById('pendingBadge').textContent = d.pending_items || 0;
+        `${h.doc_count} Nodes · ${h.typed_edge_count}/${h.edge_count} Typed Edges${staleHud} · HEAD ${h.repo_head} · ${h.embed_status}`;
+      const pb = document.getElementById('pendingBadge');
+      if (pb) pb.textContent = d.pending_items || 0;
+      updateReviewCapsule(h.pending_quarantine || 0);
       refreshOpsModal();
     } catch (err) {
       document.getElementById('hudStats').textContent = 'Load failed: ' + err.message;
@@ -1504,15 +2046,16 @@
   function refreshOpsModal() {
     const h = state.health, d = state.dream;
     if (!h || !d) return;
-    document.getElementById('opsGraphStat').textContent = `${h.doc_count} cards / ${h.typed_edge_count} typed edges`;
+    const t = T();
+    document.getElementById('opsGraphStat').textContent = t.opsGraph(h.doc_count, h.typed_edge_count);
     const win = d.window || {};
     document.getElementById('opsWindowStat').innerHTML = win.off_peak_discount
-      ? `<span style="color:#34d399">Off-Peak</span> (${win.is_weekend ? 'Weekend' : 'Weekday'})`
-      : `<span style="color:#fbbf24">Peak Paused</span> (${d.config.peak_windows})`;
-    document.getElementById('opsInboxStat').textContent = `${d.pending_items} pending / ${d.archived_items} archived`;
+      ? t.offPeak(win.is_weekend)
+      : t.peakPaused(d.config.peak_windows);
+    document.getElementById('opsInboxStat').textContent = t.opsInbox(d.pending_items, h.pending_quarantine || 0);
     const c = h.connectors || {};
     const g = c.gitea || {}, cl = c.clip || {};
-    document.getElementById('opsConnStat').textContent = `Gitea ${g.tracked_repo_count || 0} repos · Clips ${cl.total_clips || 0}`;
+    document.getElementById('opsConnStat').textContent = t.opsConn(g.tracked_repo_count || 0, cl.total_clips || 0);
     const st = d.state || {};
     document.getElementById('opsLastDream').innerHTML =
       `Status: <code>${esc(st.last_status)}</code> · Time: <code>${esc(st.last_run_at || '-')}</code> · Commit: <code>${esc(st.last_commit || '-')}</code><br/>${esc(st.last_summary || '—')}`;
@@ -1528,7 +2071,6 @@
   document.getElementById('btnCloseRecall').onclick = clearRecall;
   document.getElementById('btnCloseInsp').onclick = closeInspector;
 
-  // Inspector Tab Switching
   document.getElementById('tabOverview').onclick = () => {
     document.getElementById('tabOverview').classList.add('active');
     document.getElementById('tabRelations').classList.remove('active');
@@ -1550,20 +2092,15 @@
     if (searchInput.value.trim()) runRecall(searchInput.value);
   };
 
-  document.querySelectorAll('.preset-chip').forEach(ch => {
-    ch.addEventListener('click', () => runRecall(ch.dataset.q));
-  });
-
   document.getElementById('btnSimPpr').onclick = () => {
     const n = state.nodeMap.get(state.selectedSlug);
     if (n) runRecall(n.title + ' ' + (n.tags || []).slice(0, 3).join(' '));
   };
   document.getElementById('btnFocusEgo').onclick = () => {
     state.egoFocusSlug = state.egoFocusSlug === state.selectedSlug ? null : state.selectedSlug;
-    showToast(state.egoFocusSlug ? `已锁定邻域：${state.egoFocusSlug}` : '已Cancel邻域锁定');
+    showToast(state.egoFocusSlug ? T().egoLocked(state.egoFocusSlug) : T().egoUnlocked);
   };
 
-  // View Switching
   document.getElementById('btnGraphView').onclick = () => {
     document.getElementById('tableView').classList.remove('open');
     document.getElementById('btnGraphView').classList.add('btn-active');
@@ -1576,7 +2113,6 @@
   };
   document.getElementById('tableFilter').addEventListener('input', (e) => renderTable(e.target.value));
 
-  // Canvas Controls
   document.getElementById('btnZoomIn').onclick = () => { state.cam.targetZoom = Math.min(3.2, state.cam.targetZoom * 1.25); };
   document.getElementById('btnZoomOut').onclick = () => { state.cam.targetZoom = Math.max(0.32, state.cam.targetZoom * 0.8); };
   document.getElementById('btnResetCam').onclick = resetCamera;
@@ -1586,7 +2122,7 @@
   };
   document.getElementById('btnTogglePhysics').onclick = (e) => {
     state.physicsRunning = !state.physicsRunning;
-    e.currentTarget.textContent = state.physicsRunning ? '⏸ Physics' : '▶ Physics';
+    e.currentTarget.textContent = state.physicsRunning ? T().btnPhysicsPause : T().btnPhysicsPlay;
     if (state.physicsRunning) state.energy = 0.6;
   };
 
@@ -1603,16 +2139,17 @@
       text: document.getElementById('clipText').value.trim(),
       tags: document.getElementById('clipTags').value.split(',').map(s => s.trim()).filter(Boolean),
     };
-    const res = await fetch('/connectors/clip', {
+    const resp = await apiFetch('/connectors/clip', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-    }).then(r => r.json());
-    if (res.ok) {
-      showToast(`已入队 Inbox (${res.queued_id}) · ${res.title}`);
+    });
+    const res = await resp.json();
+    if (resp.ok && res.ok) {
+      showToast(T().clipSuccess(res.quarantine_id || res.queued_id, res.title));
       clipModal.classList.remove('open');
       ['clipUrl','clipTitle','clipNote','clipText','clipTags'].forEach(id => document.getElementById(id).value = '');
-      loadAll();
+      loadAll(true);
     } else {
-      showToast('Clip 失败: ' + (res.error || 'unknown'));
+      showToast(T().clipFail(res.error || res.detail || 'unknown'));
     }
   };
 
@@ -1625,10 +2162,10 @@
   async function runOpsAction(label, url) {
     opsLog.textContent = `[Running] ${label}…`;
     try {
-      const res = await fetch(url, { method: 'POST' }).then(r => r.json());
+      const res = await apiFetch(url, { method: 'POST' }).then(r => r.json());
       opsLog.textContent = JSON.stringify(res, null, 2);
-      showToast(`${label} 完成`);
-      loadAll();
+      showToast(`${label} OK`);
+      loadAll(true);
     } catch (err) {
       opsLog.textContent = `Error: ${err.message}`;
     }
@@ -1638,7 +2175,6 @@
   document.getElementById('btnDreamDry').onclick = () => runOpsAction('Dream Dry-Run', '/dream/trigger?dry_run=true');
   document.getElementById('btnDreamRun').onclick = () => runOpsAction('Trigger Dream', '/dream/trigger');
 
-  // Keyboard Shortcuts
   window.addEventListener('keydown', (e) => {
     if ((e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
       e.preventDefault();
@@ -1646,11 +2182,12 @@
     } else if (e.key === 'Escape') {
       clipModal.classList.remove('open');
       opsModal.classList.remove('open');
+      quarantineModal.classList.remove('open');
       if (document.getElementById('inspector').classList.contains('open')) closeInspector();
     }
   });
 
-  loadAll();
+  loadAll(false);
   requestAnimationFrame(draw);
 })();
 </script>

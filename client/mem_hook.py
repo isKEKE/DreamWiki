@@ -26,9 +26,10 @@ STATE_FILE = Path(tempfile.gettempdir()) / "memory-hub-hook-state.json"
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def _load_client_config() -> Tuple[List[str], float]:
+def _load_client_config() -> Tuple[List[str], float, str]:
     urls: List[str] = []
     min_score = 0.52
+    api_token = ""
 
     if USER_CONFIG_FILE.exists():
         try:
@@ -38,6 +39,8 @@ def _load_client_config() -> Tuple[List[str], float]:
                     urls = [str(u).strip().rstrip("/") for u in cfg["urls"] if str(u).strip()]
                 if cfg.get("min_score") is not None:
                     min_score = float(cfg["min_score"])
+                if cfg.get("token"):
+                    api_token = str(cfg["token"]).strip()
         except Exception:
             pass
 
@@ -49,13 +52,15 @@ def _load_client_config() -> Tuple[List[str], float]:
             min_score = float(os.environ["MEMORY_HUB_MIN_SCORE"])
         except Exception:
             pass
+    if os.environ.get("MEMORY_API_TOKEN", "").strip():
+        api_token = os.environ["MEMORY_API_TOKEN"].strip()
 
     if not urls:
         urls = ["http://127.0.0.1:8788"]
-    return urls, min_score
+    return urls, min_score, api_token
 
 
-BASE_URLS, MIN_SCORE = _load_client_config()
+BASE_URLS, MIN_SCORE, API_TOKEN = _load_client_config()
 
 
 def _http_json(
@@ -66,6 +71,8 @@ def _http_json(
 ) -> Optional[Dict[str, Any]]:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     headers = {"Accept": "application/json"}
+    if API_TOKEN:
+        headers["Authorization"] = f"Bearer {API_TOKEN}"
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
 

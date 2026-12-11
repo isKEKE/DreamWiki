@@ -41,14 +41,18 @@ Modern AI coding agents excel at reasoning and tool execution, yet long-term col
 
 ## Key Features
 
-- **Local-First & Portable Micro-Ontology**: Every memory card is Obsidian-compatible Markdown with bi-temporal YAML frontmatter (`valid_from`, `updated`, `superseded_by`), `[[wikilinks]]`, and **7 action-oriented typed predicate edges** (`depends_on`, `implements`, `governs`, `evolves_from`, `supersedes`, `inspires`, `relates_to`).
-- **Sub-20 ms Bilingual Hybrid + `numpy` PPR Multi-Hop Recall (CPU-Only)**: Fuses ASCII + CJK n-gram SQLite FTS5, section-chunked multilingual ONNX embeddings (`paraphrase-multilingual-MiniLM-L12-v2`), and weighted directed **Personalized PageRank (PPR)** multi-hop diffusion (~0.5 ms in pure `numpy`) with explainable paths—no graph database or GPU required.
-- **Interactive Dark Optical-Glass Constellation UI**: Built-in zero-CDN 60fps Canvas knowledge constellation at `/` with live PPR multi-hop photon-pulse visualization, clickable category/predicate filters, slide-over Markdown & 2-hop inspector, Quick-Clip modal, and Dream/Connector console.
-- **Lightweight Built-In Connectors**: Incremental Gitea repository sync (`/connectors/gitea/sync`) and Web/Text Quick-Clip (`/connectors/clip` + `memory_clip` MCP tool) right inside the same container.
+- **Local-First & Portable Micro-Ontology**: Every memory card is Obsidian-compatible Markdown with safe YAML frontmatter (`yaml.safe_dump`), bi-temporal timestamps (`valid_from`, `updated`, `superseded_by`), **Trust × Volatility epistemic metadata** (`trust`, `volatility`, `verified_at`), `[[wikilinks]]`, and **7 action-oriented typed predicate edges** (`depends_on`, `implements`, `governs`, `evolves_from`, `supersedes`, `inspires`, `relates_to`).
+- **Epistemic Governance & Anti-Poisoning (v2.5)**:
+  - **Trust × Volatility**: Classifies cards by trust (`user_verified` T3 / `self_conversation` T2 / `external_untrusted` T1) and volatility (`timeless` V0 / `evolving` V1 / `volatile` V2). Stale `volatile` cards (`> VOLATILE_STALE_DAYS`, default `60`) and `external_untrusted` cards trigger prominent epistemic downgrade cautions in `/recall` so outdated external limits never poison new decisions.
+  - **Quarantine Isolation**: External clips (`/connectors/clip` & `memory_clip`) and high-blast-radius Dream edits (`index.md`, `wiki/profile/*` when `QUARANTINE_CORE_INDEX=true`) stage into `/data/index/quarantine/` with heuristic prompt-injection risk flags and diff previews for explicit approve/discard review—while routine self-conversation (`T2`) cards continue auto-consolidating smoothly.
+  - **One-Click Re-Verification & Stale Audit**: `POST /cards/{slug}/verify` refreshes `verified_at` to today and promotes `trust: user_verified` without altering body prose or `relations:`; `GET /audit/stale` surfaces aging volatile cards.
+- **Sub-20 ms Bilingual Hybrid + `numpy` PPR Multi-Hop Recall (CPU-Only)**: Fuses ASCII + CJK n-gram SQLite FTS5, incremental `sha256`-cached section-chunked ONNX embeddings (`paraphrase-multilingual-MiniLM-L12-v2`, single-card updates recompute only changed cards; `POST /reindex?full=true` forces full rebuild), and weighted directed **Personalized PageRank (PPR)** multi-hop diffusion (~0.5 ms in pure `numpy`)—no graph database or GPU required.
+- **Interactive Dark Optical-Glass Constellation UI (v2.5)**: Built-in zero-CDN 60fps Canvas knowledge constellation at `/` (`UI_LOCALE=en|zh-CN`) with live PPR multi-hop photon-pulse visualization, amber dashed aging rings for stale `V2` nodes, hollow subtle glow rings for `T1` external nodes, conditional top-bar `⚠ Review N` pill + Quarantine diff/risk review modal (auto-hidden when 0), slide-over Markdown/2-hop inspector with `Trust`/`Volatility` badges & 1-click `✓ Re-verify`, and `⚠ Stale / Volatile` quick filter.
+- **Hardened Single-Container Security**: Global Git `RLock` preventing concurrent `.git/index.lock` races, optional `MEMORY_API_TOKEN` Bearer auth middleware (open when empty for private LAN/Tailnet; enforced on write/admin/MCP routes while keeping `GET /health` open), SSRF protection on `/connectors/clip` (http/https only, blocks loopback/private/link-local/CGNAT IPs across redirects, 2 MB body hard cap), cross-category slug collision guard (`409 Conflict`), and `ARCHIVE_RAW_TO_GIT=true|false` privacy toggle.
 - **Dual-Channel Harness Integration**:
   - **Push (Implicit Hooks)**: Injects a compact L0 worldview index at session start, surfaces top-K soft hints before prompts (guarded by a Quiet Gate and score threshold), and captures turns asynchronously on stop.
-  - **Pull (Streamable HTTP MCP)**: Native `/mcp` endpoint for deep card reads, graph traversal, explicit writes, and on-demand consolidation.
-- **4-Stage Sleep-Time Consolidation ("Dream Worker")**: Runs on a daily schedule, queue threshold, or manual trigger using any OpenAI-compatible LLM (e.g., DeepSeek, OpenAI, Gemini, or local Ollama/llama.cpp). Filters noise, loads existing cards before merging, guards against corruption, commits to Git, and refreshes the index.
+  - **Pull (Streamable HTTP MCP)**: Native `/mcp` endpoint (10 tools) for deep card reads, graph traversal, explicit writes, Quarantine review, stale auditing, card re-verification, and on-demand consolidation.
+- **4-Stage Sleep-Time Consolidation ("Dream Worker")**: Runs on a cost-aware off-peak/weekend schedule or manual trigger using any OpenAI-compatible LLM (supports tiered `DREAM_TRIAGE_MODEL` / `DREAM_CONSOLIDATE_MODEL`, `DREAM_REASONING_EFFORT`, and `DREAM_API_PROXY`). Enforces anti-echo-chamber & anti-injection guardrails, merges existing cards without losing history, commits to Git, and refreshes embeddings incrementally.
 - **Multi-Machine Ready**: Deploy one lightweight Docker container on a home server, NAS, or VPS; attach any desktop, laptop, or WSL environment in minutes with zero local model downloads.
 
 ---
@@ -160,9 +164,12 @@ The server implements the MCP Streamable HTTP (`2025-03-26`) protocol natively a
 | `memory_search` | Run hybrid semantic + keyword + weighted directed `numpy` PPR multi-hop search. |
 | `memory_read` | Read the full Markdown content, typed outbound/inbound relations, and backlinks of a card. |
 | `memory_graph` | Inspect a card's typed relations & 2-hop PPR neighborhood, or fetch full graph stats. |
-| `memory_write` | Create/update a card (with optional typed `relations`), append `log.md`, rebuild index, and push to Git. |
+| `memory_write` | Create/update a card (with safe YAML, optional typed `relations`, and `trust`/`volatility`/`verified_at`), append `log.md`, incrementally refresh embeddings, and push to Git. |
 | `memory_dream` | Inspect Dream Worker status, test LLM connectivity, preview (`dry_run`), trigger consolidation, or sync Gitea (`gitea_sync`). |
-| `memory_clip` | Quickly clip a URL (auto-fetched readable text), excerpt, or fleeting note straight into Inbox. |
+| `memory_clip` | Quickly clip an SSRF-guarded URL, excerpt, or fleeting note into the Quarantine review queue (never auto-merged into `wiki/`). |
+| `memory_quarantine` | List, approve, or discard pending Quarantine items (external clips and high-blast-radius `index.md` / `wiki/profile/*` diff proposals). |
+| `memory_verify_card` | Re-verify a card (`verified_at` -> today, `trust` -> `user_verified`) while preserving Markdown body and `relations:` verbatim. |
+| `memory_audit_stale` | List stale `volatile` cards exceeding `VOLATILE_STALE_DAYS` (default 60 days) that should be re-verified. |
 
 ---
 
@@ -182,11 +189,13 @@ DreamWiki/
 ├── server/
 │   ├── Dockerfile                      # Single Python 3.12 container image
 │   ├── requirements.txt
-│   ├── indexer.py                      # Bilingual FTS5 + section ONNX + 7-predicate numpy PPR + Quiet Gate
-│   ├── connectors.py                   # Lightweight Gitea incremental sync & Web/Text Quick-Clip connectors
-│   ├── dream_worker.py                 # 4-stage sleep-time consolidator + typed relations + off-peak scheduler
-│   ├── server.py                       # FastAPI REST API + Streamable HTTP MCP + Connectors + Constellation UI
-│   ├── static/index.html               # Zero-CDN 60fps dark optical-glass interactive knowledge constellation UI
+│   ├── indexer.py                      # Safe YAML, bilingual FTS5, incremental sha256 ONNX, 7-predicate PPR, epistemic recall
+│   ├── quarantine.py                   # Isolation queue, heuristic prompt-injection risk detector & unified diff generator
+│   ├── connectors.py                   # Gitea incremental sync & SSRF-guarded Web/Text Quick-Clip (2MB cap -> Quarantine)
+│   ├── dream_worker.py                 # 4-stage consolidator, tiered models, anti-echo-chamber & core-index Quarantine gate
+│   ├── server.py                       # FastAPI REST API, optional Bearer auth, Git RLock, 10 MCP tools & Constellation UI
+│   ├── static/index.html               # Zero-CDN 60fps dark optical-glass constellation UI (en/zh-CN, aging halos & review modal)
+│   ├── tests/test_dreamwiki_v25.py     # Pytest regression suite (YAML, SSRF, auth, incremental embeddings, Quarantine, staleness)
 │   ├── docker-compose.example.yaml     # Parameterized Compose template
 │   └── .env.example                    # Parameterized environment template
 ├── wiki-template/                      # Starter template for a private personal-memory Git repo
@@ -214,10 +223,11 @@ All in-depth engineering specifications and runbooks live in [`docs/`](docs/):
 
 ## Security & Privacy
 
-- **Private Network Boundary**: Bind the hub exclusively to LAN / Tailscale / WireGuard interfaces or place it behind a private reverse proxy. Do not expose port `8788` directly to the public internet without authentication.
-- **Least-Privilege Git Access**: Use a dedicated SSH Deploy Key restricted solely to your private `personal-memory` repository rather than a global account token.
-- **Automatic Credential Redaction**: Both `/ingest` and the Dream Worker strip common API keys, Bearer tokens, passwords, and private key blocks before writing to disk or committing to Git.
-- **Hard Guardrails on AI Writes**: Dream consolidation cannot delete cards, cannot write outside whitelisted directories, and rejects malformed or shrunken `index.md` updates.
+- **Private Network Boundary + Optional Bearer Auth**: Bind the hub to LAN / Tailscale / WireGuard interfaces for zero-friction private access (`MEMORY_API_TOKEN=` empty). For shared or reverse-proxied public deployments, set `MEMORY_API_TOKEN` to enforce constant-time `Authorization: Bearer <token>` on all write, `/dream/*`, `/connectors/*`, `/quarantine/*`, `/reindex`, and `/mcp` endpoints while keeping `GET /health` open for probes.
+- **SSRF & Payload Hardening**: `/connectors/clip` allows only `http`/`https`, validates DNS resolution on every redirect hop to reject loopback, RFC1918 private, link-local (`169.254.0.0/16`), CGNAT (`100.64.0.0/10`), multicast, and reserved IPs, and caps fetched responses at 2 MB.
+- **Quarantine & Prompt-Injection Defense**: External clips (`T1`) and high-blast-radius Dream proposals (`index.md`, `wiki/profile/*`) stage into Quarantine with heuristic injection detection rather than mutating canonical files silently.
+- **Raw Archive Privacy Trade-Off (`ARCHIVE_RAW_TO_GIT`)**: Defaults to `true` so redacted raw transcripts are versioned in `raw/YYYY-MM/` for full provenance. Set `ARCHIVE_RAW_TO_GIT=false` if you want only distilled wiki cards committed to Git (raw batches still archive locally under `/data/inbox/archive/`).
+- **Least-Privilege Git Access & Redaction**: Use a repository-scoped SSH Deploy Key; `/ingest`, `/cards`, `/connectors/clip`, and the Dream Worker strip API keys, Bearer tokens, passwords, and private key blocks before writing to disk.
 
 ---
 

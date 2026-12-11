@@ -41,15 +41,19 @@
 
 ## 核心特性
 
-- **本地主权与轻量微本体**：所有记忆卡片均为兼容 Obsidian 的标准 Markdown，携带双时序 YAML Frontmatter（`valid_from`、`updated`、`superseded_by`）、`[[wikilinks]]` 以及 **7 种动作语义有向谓词边**（`depends_on`、`implements`、`governs`、`evolves_from`、`supersedes`、`inspires`、`relates_to`）。
-- **纯 CPU ~10–20 ms 双语混合 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5、段落级多语言 ONNX 向量（`paraphrase-multilingual-MiniLM-L12-v2`）与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），输出可解释跨卡片路径，无需图数据库或 GPU。
-- **暗色光学玻璃交互式知识星图 UI**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`），支持实时输入查询触发 PPR 多跳光点粒子脉冲、按分类与谓词边一键过滤、右侧滑出 Markdown 与 2-Hop 关系检查器、Quick-Clip 速记与 Dream 控制台。
-- **内置轻量连接器**：同容器内置 Gitea 仓库增量同步（`/connectors/gitea/sync`）与网页/灵感 Quick-Clip（`/connectors/clip` + `memory_clip` MCP 工具）。
+- **本地主权与轻量微本体**：所有记忆卡片均为兼容 Obsidian 的标准 Markdown，统一采用 `yaml.safe_dump` 安全序列化 Frontmatter，携带双时序字段（`valid_from`、`updated`、`superseded_by`）、**Trust × Volatility 认知治理字段**（`trust`、`volatility`、`verified_at`）、`[[wikilinks]]` 以及 **7 种动作语义有向谓词边**（`depends_on`、`implements`、`governs`、`evolves_from`、`supersedes`、`inspires`、`relates_to`）。
+- **抗投毒认知治理引擎（v2.5）**：
+  - **Trust × Volatility 矩阵**：区分来源信任度（`user_verified` T3 / `self_conversation` T2 / `external_untrusted` T1）与时效易变性（`timeless` V0 / `evolving` V1 / `volatile` V2）。对超过 `VOLATILE_STALE_DAYS`（默认 `60` 天）的易变卡及外部未审卡，`/recall` 自动输出带观察日期与天数的醒目降级提醒，防止过时的外部模型/工具限制造成“先验投毒”。
+  - **Quarantine 隔离审阅闭环**：外部剪藏（`/connectors/clip` 与 `memory_clip`）以及开启 `QUARANTINE_CORE_INDEX=true` 时 Dream 对 `index.md` 与 `wiki/profile/*` 的高影响面修改，先进入 `/data/index/quarantine/` 并附启发式提示词注入风险检测与 Diff 预览，人工一键批准或丢弃；日常个人会话（`T2`）更新普通 `wiki/` 卡片继续全自动夜间整理，保持零摩擦。
+  - **一键复核与过期审计**：`POST /cards/{slug}/verify` 在完全保留正文与既有 `relations:` 的前提下将 `verified_at` 刷新为今日并提升 `trust: user_verified`；`GET /audit/stale` 一键列出全部待复核老化卡。
+- **纯 CPU ~10–20 ms 双语混合 + 增量向量 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5、按卡片 `sha256` 指纹增量缓存的段落级 ONNX 向量（单卡写入仅重算变更卡片，较全量重建提速 >20x；`POST /reindex?full=true` 支持强制全量重建）与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），无需图数据库或 GPU。
+- **暗色光学玻璃交互式知识星图 UI（v2.5）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、老化 `V2` 琥珀色虚线环、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）、检查器 `Trust/Volatility` 微徽章与一键 `✓ 标记今日仍有效`，以及左下角 `⚠ 易过时/待复核` 过滤开关。
+- **工程与安全加固**：统一 Git `RLock` 互斥锁消除 `.git/index.lock` 并发冲突；可选 `MEMORY_API_TOKEN` Bearer 鉴权中间件（留空保持私网免鉴权直连，非空时保护写接口、`/dream/*`、`/connectors/*`、`/quarantine/*`、`/reindex` 与 `/mcp`，`GET /health` 保持可探活）；`/connectors/clip` SSRF 防护（仅允许 `http/https`、含重定向复检拦截内网/回环/链路本地/CGNAT IP、响应体硬上限 2MB）；跨目录同名 slug 冲突保护（409）；`ARCHIVE_RAW_TO_GIT` 原始对话入库开关。
 - **Push + Pull 双通道接入**：
-  - **Push 隐式通道（Hooks / Extension）**：会话启动注入精炼的 L0 认知底图；提问前经静音门控与分数阈值过滤后静默注入高相关软线索；回合结束异步脱敏采集入队。
-  - **Pull 主动通道（Streamable HTTP MCP）**：原生 `/mcp` 端点支持按需深读全文、图谱遍历、即时写入与手动触发整理。
-- **四阶段离线“梦游”整理（Dream Worker）**：支持每日定时、队列累积阈值及手动触发，兼容任意 OpenAI-Compatible 模型接口（如 DeepSeek、OpenAI、Gemini 或本地 Ollama/llama.cpp）。自动过滤噪音、先读取旧卡片全文再做增量合并、通过路径/行数/脱敏硬校验后自动 `git commit & push` 并刷新索引。
-- **多端即插即用**：服务端只需部署一个轻量 Docker 容器（NAS / 家庭服务器 / VPS 均可）；任意 Windows、macOS、Linux 或 WSL 终端运行一条安装脚本即可接入同一颗大脑，客户端零模型下载、零重型依赖。
+  - **Push 隐式通道（Hooks / Extension）**：会话启动注入精炼的 L0 认知底图；提问前经静音门控与分数阈值过滤后静默注入带认知降级提示的软线索；回合结束异步脱敏采集入队。
+  - **Pull 主动通道（Streamable HTTP MCP）**：原生 `/mcp` 端点提供 10 个工具，覆盖深读全文、图谱遍历、即时写入、隔离审阅、老化审计、卡片复核与按需整理。
+- **四阶段离线“梦游”整理（Dream Worker）**：支持峰谷半价/周末高频定时及手动触发，兼容任意 OpenAI-Compatible 模型接口（支持 `DREAM_TRIAGE_MODEL` / `DREAM_CONSOLIDATE_MODEL` 分层路由、`DREAM_REASONING_EFFORT` 与 `DREAM_API_PROXY`）。内置防回音室与防注入护栏，禁止将 Assistant 未经用户核实的推测自动标为 `user_verified`/`validated`。
+- **多端即插即用**：服务端只需部署一个轻量 Docker 容器（NAS / 家庭服务器 / VPS 均可）；任意 Windows、macOS、Linux 或 WSL 终端运行一条安装脚本即可接入同一颗大脑。
 
 ---
 
@@ -152,17 +156,20 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 
 ## MCP 工具列表
 
-服务端在 `POST /mcp` 原生实现了 MCP Streamable HTTP（`2025-03-26`）协议，提供 7 个核心工具：
+服务端在 `POST /mcp` 原生实现了 MCP Streamable HTTP（`2025-03-26`）协议，提供 10 个核心工具：
 
 | 工具名 | 功能说明 |
 | :--- | :--- |
 | `memory_index` | 读取精炼的 L0 全局认知底图（`index.md`）。 |
-| `memory_search` | 执行混合语义 + 关键词 + 加权有向 `numpy` PPR 多跳检索。 |
-| `memory_read` | 按 `slug` 或路径读取完整 Markdown 卡片正文及有向出边/入边。 |
+| `memory_search` | 执行混合语义 + 关键词 + 加权有向 `numpy` PPR 多跳检索（含认识论降级提示）。 |
+| `memory_read` | 按 `slug` 或路径读取完整 Markdown 卡片正文、`trust/volatility` 状态及有向出边/入边。 |
 | `memory_graph` | 查看单张卡片的有向谓词关系与 2-Hop PPR 邻域，或获取全图统计。 |
-| `memory_write` | 新建或更新一张 Wiki 卡片（支持有向 `relations`），自动写 `log.md`、刷索引并推送 Git。 |
+| `memory_write` | 新建或更新一张 Wiki 卡片（安全 YAML、有向 `relations` 与 `trust`/`volatility`），增量刷索引并推送 Git。 |
 | `memory_dream` | 查看 Dream Worker 状态、测试 LLM 连通性、预览（`dry_run`）、触发整理或同步 Gitea（`gitea_sync`）。 |
-| `memory_clip` | 快速剪藏网页 URL（自动抓取可读正文）、摘录或灵感批注写入 Inbox。 |
+| `memory_clip` | 快速剪藏经 SSRF 防护的网页 URL、摘录或灵感批注并送入 Quarantine 待审队列（不直接污染 `wiki/`）。 |
+| `memory_quarantine` | 列出、批准或丢弃待审 Quarantine 条目（外部剪藏与高影响面 `index.md` / `wiki/profile/*` Diff 提案）。 |
+| `memory_verify_card` | 一键复核卡片：刷新 `verified_at` 为今日并提升 `trust: user_verified`（正文与 `relations:` 原样保留）。 |
+| `memory_audit_stale` | 列出超过 `VOLATILE_STALE_DAYS`（默认 60 天）的易变老化卡片。 |
 
 ---
 
@@ -182,11 +189,13 @@ DreamWiki/
 ├── server/
 │   ├── Dockerfile                      # 单容器 Python 3.12 镜像定义
 │   ├── requirements.txt
-│   ├── indexer.py                      # 双语 FTS5 + 段落 ONNX + 7 谓词 numpy PPR + 静音门控
-│   ├── connectors.py                   # 轻量 Gitea 增量同步与网页/灵感 Quick-Clip 连接器
-│   ├── dream_worker.py                 # 四阶段离线睡眠整理器 + 有向谓词输出 + 峰谷半价调度
-│   ├── server.py                       # FastAPI REST 接口 + Streamable HTTP MCP + 连接器 + 星图入口
-│   ├── static/index.html               # 零 CDN 60fps 暗色光学玻璃交互式知识星图前端
+│   ├── indexer.py                      # 安全 YAML、双语 FTS5、增量 sha256 ONNX、7 谓词 PPR、认识论降级召回
+│   ├── quarantine.py                   # 隔离待审队列、启发式提示词注入风险检测与 Diff 生成器
+│   ├── connectors.py                   # Gitea 增量同步与 SSRF 防护 Quick-Clip（2MB 上限 -> Quarantine）
+│   ├── dream_worker.py                 # 四阶段整理器、分层模型路由、防回音室与核心文件隔离护栏
+│   ├── server.py                       # FastAPI REST、可选 Bearer 鉴权、Git 互斥锁、10 个 MCP 工具与星图入口
+│   ├── static/index.html               # 零 CDN 60fps 暗色光学玻璃星图前端（双语、老化环与审阅弹窗）
+│   ├── tests/test_dreamwiki_v25.py     # Pytest 回归测试集（YAML、SSRF、鉴权、增量向量、隔离闭环与老化降级）
 │   ├── docker-compose.example.yaml     # 参数化 Compose 模板
 │   └── .env.example                    # 参数化环境变量模板
 ├── wiki-template/                      # 私有个人记忆仓初始化模板
@@ -214,10 +223,11 @@ DreamWiki/
 
 ## 安全与隐私边界
 
-- **仅限私网边界**：服务端应仅绑定至局域网 / Tailscale / WireGuard 网卡，或置于限定私网白名单的反向代理之后；切勿在无强认证情况下将 `8788` 端口直接暴露到公网。
-- **最小权限 Git 凭据**：始终为私有 `personal-memory` 仓库生成专属 SSH Deploy Key，避免在容器内使用全局账号 Token。
-- **全链路自动脱敏**：`/ingest` 采集接口与 Dream Worker 写入前均会自动抹除常见 API Key、Bearer Token、密码与私钥片段，防止凭据误入 Git。
-- **AI 写入硬护栏**：Dream Worker 禁止删除已有卡片、禁止越界写目录，并自动拦截异常截断或超行的 `index.md` 覆盖。
+- **私网免摩擦 + 可选公网 Bearer 鉴权**：私网 / Tailscale / WireGuard 环境下保持 `MEMORY_API_TOKEN=` 留空即可零摩擦直连；若需在共享或公网反代后暴露，设置 `MEMORY_API_TOKEN` 后所有写接口及 `/dream/*`、`/connectors/*`、`/quarantine/*`、`/reindex`、`/mcp` 将强制校验 `Authorization: Bearer <token>`（`GET /health` 保持开放供探活）。
+- **SSRF 与响应体硬限防护**：`/connectors/clip` 仅允许 `http/https`，逐跳重定向复检 DNS 解析结果，拦截回环、内网、链路本地（`169.254.0.0/16`）、CGNAT（`100.64.0.0/10`）、组播与保留 IP，响应体硬上限 2 MB。
+- **隔离审阅与防注入护栏**：外部剪藏（`T1`）与高影响面 Dream 修改（`index.md`、`wiki/profile/*`）先入 Quarantine 并执行启发式提示词注入风险标注，人工批准后才落盘提交。
+- **原始对话入库隐私取舍（`ARCHIVE_RAW_TO_GIT`）**：默认 `true`，会将脱敏后的原始对话切片归档至 Git 仓 `raw/YYYY-MM/` 便于溯源；若希望 Git 仓库仅保留精炼后的 Wiki 卡片，可设为 `false`（原始切片仍仅存于容器本地 `/data/inbox/archive/`）。
+- **最小权限 Git 凭据与全链路脱敏**：始终使用单仓 SSH Deploy Key；`/ingest`、`/cards`、`/connectors/clip` 与 Dream Worker 写入前均自动抹除常见 API Key、Bearer Token、密码与私钥片段。
 
 ---
 

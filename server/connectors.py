@@ -1,9 +1,12 @@
 import base64
 import datetime
 import html
+import ipaddress
 import json
 import os
 import re
+import socket
+import urllib.parse
 import uuid
 from html.parser import HTMLParser
 from pathlib import Path
@@ -12,6 +15,83 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from indexer import redact_text
+from quarantine import QuarantineStore
+
+MAX_CLIP_BYTES = 2 * 1024 * 1024  # 2 MB hard cap
+MAX_CLIP_REDIRECTS = 5
+ALLOWED_CLIP_SCHEMES = {"http", "https"}
+CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+class SSRFBlockedError(ValueError):
+    """Raised when a target URL violates SSRF safety policy."""
+
+
+def _is_forbidden_ip(ip_obj: Any) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        if _is_forbidden_ip(ip_obj.ipv4_mapped):
+            return True
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in CGNAT_NET:
+        return True
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+        or not ip_obj.is_global
+    )
+
+
+def validate_public_url(url: str) -> str:
+    """Validate that a URL uses http/https and resolves strictly to public global IP addresses."""
+    raw = (url or "").strip()
+    parsed = urllib.parse.urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ALLOWED_CLIP_SCHEMES:
+        raise SSRFBlockedError(f"Blocked URL scheme '{scheme or 'empty'}'; only http/https allowed.")
+
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise SSRFBlockedError("Blocked URL with missing hostname.")
+    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith((".localhost", ".local", ".internal")):
+        raise SSRFBlockedError(f"Blocked internal hostname '{host}'.")
+
+    # Check direct IP literal first
+    try:
+        ip_lit = ipaddress.ip_address(host)
+    except ValueError:
+        ip_lit = None
+
+    if ip_lit is not None:
+        if _is_forbidden_ip(ip_lit):
+            raise SSRFBlockedError(f"Blocked non-public IP address '{ip_lit}'.")
+        return raw
+
+    port = parsed.port or (443 if scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        raise SSRFBlockedError(f"DNS resolution failed for '{host}': {e}")
+
+    resolved_ips = []
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        ip_str = sockaddr[0]
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        resolved_ips.append(ip_obj)
+        if _is_forbidden_ip(ip_obj):
+            raise SSRFBlockedError(f"Blocked host '{host}' resolving to non-public IP '{ip_obj}'.")
+
+    if not resolved_ips:
+        raise SSRFBlockedError(f"Host '{host}' did not resolve to any valid IP address.")
+    return raw
 
 
 class _ReadableHTMLParser(HTMLParser):
@@ -66,13 +146,14 @@ def extract_readable_html(raw_html: str) -> Tuple[str, str]:
 
 
 class ConnectorManager:
-    """Lightweight, zero-dependency connectors: Gitea Repo Sync + Web/Text Quick-Clip."""
+    """Lightweight, zero-dependency connectors: Gitea Repo Sync + SSRF-safe Web/Text Quick-Clip."""
 
-    def __init__(self, inbox_dir: Path, index_dir: Path) -> None:
+    def __init__(self, inbox_dir: Path, index_dir: Path, quarantine: Optional[QuarantineStore] = None) -> None:
         self.inbox_dir = inbox_dir
         self.pending_dir = inbox_dir / "pending"
         self.pending_dir.mkdir(parents=True, exist_ok=True)
         self.state_file = index_dir / "connector_state.json"
+        self.quarantine = quarantine or QuarantineStore(index_dir)
 
     def _gitea_cfg(self) -> Dict[str, Any]:
         return {
@@ -153,6 +234,47 @@ class ConnectorManager:
         out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         return item_id
 
+    def _fetch_public_url(self, url: str) -> Tuple[str, str]:
+        """Fetch an external URL safely with per-hop SSRF validation and a strict 2MB response cap."""
+        current_url = validate_public_url(url)
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; DreamWiki/2.5)"}
+
+        with httpx.Client(timeout=15.0, follow_redirects=False, headers=headers) as client:
+            for _ in range(MAX_CLIP_REDIRECTS + 1):
+                with client.stream("GET", current_url) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("location", "").strip()
+                        if not loc:
+                            raise ValueError("Redirect response missing Location header.")
+                        next_url = urllib.parse.urljoin(current_url, loc)
+                        current_url = validate_public_url(next_url)
+                        continue
+
+                    if resp.status_code >= 400:
+                        raise RuntimeError(f"HTTP {resp.status_code}")
+
+                    cl_header = resp.headers.get("content-length")
+                    if cl_header:
+                        try:
+                            if int(cl_header) > MAX_CLIP_BYTES:
+                                raise ValueError(f"Response Content-Length exceeds {MAX_CLIP_BYTES} bytes limit.")
+                        except ValueError as e:
+                            if "exceeds" in str(e):
+                                raise
+
+                    buf = bytearray()
+                    for chunk in resp.iter_bytes(chunk_size=16384):
+                        buf.extend(chunk)
+                        if len(buf) > MAX_CLIP_BYTES:
+                            raise ValueError(f"Response body exceeds {MAX_CLIP_BYTES} bytes (2MB) limit.")
+
+                    ct = (resp.headers.get("content-type") or "").lower()
+                    encoding = resp.encoding or "utf-8"
+                    text = bytes(buf).decode(encoding, errors="replace")
+                    return ct, text
+
+            raise SSRFBlockedError(f"Too many redirects (>{MAX_CLIP_REDIRECTS}).")
+
     def sync_gitea(self, force: bool = False, dry_run: bool = False, max_repos: int = 20) -> Dict[str, Any]:
         cfg = self._gitea_cfg()
         if not cfg["api_url"]:
@@ -164,7 +286,6 @@ class ConnectorManager:
         st = self.load_state()
         tracked: Dict[str, str] = st.setdefault("gitea", {}).setdefault("tracked_repos", {})
 
-        # Prefer /user/repos when authenticated (includes private repos), fallback to /users/{owner}/repos
         list_url = (
             f"{cfg['api_url']}/api/v1/user/repos?limit=50"
             if cfg["token"]
@@ -194,7 +315,6 @@ class ConnectorManager:
                     if not force and prev_sig == updated_at:
                         continue
 
-                    # Fetch recent 5 commits + README snippet
                     commits_lines: List[str] = []
                     try:
                         cr = client.get(f"{cfg['api_url']}/api/v1/repos/{full_name}/commits?limit=5", headers=headers)
@@ -274,62 +394,65 @@ class ConnectorManager:
         clean_note = (note or "").strip()
         fetched_from_url = False
 
+        if not clean_text and not clean_note and not clean_url:
+            return {"ok": False, "error": "Provide at least url, text, or note."}
+
+        if clean_url:
+            # Always enforce SSRF safety policy on supplied URLs before any fetch or staging
+            validate_public_url(clean_url)
+
         if clean_url and not clean_text:
             try:
-                with httpx.Client(
-                    timeout=15.0,
-                    follow_redirects=True,
-                    headers={"User-Agent": "Mozilla/5.0 (compatible; PersonalMemoryHub/2.0)"},
-                ) as client:
-                    r = client.get(clean_url)
-                    if r.status_code < 400:
-                        ct = r.headers.get("content-type", "").lower()
-                        if "html" in ct:
-                            auto_title, auto_body = extract_readable_html(r.text)
-                            if not clean_title and auto_title:
-                                clean_title = auto_title
-                            clean_text = auto_body[:6000]
-                        else:
-                            clean_text = r.text[:6000]
-                        fetched_from_url = True
+                ct, raw_body = self._fetch_public_url(clean_url)
+                if "html" in ct:
+                    auto_title, auto_body = extract_readable_html(raw_body)
+                    if not clean_title and auto_title:
+                        clean_title = auto_title
+                    clean_text = auto_body[:6000]
+                else:
+                    clean_text = raw_body[:6000]
+                fetched_from_url = True
+            except SSRFBlockedError:
+                raise
+            except ValueError as e:
+                if "exceeds" in str(e).lower():
+                    raise
+                clean_text = f"(URL fetch failed: {e})"
             except Exception as e:
                 clean_text = f"(URL fetch failed: {e})"
 
         if not clean_title:
             clean_title = clean_url or (clean_text[:48] + "..." if len(clean_text) > 48 else clean_text) or "Quick Clip"
 
-        if not clean_text and not clean_note and not clean_url:
-            return {"ok": False, "error": "Provide at least url, text, or note."}
-
         tags_list = [str(t).strip() for t in (tags or []) if str(t).strip()][:8]
-        user_part = f"[Quick Clip] {clean_title}"
-        if clean_url:
-            user_part += f"\nURL: {clean_url}"
-        if tags_list:
-            user_part += f"\nTags: {', '.join(tags_list)}"
-        if clean_note:
-            user_part += f"\nUser's Note: {clean_note}"
+        safe_text = redact_text(clean_text[:8000])
+        safe_note = redact_text(clean_note[:3000])
+        safe_title = redact_text(clean_title[:200])
 
-        item_id = self._queue_inbox_item(
-            harness="connector:clip",
-            session_id="quick-clip",
-            workspace="web-clip",
-            user_input=user_part,
-            assistant_output=clean_text or clean_note or clean_url,
-            metadata={"source": "clip", "url": clean_url, "title": clean_title, "tags": tags_list},
+        q_item = self.quarantine.add_clip(
+            title=safe_title,
+            url=clean_url,
+            text=safe_text,
+            note=safe_note,
+            tags=tags_list,
+            fetched_from_url=fetched_from_url,
         )
 
         st = self.load_state()
         clip_st = st.setdefault("clip", {"total_clips": 0, "last_clip_at": None, "last_title": ""})
         clip_st["total_clips"] = int(clip_st.get("total_clips", 0)) + 1
         clip_st["last_clip_at"] = datetime.datetime.now().isoformat(timespec="seconds")
-        clip_st["last_title"] = clean_title[:80]
+        clip_st["last_title"] = safe_title[:80]
         self._save_state(st)
 
         return {
             "ok": True,
-            "queued_id": item_id,
-            "title": clean_title,
+            "quarantined": True,
+            "quarantine_id": q_item["id"],
+            "queued_id": q_item["id"],
+            "title": safe_title,
             "fetched_from_url": fetched_from_url,
-            "chars": len(clean_text),
+            "chars": len(safe_text),
+            "risk_level": q_item["risk_level"],
+            "risk_flags": q_item["risk_flags"],
         }
