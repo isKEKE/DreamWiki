@@ -47,8 +47,9 @@
   - **Dream 夜间自动新陈代谢**：合并阶段自动检索高相似冲突旧卡生成 `supersedes` / 演进记录；当本人对话产生实质性正文更新（或显式实测证据）时自动刷新 `verified_at`，而格式微调与纯外部来源绝不误洗白时间戳。
   - **分级 Quarantine 隔离护栏**：外部剪藏（`T1`）与 `wiki/profile/*` 始终进入 `/data/index/quarantine/` 并附启发式注入风险标记；`index.md` 采用四重门禁分级放行——纯增量追加且无删卡行、改动占比 ≤ `INDEX_AUTO_PASS_MAX_CHANGE_RATIO`（默认 `0.20`）且零注入风险时自动落盘（长期不开星图 L0 底图也不会冻结），删卡/大改/高风险仍强制拦截进隔离审阅。
   - **可选快捷复核与时龄审计**：保留 `POST /cards/{slug}/verify` 作为低干扰可选捷径；`GET /audit/stale` 列出带实时 `freshness_factor` 的陈旧易变卡。
-- **纯 CPU ~10–20 ms 双语混合 + 增量向量 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5、按卡片 `sha256` 指纹增量缓存的段落级 ONNX 向量（单卡写入仅重算变更卡片，较全量重建提速 >20x；`POST /reindex?full=true` 支持强制全量重建）、平滑时效加权与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），无需图数据库或 GPU。
-- **暗色光学玻璃交互式知识星图 UI（v3.0）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、客观的陈旧 `V2` 观测时龄环与衰减标尺（`freshness_factor`）、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）以及左下角 `◷ 外部时龄观测` 快捷过滤。
+- **纯 CPU ~10–20 ms 双语混合 + 增量向量 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5（含小语料负 IDF 防反转的有符号 BM25 归一化、`eligible_slugs` 预过滤与跨 FTS5/PPR 的项目级 `episodes/` 作用域隔离）、按卡片 `sha256` 指纹增量缓存的段落级 ONNX 向量（单卡写入仅重算变更卡片，较全量重建提速 >20x；`POST /reindex?full=true` 支持强制全量重建）、平滑时效加权与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），无需图数据库或 GPU。
+- **因果能力回归验证台与独立四层反向审计（v3.1）**：在 [`eval/`](eval/) 提供零新增第三方依赖的独立验证风洞（`python -m eval.cli run | replay | diff | audit`），支持物理隔离空脑沙盒（零 Git 远端、绝不碰个人记忆仓与宿主机配置）、虚拟时钟（`as_of_date`）跨月时间压缩、7 套全公开虚构角色 L2 正/负向剧本、正交 `EngineProfile` × `ModelProfile` 多家族消融、零 Dream 调用的 `Frozen Brain Replay`、内容寻址脱敏因果证据包（`E1`–`E6`）以及无状态四层反向审计器（`VERIFIED` / `CONTESTED` / `INVALID`）。
+- **暗色光学玻璃交互式知识星图 UI（v3.1）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、客观的陈旧 `V2` 观测时龄环与衰减标尺（`freshness_factor`）、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）以及左下角 `◷ 外部时龄观测` 快捷过滤。
 - **工程与安全加固**：统一 Git `RLock` 互斥锁消除 `.git/index.lock` 并发冲突；可选 `MEMORY_API_TOKEN` Bearer 鉴权中间件（留空保持私网免鉴权直连，非空时保护写接口、`/dream/*`、`/connectors/*`、`/quarantine/*`、`/reindex` 与 `/mcp`，`GET /health` 保持可探活）；`/connectors/clip` SSRF 防护（仅允许 `http/https`、含重定向复检拦截内网/回环/链路本地/CGNAT IP、响应体硬上限 2MB）；跨目录同名 slug 冲突保护（409）；`ARCHIVE_RAW_TO_GIT` 原始对话入库开关。
 - **Push + Pull 双通道接入**：
   - **Push 隐式通道（Hooks / Extension）**：会话启动注入精炼的 L0 认知底图；提问前经静音门控与分数阈值过滤后静默注入带认知降级提示的软线索；回合结束异步脱敏采集入队。

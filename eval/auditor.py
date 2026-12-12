@@ -1746,6 +1746,27 @@ def audit_run(
                 )
             )
 
+    # Frozen Brain Replay invariant: replay mode must contain zero E2_DREAM events
+    if run_mode == "replay":
+        for ev in events:
+            if ev.get("event_type") == "E2_DREAM":
+                eid = str(ev.get("event_id") or "")
+                sid = str(ev.get("scenario_id") or "default")
+                findings.append(
+                    AuditFinding(
+                        layer=LAYER_ISOLATION_CLOCK,
+                        severity="invalid",
+                        code="REPLAY_CONTAINS_DREAM",
+                        message=(
+                            f"Replay run contains forbidden E2_DREAM event '{eid}' in scenario '{sid}'; "
+                            "Frozen Brain Replay must execute only E4-E6 with zero Dream calls."
+                        ),
+                        event_id=eid or None,
+                        scenario_id=sid,
+                        details={"mode": run_mode, "event_type": "E2_DREAM"},
+                    )
+                )
+
     # Virtual clock integrity check (E2_DREAM and E4_RECALL)
     clock_events: List[Dict[str, Any]] = []
     events_by_scenario: Dict[str, List[Dict[str, Any]]] = {}

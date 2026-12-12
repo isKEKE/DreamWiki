@@ -137,7 +137,7 @@ Wait ~10–30 seconds on the very first run while `paraphrase-multilingual-MiniL
 ```bash
 # If MEMORY_API_TOKEN is set, add: -H "Authorization: Bearer <YOUR_TOKEN>" to protected routes below
 
-# 1. Check health and confirm version == "3.0.0" and embed_status == "ready" (always open)
+# 1. Check health and confirm version == "3.1.0" and embed_status == "ready" (always open)
 curl -s http://<SERVER_LAN_IP>:8788/health | python3 -m json.tool
 
 # 2. Verify hybrid + PPR recall latency, freshness_factor, and JIT hints
@@ -157,7 +157,7 @@ curl -s -X POST http://<SERVER_LAN_IP>:8788/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m json.tool
 ```
 
-Open `http://<SERVER_LAN_IP>:8788/` (or your HTTPS reverse-proxy URL) in a browser to inspect the **DreamWiki v3.0 Constellation UI**.
+Open `http://<SERVER_LAN_IP>:8788/` (or your HTTPS reverse-proxy URL) in a browser to inspect the **DreamWiki v3.1 Constellation UI**.
 
 ---
 

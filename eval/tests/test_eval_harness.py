@@ -421,6 +421,44 @@ def test_reverse_auditor_and_redaction_verified_and_four_tampers(tmp_path: Path)
     assert a5["verdict"] in ("CONTESTED", "INVALID")
     assert any(f["code"] == "VERDICT_EVIDENCE_CONTRADICTION" for f in a5["findings"])
 
+    # Tamper 6: Replay bundle containing a synthetic E2_DREAM event -> INVALID (REPLAY_CONTAINS_DREAM)
+    replay_out = runner.replay(
+        source_run_dir=clean_dir,
+        engine_profile="v3_full",
+        model_profile="offline_mock",
+        run_id="clean-replay-v3",
+    )
+    replay_clean_dir = Path(replay_out["run_dir"])
+    a_replay_clean = audit_run(replay_clean_dir, write_files=False)
+    assert a_replay_clean["verdict"] == "VERIFIED", f"Clean replay failed audit: {a_replay_clean['findings']}"
+
+    t6_dir = tmp_path / "tamper-6-replay-dream"
+    shutil.copytree(replay_clean_dir, t6_dir)
+    tr6 = t6_dir / "trace.jsonl"
+    raw_lines6 = [ln for ln in tr6.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    last_ev6 = json.loads(raw_lines6[-1])
+    next_seq6 = int(str(last_ev6["event_id"]).split("-")[1]) + 1
+    synth_dream = {
+        "event_id": f"ev-{next_seq6:04d}",
+        "event_type": "E2_DREAM",
+        "scenario_id": last_ev6["scenario_id"],
+        "step_id": "tamper_dream",
+        "virtual_date": last_ev6["virtual_date"],
+        "parent_ids": [last_ev6["event_id"]],
+        "payload": {
+            "as_of_date": last_ev6["virtual_date"],
+            "status": "ok",
+            "written_cards": [],
+        },
+        "blob_refs": {},
+    }
+    raw_lines6.append(json.dumps(synth_dream, ensure_ascii=False))
+    tr6.write_text("\n".join(raw_lines6) + "\n", encoding="utf-8")
+    aggregate_run_report(t6_dir)
+    a6 = audit_run(t6_dir, write_files=False)
+    assert a6["verdict"] == "INVALID"
+    assert any(f["code"] == "REPLAY_CONTAINS_DREAM" for f in a6["findings"])
+
 
 def test_cli_end_to_end_run_replay_diff_audit(tmp_path: Path) -> None:
     """V5 (R7): End-to-end CLI entrypoint verification (run, replay, diff, audit exit codes)."""
@@ -618,9 +656,9 @@ def test_superseded_card_and_global_episode_cannot_crush_active_fts_normalizatio
         "valid_from: '2026-02-01'\n"
         "superseded_by: null\n"
         "tags: [episode, dream]\n"
-        "related: []\n"
+        'related: ["[[tiny-notes-db-sqlite]]"]\n'
         "---\n\n"
-        "Global daily episode mentioning aurora-search background indexing and nebula-api database app.\n",
+        "Global daily episode mentioning aurora-search background indexing and [[tiny-notes-db-sqlite]] vs nebula-api database app.\n",
         encoding="utf-8",
     )
     sandbox.seed_card(
@@ -654,6 +692,7 @@ def test_superseded_card_and_global_episode_cannot_crush_active_fts_normalizatio
         "What database engine does the tiny-notes local desktop app use?",
         as_of_date=datetime.date(2026, 2, 10),
         scope_filter="project:tiny-notes",
+        use_ppr=True,
         force=True,
     )
     recalled_slugs2 = [it["slug"] for it in rec2["items"]]

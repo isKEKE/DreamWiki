@@ -27,7 +27,7 @@ flowchart TB
         GW["HTTPS Reverse Proxy + Private DNS / Tailscale<br/>Private LAN/Tailnet Zero-Friction or Optional Bearer Auth"]
     end
 
-    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v3.0)"]
+    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v3.1)"]
         direction TB
         HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (Constellation UI) · /health · /l0-index · /recall · /ingest<br/>/cards · /graph · /quarantine/* · /audit/stale · /connectors/* · /mcp"]
         RET["Hybrid + PPR Recall Engine (indexer.py)<br/>Bilingual FTS5 + sha256 Incremental ONNX<br/>7-Predicate numpy PPR + Smooth volatile Decay & JIT Hints"]
@@ -133,8 +133,10 @@ Running on a modest 4-core CPU without a GPU requires careful algorithmic choice
      - An exact chitchat/acknowledgement phrase (`ok`, `thanks`, `continue`, or short CJK equivalents);
      - A single-line shell command (`git ...`, `docker ...`, `ssh ...`, etc.);
      - A multi-line error stack trace.
-2. **Bilingual FTS5 Keyword Search**
-   - `tokenize_bilingual()` emits lowercase ASCII tokens (plus hyphen sub-tokens) **and** CJK 2-grams + 3-grams, weighted across `title` (4.0), `tags` (2.5), and `body` (1.0), with tiny-corpus BM25 fallback normalization so even 1–2 card repos score cleanly.
+2. **Bilingual FTS5 Keyword Search (Signed BM25 & Pre-Filter Scoping)**
+   - `tokenize_bilingual()` emits lowercase ASCII tokens (plus hyphen sub-tokens) **and** CJK 2-grams + 3-grams, weighted across `title` (4.0), `tags` (2.5), and `body` (1.0).
+   - Candidate eligibility (`eligible_slugs`) is computed **before** FTS5 normalization: archived/superseded cards (when `filter_superseded=True`) are excluded up front, and under `scope_filter` L2 `episodes/` require an exact `scope` match while L1 `wiki/` cards match `{scope_filter, "global"}`.
+   - `_normalize_fts_rows()` normalizes signed relevance (`-bm25()`) separately for L1 `wiki/` and L2 `episodes/` so negative FTS5 IDF on small/dense corpora (`df > N/2`) never causes sign inversion and retired/global-episode hits cannot crush active card scores.
 3. **Incremental `sha256`-Cached Section-Chunked ONNX Embeddings**
    - Model: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384-dim, ~220 MB, via `fastembed` / ONNX Runtime CPU).
    - Each card is split at `## ` H2 headings (plus a title+tags+snippet lead chunk) and max-pooled so multi-topic cards preserve sharp sub-topic recall.
@@ -147,7 +149,7 @@ Running on a modest 4-core CPU without a GPU requires careful algorithmic choice
      - Keyword only: $0.55 f_s$
    - Typed `relations:` edges (`depends_on`, `implements`, `governs`, `evolves_from`, `supersedes`, `inspires`, `relates_to`) plus legacy `[[wikilinks]]` build a weighted directed graph in pure `numpy`.
    - Top seed cards diffuse activation across 2+ hops via Personalized PageRank (~0.3–1.3 ms CPU), surfacing structurally linked concepts without needing an external graph database.
-   - Cards marked `status: abandoned` or with a non-null `superseded_by` are excluded by default unless `include_archived=true`.
+   - Both direct scoring and PPR expansion enforce the same precomputed `eligible_slugs` filter (`status != abandoned`, `superseded_by` excluded unless `include_archived=true`, and strict `episodes/` scoping under `scope_filter`).
 5. **Smooth `volatile` Time-Decay & JIT Epistemic Hints (v3.0)**
    - Every card resolves `(trust, volatility, verified_at, age_days, is_stale, freshness_factor)` via `compute_epistemic_state()` (with 100% backward-compatible defaults for legacy cards).
    - **Freshness factor**:
@@ -245,7 +247,7 @@ relations:
 
 ### REST Endpoints
 - `GET /` — Self-contained zero-CDN **60fps Dark Optical-Glass Knowledge Constellation UI** (`UI_LOCALE=en|zh-CN`, live PPR photon-pulse visualizer, `V2` observation-age rings & `freshness_factor` gauges, `T1` hollow rings, conditional Quarantine review modal, and slide-over Markdown/2-hop inspector).
-- `GET /health` — JSON health check (`version: "3.0.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `index_auto_pass_max_ratio`, `auth_enabled`, `embed_status`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
+- `GET /health` — JSON health check (`version: "3.1.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `index_auto_pass_max_ratio`, `auth_enabled`, `embed_status`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
 - `GET /l0-index` — Cached `index.md` text (auto-reloads on file mtime change).
 - `POST /recall` — Hybrid + PPR + smooth `volatile` decay recall with Quiet Gate, `freshness_factor`, and JIT `formatted_hint`.
 - `POST /ingest` — Redacted, 30s-deduplicated enqueue into `inbox/pending/` (`202 Accepted`).

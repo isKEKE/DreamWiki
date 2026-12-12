@@ -64,7 +64,7 @@ To avoid brittle runtime monkeypatching while preserving 100% backwards compatib
 Every run allocates a fresh directory under `eval/runs/<run_id>/` via `IsolatedSandbox` and `init_clean_wiki_repo`:
 
 - **Clean `SCHEMA.md`-Only Brain**: Copies only `SCHEMA.md` and creates an empty skeleton (`wiki/{profile,ideas,concepts,projects,decisions}`, `episodes/`, starter `index.md`, and empty `log.md`). Zero template example cards are seeded.
-- **Zero Git Remotes**: Initializes a local-only Git repository (`sandbox_wiki/`) with `core.quotepath=false`, `core.autocrlf=false`, and zero configured remotes. Every seed and Dream mutation produces an immutable local commit via a local-only `git_sync_fn`.
+- **Zero Git Remotes**: Initializes a local-only Git repository (`sandboxes/<scenario_id>/sandbox_wiki/` per scenario in `EvalRunner`, or `sandbox_wiki/` when invoking `IsolatedSandbox` directly) with `core.quotepath=false`, `core.autocrlf=false`, and zero configured remotes. Every seed and Dream mutation produces an immutable local commit via a local-only `git_sync_fn`.
 - **Auditable Isolation Proof**: Writes a structured `isolation_proof` block into `manifest.json` (`inside_run_dir`, `has_zero_remotes`, `initial_wiki_card_count: 0`, `uses_host_memory_repo: false`, `uses_host_gemini_config: false`).
 - **Dual Embedding Modes**: Runs fast offline regression tests with `DeterministicEmbedder` (zero model download, sub-10s full-suite runs) or switches to real multilingual ONNX embeddings (`paraphrase-multilingual-MiniLM-L12-v2`) for live experiments.
 
@@ -146,15 +146,19 @@ Every run emits a self-contained, immutable directory under `eval/runs/<run_id>/
 
 ```text
 eval/runs/<run_id>/
-├── manifest.json          # Code HEAD & dirty_diff_hash, EngineProfile, safe ModelProfile, dataset SHA-256s, isolation_proof
-├── trace.jsonl            # Append-only E1-E6 causal DAG (monotonic ev-0001.. IDs, validated parent_ids, blob_refs)
+├── manifest.json                 # Code HEAD & dirty_diff_hash, EngineProfile, safe ModelProfile, dataset SHA-256s, isolation_proof
+├── trace.jsonl                   # Append-only E1-E6 causal DAG (monotonic ev-0001.. IDs, validated parent_ids, blob_refs)
 ├── blobs/
-│   └── <sha256>.json      # Content-addressed, credential-stripped & redact_text()-sanitized payloads
-├── sandbox_wiki/          # Local-only Git repo (zero remotes) with one commit per seed/Dream mutation
-├── _runtime/              # Sandbox-scoped inbox, SQLite FTS5/vector cache, and Quarantine queue
-├── report.json            # Purely deterministic aggregation (zero floating numbers; every metric binds event_ids)
-└── report.md              # Structured human- & agent-readable Markdown summary rendered from report.json
+│   └── <sha256>.json             # Content-addressed, credential-stripped & redact_text()-sanitized payloads
+├── sandboxes/
+│   └── <scenario_id>/
+│       ├── sandbox_wiki/         # Local-only Git repo (zero remotes) with one commit per seed/Dream mutation
+│       └── _runtime/             # Sandbox-scoped inbox, SQLite FTS5/vector cache, and Quarantine queue
+├── report.json                   # Purely deterministic aggregation (zero floating numbers; every metric binds event_ids)
+└── report.md                     # Structured human- & agent-readable Markdown summary rendered from report.json
 ```
+
+> Direct `IsolatedSandbox` invocations place `sandbox_wiki/` and `_runtime/` directly under the sandbox root; `eval/auditor.py` supports both layouts transparently.
 
 ### 4.1 E1–E6 Causal Event DAG (`trace.jsonl`)
 
@@ -203,7 +207,7 @@ To audit an existing run with zero prior session context:
 
 1. Run the independent auditor CLI against the evidence directory (`python -m eval.cli audit ...`).
 2. Inspect the emitted `L1_ACCOUNTING` .. `L4_VERDICT` summary and any `AuditFinding` event coordinates.
-3. For any flagged or sampled `probe_id`, jump straight to its `repo_commit_sha` inside `eval/runs/<run_id>/sandbox_wiki/` (`git show <sha>`) and open the referenced `blobs/<sha256>.json` payload to verify the exact prompt, raw model response, recall hint, and card diff.
+3. For any flagged or sampled `probe_id`, jump straight to its `repo_commit_sha` inside `eval/runs/<run_id>/sandboxes/<scenario_id>/sandbox_wiki/` (`git show <sha>`) and open the referenced `blobs/<sha256>.json` payload to verify the exact prompt, raw model response, recall hint, and card diff.
 
 ---
 

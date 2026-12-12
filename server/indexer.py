@@ -1083,16 +1083,10 @@ class MemoryIndex:
 
                 if max_nonseed > 0:
                     for s, val in sorted(ppr_raw.items(), key=lambda x: x[1], reverse=True):
-                        if s in seed_set:
+                        if s in seed_set or s not in eligible_slugs:
                             continue
                         doc = self.docs.get(s)
                         if not doc:
-                            continue
-                        if not include_archived and (
-                            doc["status"] == "abandoned" or (filter_superseded and doc["superseded_by"])
-                        ):
-                            continue
-                        if scope_filter and doc["scope"] != scope_filter and doc["scope"] != "global":
                             continue
 
                         rel_heat = val / max_nonseed

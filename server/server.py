@@ -37,7 +37,7 @@ from indexer import (
 )
 from quarantine import QuarantineStore, get_index_auto_pass_max_ratio
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))

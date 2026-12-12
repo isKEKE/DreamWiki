@@ -180,14 +180,14 @@ def test_decay_and_jit_smooth_curve_and_vacation_safety(v30_env):
     assert old_node["freshness_factor"] == old_item["freshness_factor"]
 
     h = client.get("/health").json()
-    assert h["version"] == "3.0.0"
+    assert h["version"] == "3.1.0"
     assert h["volatile_half_life_days"] == 90.0
     assert h["volatile_decay_floor"] == 0.75
     assert h["index_auto_pass_max_ratio"] == 0.20
 
-    # UI root renders v3.0 and freshness_factor handling
+    # UI root renders v3.1 and freshness_factor handling
     ui_html = client.get("/").text
-    assert "v3.0" in ui_html
+    assert "v3.1" in ui_html
     assert "freshness_factor" in ui_html
 
 

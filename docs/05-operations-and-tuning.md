@@ -1,6 +1,6 @@
 # 05 · Operations, Tuning & Production Lessons
 
-This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v3.0, plus day-to-day operational playbooks.
+This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v3.1, plus day-to-day operational playbooks.
 
 ---
 
@@ -46,6 +46,12 @@ This document captures real engineering lessons learned while building, hardenin
   - Let Dream retrieve high-similarity conflict candidates (`supersedes`) and automatically refresh `verified_at` on substantive first-party updates (never on cosmetic edits or external sources).
   - Route `index.md` through a **4-gate tiered evaluator** (`evaluate_index_change`) so purely additive, bounded (`<= 20%`), injection-free updates auto-pass while deletions, large rewrites, `wiki/profile/*`, and external `T1` clips stay quarantined.
 
+### Lesson 10: Signed BM25 Normalization & Pre-Filter Scoping (Uncovered by Live Causal Eval)
+- **Symptom**: Running multi-model live capability regressions under [`eval/`](../eval/) exposed two subtle SQLite FTS5 ranking bugs that standard unit tests missed:
+  1. On small/dense corpora where a query term appears in more than half the documents (`df > N/2`), SQLite FTS5's IDF becomes negative and `bm25()` turns positive; taking `abs(bm25())` inverted the worst matches above exact hits.
+  2. Normalizing raw BM25 scores *before* filtering out `superseded_by` cards and `scope: global` L2 `episodes/` let retired cards or daily logs steal `max_rel` and crush active L1 cards below `min_score` (and a global episode wikilinking a project card could still leak back via 1-hop PPR).
+- **Fix (v3.1)**: `MemoryIndex.recall()` now computes `eligible_slugs` up front (excluding archived/superseded cards and requiring exact `scope` match for `category == "episodes"` under `scope_filter`), reuses `eligible_slugs` inside both `_fts_search_locked()` and the PPR expansion loop, and normalizes signed `-bm25()` relevance separately for L1 `wiki/` and L2 `episodes/`. Both invariants are locked by regression tests in `eval/tests/test_eval_harness.py` and verifiable via `python -m eval.cli`.
+
 ---
 
 ## 2. Day-to-Day Operations
@@ -64,7 +70,7 @@ Every dream cycle commits to your private `personal-memory` Git repo:
 ```bash
 # If MEMORY_API_TOKEN is configured, append: -H "Authorization: Bearer <TOKEN>"
 
-# Service health, version (3.0.0), card count, pending queue/quarantine, and self-healing params
+# Service health, version (3.1.0), card count, pending queue/quarantine, and self-healing params
 curl -s https://memory.example.com/health
 
 # Inspect aged volatile cards (> VOLATILE_STALE_DAYS) with live freshness_factor

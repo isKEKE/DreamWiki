@@ -4,7 +4,7 @@ Once the DreamWiki (Personal Memory Hub) server is deployed (see [03 · Server D
 
 ## Prerequisites
 
-- **Server Ready**: A running DreamWiki v3.0 instance reachable over your private LAN or Tailscale/WireGuard tailnet (`curl -fsS https://memory.example.com/health` or `http://<SERVER_IP>:8788/health` returns `"status": "ok"` and `"embed_status": "ready"`).
+- **Server Ready**: A running DreamWiki v3.1 instance reachable over your private LAN or Tailscale/WireGuard tailnet (`curl -fsS https://memory.example.com/health` or `http://<SERVER_IP>:8788/health` returns `"status": "ok"` and `"embed_status": "ready"`).
 - **Python 3.10+** (standard library only — zero `pip install` needed on the client).
 - One or more supported harnesses installed:
   - **Antigravity (AGY)**
@@ -94,7 +94,7 @@ If you prefer full manual control:
    - Relevant cards surface as soft hints before generation (with 7-predicate PPR multi-hop associations);
    - The assistant naturally connects the new topic to your prior concepts.
 3. **Inspect the Constellation UI**:
-   Open `https://memory.example.com/` in a desktop browser and verify the **DreamWiki v3.0** knowledge constellation loads with your nodes, typed edges, and observation-age indicators.
+   Open `https://memory.example.com/` in a desktop browser and verify the **DreamWiki v3.1** knowledge constellation loads with your nodes, typed edges, and observation-age indicators.
 4. **Optional — Local Obsidian Editing**:
    Clone your private `personal-memory` repo on the new machine and open it as an Obsidian vault. Whenever you edit notes manually and `git push`, call `POST https://memory.example.com/reindex?pull=true` (recomputes embeddings incrementally only for changed cards; append `&full=true` if you ever want a full-corpus rebuild).
 
