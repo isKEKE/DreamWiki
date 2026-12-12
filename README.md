@@ -9,6 +9,7 @@
 [![MCP: Streamable HTTP](https://img.shields.io/badge/MCP-Streamable%20HTTP-059669.svg)](#mcp-tools)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20CPU--Only-6366F1.svg)](#architecture)
 [![Storage: Git + Markdown](https://img.shields.io/badge/Source%20of%20Truth-Git%20%2B%20Markdown-111827.svg)](#architecture)
+[![Ko-fi: Fuel the Eval Harness](https://img.shields.io/badge/Ko--fi-Fuel%20the%20Eval%20Harness-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/keke9527)
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -247,6 +248,20 @@ All in-depth engineering specifications and runbooks live in [`docs/`](docs/):
 - **Tiered Quarantine & Prompt-Injection Defense**: External clips (`T1`), `wiki/profile/*` edits, and destructive/large/risky `index.md` diffs stage into Quarantine with heuristic injection detection rather than mutating canonical files silently, while purely additive safe `index.md` updates pass the 4-gate check automatically.
 - **Raw Archive Privacy Trade-Off (`ARCHIVE_RAW_TO_GIT`)**: Defaults to `true` so redacted raw transcripts are versioned in `raw/YYYY-MM/` for full provenance. Set `ARCHIVE_RAW_TO_GIT=false` if you want only distilled wiki cards committed to Git (raw batches still archive locally under `/data/inbox/archive/`).
 - **Least-Privilege Git Access & Redaction**: Use a repository-scoped SSH Deploy Key; `/ingest`, `/cards`, `/connectors/clip`, and the Dream Worker strip API keys, Bearer tokens, passwords, and private key blocks before writing to disk.
+
+---
+
+## ☕ Fuel the Eval Wind Tunnel (Sponsor)
+
+DreamWiki runs locally for **$0/month** — no cloud lock-in, no SaaS tax, no subscription traps.
+
+**The catch:** toy 100k-token chat benchmarks are way too polite. Real coding agents burn **millions to tens of millions of tokens** of messy diffs, stack traces, and half-baked ideas — and torture-testing a memory engine at that scale across frontier LLM families burns real API credits fast (even our smaller 30-question audited matrix cost `$6.0042`, and my wallet flinched).
+
+If DreamWiki saved you time, sparked an idea, or you just want to watch frontier models sweat through harder, noisier benchmarks, consider tossing a few API tokens into the wind tunnel:
+
+- **Current Community Goal ($50):** Unlock our next open benchmark — a **10M+ token high-noise coding-agent stress corpus + LongMemEval-M (~1.5M tok/case)** — to hunt down real consolidation drift and retrieval edge cases, with every 4-layer reverse-audited report published openly under [`eval/baselines/`](eval/baselines/).
+
+👉 **[Sponsor API Tokens on Ko-fi](https://ko-fi.com/keke9527)** *(100% goes to API credits & caffeine; zero corporate overhead.)*
 
 ---
 

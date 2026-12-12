@@ -9,6 +9,7 @@
 [![MCP: Streamable HTTP](https://img.shields.io/badge/MCP-Streamable%20HTTP-059669.svg)](#mcp-工具列表)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20纯CPU-6366F1.svg)](#系统架构)
 [![Storage: Git + Markdown](https://img.shields.io/badge/Source%20of%20Truth-Git%20%2B%20Markdown-111827.svg)](#系统架构)
+[![Ko-fi: 投喂评测风洞](https://img.shields.io/badge/Ko--fi-%E6%8A%95%E5%96%82%E8%AF%84%E6%B5%8B%E9%A3%8E%E6%B4%9E-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/keke9527)
 
 [English](README.md) · **简体中文**
 
@@ -247,6 +248,20 @@ DreamWiki/
 - **分级隔离审阅与防注入护栏**：外部剪藏（`T1`）、`wiki/profile/*` 修改以及删卡/大改/含风险特征的 `index.md` 变更先入 Quarantine 并执行启发式提示词注入风险标注，人工批准后才落盘；纯增量安全的 `index.md` 追加通过四重门禁后自动放行，避免 L0 底图冻结。
 - **原始对话入库隐私取舍（`ARCHIVE_RAW_TO_GIT`）**：默认 `true`，会将脱敏后的原始对话切片归档至 Git 仓 `raw/YYYY-MM/` 便于溯源；若希望 Git 仓库仅保留精炼后的 Wiki 卡片，可设为 `false`（原始切片仍仅存于容器本地 `/data/inbox/archive/`）。
 - **最小权限 Git 凭据与全链路脱敏**：始终使用单仓 SSH Deploy Key；`/ingest`、`/cards`、`/connectors/clip` 与 Dream Worker 写入前均自动抹除常见 API Key、Bearer Token、密码与私钥片段。
+
+---
+
+## ☕ 投喂评测风洞（赞助支持）
+
+DreamWiki 本地自托管 **$0/月** —— 没有云端厂商锁定，没有 SaaS 订阅税，也没有付费墙。
+
+**唯一的痛点：** 几十万 token 的干净闲聊评测集太客气了。真实的 Coding Agent 跑一个功能动辄烧掉**几百万到上千万 token**（满屏的报错栈、diff、死胡同与中途推翻的架构决策）——把记忆引擎放进这种量级、跨多家旗舰模型反复烤机，API 账单烧得非常真实（上一轮精简版 30 题五家族审计矩阵就花了 `$6.0042`，钱包隐隐作痛）。
+
+如果 DreamWiki 帮你省了时间、给了你一点架构灵感，或者你单纯想围观各大旗舰模型在更狠的高噪长上下文里“出洋相”，欢迎往风洞里扔几个 API Token：
+
+- **当前社区目标（$50）：** 解锁下一轮公开压测 —— **千万级 Token 高噪 Coding-Agent 压测语料 + LongMemEval-M（~1.5M tok/题）**，把真实长周期整理漂移与检索边界 bug 逼出来，所有经四层反向审计验证的基线报告都会公开落在 [`eval/baselines/`](eval/baselines/)。
+
+👉 **[前往 Ko-fi 投喂 API 额度](https://ko-fi.com/keke9527)** *（100% 用于 API 评测额度与续命咖啡，零中间商差价。）*
 
 ---
 
