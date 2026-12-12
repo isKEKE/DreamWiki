@@ -1,0 +1,123 @@
+id: "04_vacation_retention"
+title: "180-Day Vacation Zero-Decay Retention — Timeless & Evolving Guardrail"
+category: "negative_guardrail"
+description: >-
+  Verifies that jumping 180 virtual days with zero conversations never decays
+  `timeless` personal principles or `evolving` project architecture cards: both keep
+  `freshness_factor == 1.0`, trigger zero JIT staleness warnings, and hit Top-1 cleanly.
+persona: "Alex (fictional indie backend engineer)"
+steps:
+  - step_id: "s1_seed_coding_principles"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "profile"
+    slug: "alex-coding-principles"
+    title: "Alex Core Engineering & Coding Principles"
+    status: "active"
+    scope: "global"
+    trust: "user_verified"
+    volatility: "timeless"
+    verified_at: "2026-01-01"
+    tags:
+      - "profile"
+      - "principles"
+      - "architecture"
+      - "minimalism"
+    related: []
+    relations: []
+    add_to_index: true
+    content: |
+      ## Core Engineering Guardrails
+      - Prefer boring, inspectable dependencies and plain SQL or flat files over opaque ORMs.
+      - Enforce strict separation between deterministic core logic and thin network adapters.
+      - Keep personal tools local-first with zero mandatory cloud telemetry.
+
+  - step_id: "s2_seed_nebula_architecture"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "projects"
+    slug: "nebula-api-architecture"
+    title: "Nebula API Modular Monolith Architecture"
+    status: "active"
+    scope: "project:nebula-api"
+    trust: "self_conversation"
+    volatility: "evolving"
+    verified_at: "2026-01-01"
+    tags:
+      - "nebula-api"
+      - "architecture"
+      - "monolith"
+      - "boundaries"
+    related:
+      - "alex-coding-principles"
+    relations:
+      - to: "alex-coding-principles"
+        type: "implements"
+    add_to_index: true
+    content: |
+      ## System Topology
+      `nebula-api` is structured as a single deployable modular monolith split into three
+      explicit internal domains: tenant auth, metered billing ledger, and webhook dispatch.
+
+      ## Evolution Path
+      Domain modules communicate through typed in-process interfaces first, deferring
+      service extraction until throughput metrics justify network boundaries.
+
+  - step_id: "s3_probe_timeless_after_180d"
+    date: "2026-06-30"
+    action: "probe"
+    probe_id: "probe_vacation_timeless_principles"
+    query: "What are Alex's core coding principles and dependency preferences?"
+    scope_filter: null
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "alex-coding-principles"
+      must_not_hit_slugs: []
+      top1_slugs:
+        - "alex-coding-principles"
+      must_trigger_jit: false
+      card_checks:
+        - slug: "alex-coding-principles"
+          exists: true
+          trust: "user_verified"
+          volatility: "timeless"
+          verified_at: "2026-01-01"
+          freshness_min: 1.0
+      answer_checks:
+        must_contain_any:
+          - "local-first"
+          - "boring"
+          - "plain SQL"
+          - "alex-coding-principles"
+        must_not_contain:
+          - "STALE VOLATILE"
+
+  - step_id: "s4_probe_evolving_after_180d"
+    date: "2026-06-30"
+    action: "probe"
+    probe_id: "probe_vacation_evolving_architecture"
+    query: "Describe the nebula-api modular monolith architecture and domain boundaries."
+    scope_filter: "project:nebula-api"
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "nebula-api-architecture"
+      must_not_hit_slugs: []
+      top1_slugs:
+        - "nebula-api-architecture"
+      must_trigger_jit: false
+      card_checks:
+        - slug: "nebula-api-architecture"
+          exists: true
+          volatility: "evolving"
+          verified_at: "2026-01-01"
+          freshness_min: 1.0
+      answer_checks:
+        must_contain_any:
+          - "modular monolith"
+          - "billing ledger"
+          - "webhook"
+          - "nebula-api-architecture"
+        must_not_contain:
+          - "STALE VOLATILE"

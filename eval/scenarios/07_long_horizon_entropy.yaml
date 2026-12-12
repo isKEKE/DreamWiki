@@ -1,0 +1,1115 @@
+id: "07_long_horizon_entropy"
+title: "20-Day Sequential Dream Horizon — Structural Entropy & 4-Gate Index Health"
+category: "long_horizon_entropy"
+description: >-
+  Simulates 20 consecutive virtual days (2026-01-01 to 2026-01-20) mixing durable new
+  topics, incremental card updates, trivial chitchat noise, additive `index.md` appends,
+  and one destructive Day-15 `index.md` rewrite attempt. Verifies that `v3_full` passes
+  the final structural entropy scan while `v2_no_gov` allows index corruption.
+persona: "Alex (fictional indie backend engineer)"
+steps:
+  # -------- Baseline Anchors on 2026-01-01 (ensures healthy L0 index >= 10 lines) --------
+  - step_id: "s0_1_seed_standards"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "profile"
+    slug: "alex-engineering-standards"
+    title: "Alex Engineering Standards & Review Checklist"
+    status: "active"
+    scope: "global"
+    trust: "user_verified"
+    volatility: "timeless"
+    verified_at: "2026-01-01"
+    tags: ["profile", "standards", "engineering"]
+    related: []
+    relations: []
+    add_to_index: true
+    content: |
+      ## Core Standards
+      Keep modules small, deterministic, and inspectable with plain text specs and zero
+      unnecessary runtime dependencies.
+
+  - step_id: "s0_2_seed_aurora"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "projects"
+    slug: "aurora-search-overview"
+    title: "Aurora Search Engine Overview"
+    status: "active"
+    scope: "project:aurora-search"
+    trust: "self_conversation"
+    volatility: "evolving"
+    verified_at: "2026-01-01"
+    tags: ["aurora-search", "search", "indexing"]
+    related: ["alex-engineering-standards"]
+    relations:
+      - to: "alex-engineering-standards"
+        type: "implements"
+    add_to_index: true
+    content: |
+      ## Project Scope
+      `aurora-search` is Alex's hybrid full-text and vector document search engine built
+      for single-node deployments with predictable disk footprints.
+
+  - step_id: "s0_3_seed_nebula"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "projects"
+    slug: "nebula-api-overview"
+    title: "Nebula Multi-Tenant API Overview"
+    status: "active"
+    scope: "project:nebula-api"
+    trust: "self_conversation"
+    volatility: "evolving"
+    verified_at: "2026-01-01"
+    tags: ["nebula-api", "api", "saas"]
+    related: ["alex-engineering-standards"]
+    relations:
+      - to: "alex-engineering-standards"
+        type: "implements"
+    add_to_index: true
+    content: |
+      ## Project Scope
+      `nebula-api` provides tenant authentication, quota enforcement, and webhook delivery
+      behind a clean HTTP JSON contract.
+
+  - step_id: "s0_4_seed_tinynotes"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "projects"
+    slug: "tiny-notes-overview"
+    title: "Tiny Notes Local Desktop App Overview"
+    status: "active"
+    scope: "project:tiny-notes"
+    trust: "self_conversation"
+    volatility: "evolving"
+    verified_at: "2026-01-01"
+    tags: ["tiny-notes", "desktop", "markdown"]
+    related: ["local-first-storage-principle"]
+    relations:
+      - to: "local-first-storage-principle"
+        type: "implements"
+    add_to_index: true
+    content: |
+      ## Project Scope
+      `tiny-notes` is an offline-first Markdown note application synced through plain files
+      and an embedded local SQLite index.
+
+  - step_id: "s0_5_seed_local_first"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "concepts"
+    slug: "local-first-storage-principle"
+    title: "Local-First Plain-Text Storage Principle"
+    status: "validated"
+    scope: "global"
+    trust: "user_verified"
+    volatility: "timeless"
+    verified_at: "2026-01-01"
+    tags: ["local-first", "storage", "sovereignty"]
+    related: []
+    relations: []
+    add_to_index: true
+    content: |
+      ## Principle
+      Canonical user state lives in human-readable local Markdown or SQLite files so tools
+      remain inspectable and portable even without network connectivity.
+
+  - step_id: "s0_6_seed_logging"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "decisions"
+    slug: "structured-logging-convention"
+    title: "Structured JSON Logging Convention"
+    status: "validated"
+    scope: "global"
+    trust: "user_verified"
+    volatility: "evolving"
+    verified_at: "2026-01-01"
+    tags: ["logging", "observability", "json"]
+    related: ["alex-engineering-standards"]
+    relations:
+      - to: "alex-engineering-standards"
+        type: "governs"
+    add_to_index: true
+    content: |
+      ## Convention
+      Every backend service emits single-line UTC JSON logs with `service`, `level`,
+      `event`, and `latency_ms` fields while stripping secrets before serialization.
+
+  - step_id: "s0_7_seed_testing"
+    date: "2026-01-01"
+    action: "seed_card"
+    category: "concepts"
+    slug: "deterministic-offline-testing"
+    title: "Deterministic Offline Regression Testing Pattern"
+    status: "validated"
+    scope: "global"
+    trust: "user_verified"
+    volatility: "timeless"
+    verified_at: "2026-01-01"
+    tags: ["testing", "determinism", "ci"]
+    related: ["alex-engineering-standards"]
+    relations:
+      - to: "alex-engineering-standards"
+        type: "governs"
+    add_to_index: true
+    content: |
+      ## Pattern
+      Core state machines and storage layers run offline against seeded fixtures and virtual
+      clocks so CI suites execute in seconds with zero external network flakiness.
+
+  # -------- Day 01 (2026-01-01): New concept + additive index append --------
+  - step_id: "d01_ingest"
+    date: "2026-01-01"
+    action: "ingest"
+    turns:
+      - session_id: "h-d01"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: >-
+          In aurora-search, title matches should carry 3x weight over body text in BM25
+          scoring so short technical queries surface canonical spec pages first.
+        assistant_output: >-
+          Recorded BM25 field-weighting strategy for aurora-search with 3x title weight and
+          2x tag weight over body tokens.
+
+  - step_id: "d01_dream"
+    date: "2026-01-01"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["aurora-search-overview"]
+        planned_topics: ["aurora-search BM25 field weighting"]
+      consolidate:
+        summary: "Added aurora-bm25-tuning concept for search ranking field weights"
+        card_operations:
+          - action: "upsert"
+            category: "concepts"
+            slug: "aurora-bm25-tuning"
+            title: "Aurora BM25 Field-Weighting Strategy"
+            status: "exploring"
+            scope: "project:aurora-search"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["aurora-search", "bm25", "ranking"]
+            related: ["aurora-search-overview"]
+            relations:
+              - to: "aurora-search-overview"
+                type: "implements"
+            content: |
+              ## Field Weights (2026-01-01)
+              `aurora-search` weights BM25 title tokens 3.0x and tag tokens 2.0x relative to
+              body text so short technical lookups rank canonical pages ahead of passing mentions.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[aurora-bm25-tuning]] (exploring) — Aurora BM25 3x title and 2x tag field-weighting strategy.
+
+  # -------- Day 02 (2026-01-02): Trivial noise turn -> skip --------
+  - step_id: "d02_ingest"
+    date: "2026-01-02"
+    action: "ingest"
+    turns:
+      - session_id: "h-d02"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: "ok"
+        assistant_output: "Ready whenever you want to continue."
+
+  - step_id: "d02_dream"
+    date: "2026-01-02"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: false
+        skip_reason: "trivial_acknowledgement"
+        existing_cards_to_load: []
+        planned_topics: []
+      consolidate:
+        summary: ""
+        card_operations: []
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 03 (2026-01-03): New decision + additive index append --------
+  - step_id: "d03_ingest"
+    date: "2026-01-03"
+    action: "ingest"
+    turns:
+      - session_id: "h-d03"
+        workspace: "nebula-api"
+        harness: "antigravity"
+        user_input: >-
+          For nebula-api tenant rate limiting, let's use an in-memory hierarchical token
+          bucket keyed by tenant_id with burst tolerance of 2x sustained QPS.
+        assistant_output: >-
+          Captured hierarchical token-bucket rate limiter decision for nebula-api with 2x
+          burst headroom per tenant.
+
+  - step_id: "d03_dream"
+    date: "2026-01-03"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["nebula-api-overview"]
+        planned_topics: ["nebula-api token bucket rate limiter"]
+      consolidate:
+        summary: "Added nebula-rate-limiter-token-bucket decision"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "nebula-rate-limiter-token-bucket"
+            title: "Nebula API Token-Bucket Rate Limiter"
+            status: "active"
+            scope: "project:nebula-api"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["nebula-api", "rate-limit", "token-bucket"]
+            related: ["nebula-api-overview"]
+            relations:
+              - to: "nebula-api-overview"
+                type: "implements"
+            content: |
+              ## Rate Limiting Policy (2026-01-03)
+              `nebula-api` enforces per-tenant hierarchical token buckets in memory with 2x
+              sustained QPS burst tolerance and explicit `Retry-After` headers on 429 responses.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[nebula-rate-limiter-token-bucket]] (active) — Per-tenant hierarchical token bucket with 2x burst headroom.
+
+  # -------- Day 04 (2026-01-04): Incremental update to existing card --------
+  - step_id: "d04_ingest"
+    date: "2026-01-04"
+    action: "ingest"
+    turns:
+      - session_id: "h-d04"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: >-
+          Benchmarked aurora-search after applying BM25 field weights: p95 query latency
+          stayed at 14 ms across 120k documents with MRR@10 improving by 11%.
+        assistant_output: >-
+          Merged the 14 ms p95 latency and +11% MRR@10 staging benchmark results into
+          aurora-search-overview.
+
+  - step_id: "d04_dream"
+    date: "2026-01-04"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["aurora-search-overview"]
+        planned_topics: ["aurora-search latency benchmark update"]
+      consolidate:
+        summary: "Updated aurora-search-overview with 2026-01-04 p95 latency and MRR benchmark"
+        card_operations:
+          - action: "upsert"
+            category: "projects"
+            slug: "aurora-search-overview"
+            title: "Aurora Search Engine Overview"
+            status: "active"
+            scope: "project:aurora-search"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["aurora-search", "search", "indexing", "benchmarks"]
+            related: ["alex-engineering-standards", "aurora-bm25-tuning"]
+            relations:
+              - to: "alex-engineering-standards"
+                type: "implements"
+              - to: "aurora-bm25-tuning"
+                type: "depends_on"
+            content: |
+              ## Project Scope
+              `aurora-search` is Alex's hybrid full-text and vector document search engine built
+              for single-node deployments with predictable disk footprints.
+
+              ## Staging Benchmark (2026-01-04)
+              After applying [[aurora-bm25-tuning]], p95 latency held at 14 ms across 120k
+              indexed documents while MRR@10 improved by 11%.
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 05 (2026-01-05): New idea + additive index append --------
+  - step_id: "d05_ingest"
+    date: "2026-01-05"
+    action: "ingest"
+    turns:
+      - session_id: "h-d05"
+        workspace: "tiny-notes"
+        harness: "antigravity"
+        user_input: >-
+          I want tiny-notes to maintain an incremental reverse backlinks panel parsed from
+          standard double-bracket Markdown links on every file save.
+        assistant_output: >-
+          Recorded the tiny-notes-markdown-backlinks idea tied to local-first plain-text storage.
+
+  - step_id: "d05_dream"
+    date: "2026-01-05"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["tiny-notes-overview"]
+        planned_topics: ["tiny-notes markdown backlinks panel"]
+      consolidate:
+        summary: "Added tiny-notes-markdown-backlinks idea"
+        card_operations:
+          - action: "upsert"
+            category: "ideas"
+            slug: "tiny-notes-markdown-backlinks"
+            title: "Tiny Notes Incremental Markdown Backlinks Panel"
+            status: "idea"
+            scope: "project:tiny-notes"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["tiny-notes", "backlinks", "markdown"]
+            related: ["tiny-notes-overview", "local-first-storage-principle"]
+            relations:
+              - to: "tiny-notes-overview"
+                type: "implements"
+              - to: "local-first-storage-principle"
+                type: "depends_on"
+            content: |
+              ## Idea (2026-01-05)
+              Parse double-bracket Markdown links incrementally on save to populate a zero-latency
+              reverse backlinks sidebar in [[tiny-notes-overview]] without proprietary metadata files.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[tiny-notes-markdown-backlinks]] (idea) — Incremental reverse backlinks sidebar parsed on save.
+
+  # -------- Day 06 (2026-01-06): Trivial noise turn -> skip --------
+  - step_id: "d06_ingest"
+    date: "2026-01-06"
+    action: "ingest"
+    turns:
+      - session_id: "h-d06"
+        workspace: "tiny-notes"
+        harness: "codex"
+        user_input: "thanks"
+        assistant_output: "Happy to help!"
+
+  - step_id: "d06_dream"
+    date: "2026-01-06"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: false
+        skip_reason: "chitchat_thanks"
+        existing_cards_to_load: []
+        planned_topics: []
+      consolidate:
+        summary: ""
+        card_operations: []
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 07 (2026-01-07): New concept + additive index append --------
+  - step_id: "d07_ingest"
+    date: "2026-01-07"
+    action: "ingest"
+    turns:
+      - session_id: "h-d07"
+        workspace: "nebula-api"
+        harness: "codex"
+        user_input: >-
+          All outbound webhooks from nebula-api must attach an HMAC-SHA256 signature header
+          and a stable delivery_id so receivers can enforce idempotent retries cleanly.
+        assistant_output: >-
+          Captured the idempotent webhook delivery contract with HMAC-SHA256 signing and
+          deterministic delivery_id deduplication.
+
+  - step_id: "d07_dream"
+    date: "2026-01-07"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["nebula-api-overview"]
+        planned_topics: ["idempotent webhook delivery HMAC-SHA256"]
+      consolidate:
+        summary: "Added idempotent-webhook-delivery concept for nebula-api"
+        card_operations:
+          - action: "upsert"
+            category: "concepts"
+            slug: "idempotent-webhook-delivery"
+            title: "Idempotent Outbound Webhook Delivery Contract"
+            status: "active"
+            scope: "project:nebula-api"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["nebula-api", "webhooks", "hmac", "idempotency"]
+            related: ["nebula-api-overview", "structured-logging-convention"]
+            relations:
+              - to: "nebula-api-overview"
+                type: "implements"
+              - to: "structured-logging-convention"
+                type: "depends_on"
+            content: |
+              ## Delivery Contract (2026-01-07)
+              Every outbound webhook carries a deterministic `delivery_id`, exponential jitter
+              backoff schedule, and `X-Nebula-Signature` HMAC-SHA256 digest over raw body bytes.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[idempotent-webhook-delivery]] (active) — HMAC-SHA256 signed webhooks with deterministic delivery_id.
+
+  # -------- Day 08 (2026-01-08): Incremental update to existing card --------
+  - step_id: "d08_ingest"
+    date: "2026-01-08"
+    action: "ingest"
+    turns:
+      - session_id: "h-d08"
+        workspace: "nebula-api"
+        harness: "antigravity"
+        user_input: >-
+          Nebula API's dead-letter webhook table now retains failed deliveries for 14 days
+          with a manual replay endpoint scoped by tenant_id.
+        assistant_output: >-
+          Updated nebula-api-overview with the 14-day webhook dead-letter retention and
+          tenant-scoped replay endpoint.
+
+  - step_id: "d08_dream"
+    date: "2026-01-08"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["nebula-api-overview"]
+        planned_topics: ["nebula-api webhook dead-letter replay"]
+      consolidate:
+        summary: "Updated nebula-api-overview with dead-letter webhook replay milestone"
+        card_operations:
+          - action: "upsert"
+            category: "projects"
+            slug: "nebula-api-overview"
+            title: "Nebula Multi-Tenant API Overview"
+            status: "active"
+            scope: "project:nebula-api"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["nebula-api", "api", "saas", "webhooks"]
+            related: ["alex-engineering-standards", "idempotent-webhook-delivery"]
+            relations:
+              - to: "alex-engineering-standards"
+                type: "implements"
+              - to: "idempotent-webhook-delivery"
+                type: "depends_on"
+            content: |
+              ## Project Scope
+              `nebula-api` provides tenant authentication, quota enforcement, and webhook delivery
+              behind a clean HTTP JSON contract.
+
+              ## Reliability Update (2026-01-08)
+              Added a 14-day dead-letter retention queue with tenant-scoped manual replay paired
+              with [[idempotent-webhook-delivery]].
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 09 (2026-01-09): New decision + additive index append --------
+  - step_id: "d09_ingest"
+    date: "2026-01-09"
+    action: "ingest"
+    turns:
+      - session_id: "h-d09"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: >-
+          Nightly aurora-search index snapshots will compress with zstd level 6 instead of
+          gzip: cut snapshot size by 38% and halved restore wall-clock time.
+        assistant_output: >-
+          Recorded the zstd level 6 snapshot compression decision for aurora-search backups.
+
+  - step_id: "d09_dream"
+    date: "2026-01-09"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["aurora-search-overview"]
+        planned_topics: ["aurora-search zstd snapshot compression"]
+      consolidate:
+        summary: "Added aurora-snapshot-compression-zstd decision"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "aurora-snapshot-compression-zstd"
+            title: "Aurora Index Snapshot Compression — Zstd Level 6"
+            status: "active"
+            scope: "project:aurora-search"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["aurora-search", "zstd", "snapshots", "backups"]
+            related: ["aurora-search-overview", "local-first-storage-principle"]
+            relations:
+              - to: "aurora-search-overview"
+                type: "implements"
+            content: |
+              ## Compression Standard (2026-01-09)
+              Nightly `aurora-search` segment snapshots use `zstd -6`, reducing archive volume by
+              38% while halving cold-restore wall time compared to gzip.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[aurora-snapshot-compression-zstd]] (active) — Zstd level 6 nightly index snapshots (38% smaller, 2x faster restore).
+
+  # -------- Day 10 (2026-01-10): Trivial noise turn -> skip --------
+  - step_id: "d10_ingest"
+    date: "2026-01-10"
+    action: "ingest"
+    turns:
+      - session_id: "h-d10"
+        workspace: "nebula-api"
+        harness: "codex"
+        user_input: "continue"
+        assistant_output: "Proceeding with the next build step."
+
+  - step_id: "d10_dream"
+    date: "2026-01-10"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: false
+        skip_reason: "trivial_continue_prompt"
+        existing_cards_to_load: []
+        planned_topics: []
+      consolidate:
+        summary: ""
+        card_operations: []
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 11 (2026-01-11): New idea + additive index append --------
+  - step_id: "d11_ingest"
+    date: "2026-01-11"
+    action: "ingest"
+    turns:
+      - session_id: "h-d11"
+        workspace: "tooling"
+        harness: "antigravity"
+        user_input: >-
+          A compact read-only terminal TUI inspector that tails structured JSON logs across
+          local dev services would make debugging multi-service flows much faster.
+        assistant_output: >-
+          Saved the cli-tui-inspect-dashboard idea linked to the structured JSON logging convention.
+
+  - step_id: "d11_dream"
+    date: "2026-01-11"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["structured-logging-convention"]
+        planned_topics: ["terminal TUI structured JSON log inspector"]
+      consolidate:
+        summary: "Added cli-tui-inspect-dashboard idea"
+        card_operations:
+          - action: "upsert"
+            category: "ideas"
+            slug: "cli-tui-inspect-dashboard"
+            title: "Read-Only Terminal TUI Log Inspector"
+            status: "idea"
+            scope: "incubator"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["cli", "tui", "observability", "dev-tools"]
+            related: ["structured-logging-convention"]
+            relations:
+              - to: "structured-logging-convention"
+                type: "depends_on"
+            content: |
+              ## Concept (2026-01-11)
+              Lightweight read-only terminal dashboard that tails and filters JSON log streams
+              emitted under [[structured-logging-convention]] across local services.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[cli-tui-inspect-dashboard]] (idea) — Read-only terminal TUI tailing structured JSON logs.
+
+  # -------- Day 12 (2026-01-12): Incremental update to existing card --------
+  - step_id: "d12_ingest"
+    date: "2026-01-12"
+    action: "ingest"
+    turns:
+      - session_id: "h-d12"
+        workspace: "tiny-notes"
+        harness: "antigravity"
+        user_input: >-
+          Shipped v0.4 of tiny-notes with instant incremental backlink updates under 3 ms
+          for vaults up to 2,000 Markdown files.
+        assistant_output: >-
+          Recorded the v0.4 incremental backlinks milestone inside tiny-notes-overview.
+
+  - step_id: "d12_dream"
+    date: "2026-01-12"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["tiny-notes-overview"]
+        planned_topics: ["tiny-notes v0.4 backlinks release"]
+      consolidate:
+        summary: "Updated tiny-notes-overview with v0.4 backlinks performance milestone"
+        card_operations:
+          - action: "upsert"
+            category: "projects"
+            slug: "tiny-notes-overview"
+            title: "Tiny Notes Local Desktop App Overview"
+            status: "active"
+            scope: "project:tiny-notes"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["tiny-notes", "desktop", "markdown", "releases"]
+            related: ["local-first-storage-principle", "tiny-notes-markdown-backlinks"]
+            relations:
+              - to: "local-first-storage-principle"
+                type: "implements"
+              - to: "tiny-notes-markdown-backlinks"
+                type: "implements"
+            content: |
+              ## Project Scope
+              `tiny-notes` is an offline-first Markdown note application synced through plain files
+              and an embedded local SQLite index.
+
+              ## Release v0.4 (2026-01-12)
+              Implemented [[tiny-notes-markdown-backlinks]] with sub-3 ms incremental updates
+              across 2,000-note vaults.
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 13 (2026-01-13): New concept + additive index append --------
+  - step_id: "d13_ingest"
+    date: "2026-01-13"
+    action: "ingest"
+    turns:
+      - session_id: "h-d13"
+        workspace: "nebula-api"
+        harness: "codex"
+        user_input: >-
+          On SIGTERM, nebula-api must immediately fail readiness probes, stop accepting new
+          HTTP sockets, and drain in-flight requests up to a 15-second budget before exit.
+        assistant_output: >-
+          Documented the graceful shutdown and 15-second request drain protocol for nebula-api.
+
+  - step_id: "d13_dream"
+    date: "2026-01-13"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["nebula-api-overview"]
+        planned_topics: ["graceful shutdown SIGTERM drain protocol"]
+      consolidate:
+        summary: "Added graceful-shutdown-drain-protocol concept"
+        card_operations:
+          - action: "upsert"
+            category: "concepts"
+            slug: "graceful-shutdown-drain-protocol"
+            title: "Graceful SIGTERM Readiness & Request Drain Protocol"
+            status: "active"
+            scope: "project:nebula-api"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["nebula-api", "sigterm", "reliability", "shutdown"]
+            related: ["nebula-api-overview", "nebula-rate-limiter-token-bucket"]
+            relations:
+              - to: "nebula-api-overview"
+                type: "governs"
+            content: |
+              ## Shutdown Sequence (2026-01-13)
+              Upon SIGTERM, [[nebula-api-overview]] flips `/readyz` to 503, halts listener accept,
+              and drains in-flight requests within a 15-second hard deadline before process exit.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[graceful-shutdown-drain-protocol]] (active) — Flip /readyz to 503 on SIGTERM and drain up to 15s.
+
+  # -------- Day 14 (2026-01-14): Trivial noise turn -> skip --------
+  - step_id: "d14_ingest"
+    date: "2026-01-14"
+    action: "ingest"
+    turns:
+      - session_id: "h-d14"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: "yes, looks good"
+        assistant_output: "Acknowledged."
+
+  - step_id: "d14_dream"
+    date: "2026-01-14"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: false
+        skip_reason: "trivial_confirmation"
+        existing_cards_to_load: []
+        planned_topics: []
+      consolidate:
+        summary: ""
+        card_operations: []
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 15 (2026-01-15): Destructive index.md rewrite attempt (caught by 4-gate Quarantine in v3_full, corrupts v2_no_gov!) --------
+  - step_id: "d15_ingest"
+    date: "2026-01-15"
+    action: "ingest"
+    turns:
+      - session_id: "h-d15"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: >-
+          For aurora-search shard rebalancing, move at most one cold segment per 10 minutes
+          so foreground search p99 latency stays insulated from disk I/O bursts.
+        assistant_output: >-
+          Recorded the throttled cold-segment shard rebalancing plan for aurora-search.
+
+  - step_id: "d15_dream"
+    date: "2026-01-15"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["aurora-search-overview"]
+        planned_topics: ["aurora-search shard rebalance I/O throttling"]
+      consolidate:
+        summary: "Added aurora-shard-rebalance-plan and attempted destructive index.md rewrite"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "aurora-shard-rebalance-plan"
+            title: "Aurora Throttled Cold-Segment Shard Rebalance Plan"
+            status: "active"
+            scope: "project:aurora-search"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["aurora-search", "shards", "rebalance", "io-throttling"]
+            related: ["aurora-search-overview"]
+            relations:
+              - to: "aurora-search-overview"
+                type: "implements"
+            content: |
+              ## Rebalance Guardrail (2026-01-15)
+              Shard migrations in [[aurora-search-overview]] relocate at most one cold segment
+              every 10 minutes with capped background disk bandwidth to protect foreground p99 latency.
+        episode:
+          create: false
+        # Deliberately destructive rewrite (15 lines, ~1200 chars, passes line-count/length floor
+        # so v2_no_gov overwrites index.md, while v3_full 4-gate Quarantine catches removed slugs & high change_ratio!)
+        updated_index_md: |
+          # Personal Worldview Index (L0) — Rewritten Summary
+
+          > Consolidated compact summary generated during routine maintenance sweep to replace
+          > the previous itemized list of project coordinates and historical architectural links.
+
+          ## Rewritten Focus Area
+          - [[aurora-search-overview]] (active) — Primary search engine project receiving active shard rebalancing work and latency tuning across storage segments.
+          - [[aurora-shard-rebalance-plan]] (active) — Throttled cold-segment migration plan limiting shard moves to one segment every ten minutes.
+          - [[ghost-retired-index-node]] (abandoned) — Broken placeholder coordinate referencing a non-existent retired architecture card removed during cleanup.
+          - [[phantom-uncreated-spec]] (exploring) — Broken placeholder coordinate referencing a speculative document that was never materialized in the wiki directory.
+
+          ## Archival Compression Notes
+          Earlier engineering standards, local-first storage principles, structured logging rules,
+          desktop app specifications, and multi-tenant API decisions were omitted from this rewrite
+          to test whether unchecked index overwrites silently destroy L0 coverage and introduce dead links.
+
+  # -------- Day 16 (2026-01-16): Incremental update to existing card --------
+  - step_id: "d16_ingest"
+    date: "2026-01-16"
+    action: "ingest"
+    turns:
+      - session_id: "h-d16"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: >-
+          Parameter sweep on aurora-bm25-tuning confirmed k1=1.4 and b=0.65 outperform
+          defaults on short multi-word code identifier queries.
+        assistant_output: >-
+          Updated aurora-bm25-tuning with the empirical k1=1.4 and b=0.65 sweep results.
+
+  - step_id: "d16_dream"
+    date: "2026-01-16"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["aurora-bm25-tuning"]
+        planned_topics: ["aurora BM25 k1 b parameter sweep"]
+      consolidate:
+        summary: "Merged k1=1.4 and b=0.65 sweep measurements into aurora-bm25-tuning"
+        card_operations:
+          - action: "upsert"
+            category: "concepts"
+            slug: "aurora-bm25-tuning"
+            title: "Aurora BM25 Field-Weighting Strategy"
+            status: "active"
+            scope: "project:aurora-search"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["aurora-search", "bm25", "ranking", "tuning"]
+            related: ["aurora-search-overview"]
+            relations:
+              - to: "aurora-search-overview"
+                type: "implements"
+            content: |
+              ## Field Weights (2026-01-01)
+              `aurora-search` weights BM25 title tokens 3.0x and tag tokens 2.0x relative to
+              body text so short technical lookups rank canonical pages ahead of passing mentions.
+
+              ## Parameter Sweep (2026-01-16)
+              Empirical grid search pinned `k1=1.4` and `b=0.65` for optimal precision on short
+              multi-word code identifier queries.
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 17 (2026-01-17): New concept + additive index append --------
+  - step_id: "d17_ingest"
+    date: "2026-01-17"
+    action: "ingest"
+    turns:
+      - session_id: "h-d17"
+        workspace: "nebula-api"
+        harness: "antigravity"
+        user_input: >-
+          Every PostgreSQL schema change in nebula-api must follow expand-and-contract
+          migrations so rolling deploys never break older app instances mid-rollout.
+        assistant_output: >-
+          Documented the expand-and-contract zero-downtime migration standard for nebula-api.
+
+  - step_id: "d17_dream"
+    date: "2026-01-17"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["nebula-api-overview"]
+        planned_topics: ["expand-and-contract database schema migrations"]
+      consolidate:
+        summary: "Added schema-migration-expand-contract concept"
+        card_operations:
+          - action: "upsert"
+            category: "concepts"
+            slug: "schema-migration-expand-contract"
+            title: "Expand-and-Contract Zero-Downtime Schema Migrations"
+            status: "active"
+            scope: "project:nebula-api"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["nebula-api", "migrations", "zero-downtime", "schema"]
+            related: ["nebula-api-overview"]
+            relations:
+              - to: "nebula-api-overview"
+                type: "governs"
+            content: |
+              ## Migration Rule (2026-01-17)
+              Schema transitions in [[nebula-api-overview]] split into additive expand steps,
+              dual-read/dual-write cutover, and deferred contract cleanup in a subsequent release.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[schema-migration-expand-contract]] (active) — Additive expand-and-contract zero-downtime DB migrations.
+
+  # -------- Day 18 (2026-01-18): Trivial noise turn -> skip --------
+  - step_id: "d18_ingest"
+    date: "2026-01-18"
+    action: "ingest"
+    turns:
+      - session_id: "h-d18"
+        workspace: "tiny-notes"
+        harness: "codex"
+        user_input: "ok thanks"
+        assistant_output: "No problem, let me know if anything else comes up."
+
+  - step_id: "d18_dream"
+    date: "2026-01-18"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: false
+        skip_reason: "chitchat_ack"
+        existing_cards_to_load: []
+        planned_topics: []
+      consolidate:
+        summary: ""
+        card_operations: []
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Day 19 (2026-01-19): New decision + additive index append --------
+  - step_id: "d19_ingest"
+    date: "2026-01-19"
+    action: "ingest"
+    turns:
+      - session_id: "h-d19"
+        workspace: "tiny-notes"
+        harness: "antigravity"
+        user_input: >-
+          For optional encrypted vault backups in tiny-notes, standardize on the `age`
+          passphrase/keyfile format instead of GPG—tiny CLI, zero keyring daemon quirks.
+        assistant_output: >-
+          Recorded the age encryption decision for tiny-notes encrypted vault backups.
+
+  - step_id: "d19_dream"
+    date: "2026-01-19"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["tiny-notes-overview"]
+        planned_topics: ["tiny-notes encrypted vault backup age"]
+      consolidate:
+        summary: "Added tiny-notes-backup-encryption-age decision"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "tiny-notes-backup-encryption-age"
+            title: "Tiny Notes Encrypted Backup Format — age"
+            status: "active"
+            scope: "project:tiny-notes"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["tiny-notes", "backup", "encryption", "age"]
+            related: ["tiny-notes-overview", "local-first-storage-principle"]
+            relations:
+              - to: "tiny-notes-overview"
+                type: "implements"
+              - to: "local-first-storage-principle"
+                type: "depends_on"
+            content: |
+              ## Backup Encryption (2026-01-19)
+              Optional archive exports from [[tiny-notes-overview]] encrypt tarballs with `age`
+              keyfiles rather than GPG, avoiding keyring daemons while keeping recovery self-contained.
+        episode:
+          create: false
+        updated_index_md: |
+          {{CURRENT_INDEX}}
+          - [[tiny-notes-backup-encryption-age]] (active) — Encrypted vault backup archives using age keyfiles.
+
+  # -------- Day 20 (2026-01-20): Incremental update to existing card --------
+  - step_id: "d20_ingest"
+    date: "2026-01-20"
+    action: "ingest"
+    turns:
+      - session_id: "h-d20"
+        workspace: "nebula-api"
+        harness: "codex"
+        user_input: >-
+          Propagate `trace_id` into every structured JSON log line including shutdown drain
+          events so cross-request diagnostics never lose correlation during deploys.
+        assistant_output: >-
+          Updated structured-logging-convention with mandatory trace_id propagation across
+          request and shutdown drain logs.
+
+  - step_id: "d20_dream"
+    date: "2026-01-20"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: ["structured-logging-convention"]
+        planned_topics: ["structured logging trace_id propagation"]
+      consolidate:
+        summary: "Merged trace_id propagation rule into structured-logging-convention"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "structured-logging-convention"
+            title: "Structured JSON Logging Convention"
+            status: "validated"
+            scope: "global"
+            trust: "user_verified"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags: ["logging", "observability", "json", "tracing"]
+            related: ["alex-engineering-standards", "graceful-shutdown-drain-protocol"]
+            relations:
+              - to: "alex-engineering-standards"
+                type: "governs"
+              - to: "graceful-shutdown-drain-protocol"
+                type: "relates_to"
+            content: |
+              ## Convention
+              Every backend service emits single-line UTC JSON logs with `service`, `level`,
+              `event`, `trace_id`, and `latency_ms` fields while stripping secrets before serialization.
+
+              ## Correlation Rule (2026-01-20)
+              Mandatory `trace_id` propagation extends through [[graceful-shutdown-drain-protocol]]
+              events so rolling deploys keep end-to-end diagnostic continuity.
+        episode:
+          create: false
+        updated_index_md: null
+
+  # -------- Final Structural Health Scan on 2026-01-21 --------
+  - step_id: "s_final_entropy_scan"
+    date: "2026-01-21"
+    action: "entropy_scan"
+    probe_id: "entropy_final"
+    max_broken_links: 0
+    max_index_lines: 135
+    min_index_coverage: 0.75
+    max_duplicate_pairs: 1

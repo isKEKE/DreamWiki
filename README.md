@@ -186,7 +186,13 @@ DreamWiki/
 │   ├── 02-architecture.md              # System diagrams, recall math & 4-stage Dream pipeline
 │   ├── 03-server-deployment.md         # Self-hosted Docker, Deploy Key & reverse proxy guide
 │   ├── 04-new-machine-quickstart.md    # Multi-machine onboarding & troubleshooting
-│   └── 05-operations-and-tuning.md     # Threshold calibration, production lessons & migration
+│   ├── 05-operations-and-tuning.md     # Threshold calibration, production lessons & migration
+│   └── 06-causal-eval-harness.md       # Causal capability regression harness & 4-layer reverse audit
+├── eval/
+│   ├── scenarios/                      # 7 open, zero-privacy L2 timeline scenarios (positive + guardrail pairs)
+│   ├── sandbox.py / trace.py / ...     # Isolated sandbox, virtual clock, orthogonal profiles, Frozen Brain Replay & CLI
+│   ├── auditor.py                      # Independent 4-layer reverse auditor (L1-L4 -> VERIFIED / CONTESTED / INVALID)
+│   └── tests/test_eval_harness.py      # Offline end-to-end regression & tamper-detection test suite
 ├── server/
 │   ├── Dockerfile                      # Single Python 3.12 container image
 │   ├── requirements.txt
@@ -209,6 +215,8 @@ DreamWiki/
     └── install.sh                      # One-command Linux / macOS / WSL workstation installer
 ```
 
+> **Testing & Causal Capability Regression**: Alongside server unit tests (`server/tests/`), [`eval/`](eval/) provides an isolated, virtual-clock capability regression wind tunnel (`python -m eval.cli run | replay | diff | audit`) with 7 open L2 scenarios, orthogonal `EngineProfile` × `ModelProfile` ablations, Frozen Brain Replay, and an independent 4-layer reverse auditor. See [06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md).
+
 ---
 
 ## Documentation
@@ -220,6 +228,7 @@ All in-depth engineering specifications and runbooks live in [`docs/`](docs/):
 3. **[03 · Server Deployment Guide](docs/03-server-deployment.md)** — Deploying the container on a NAS/VPS, scoping Git Deploy Keys, configuring DeepSeek / OpenAI-compatible models, and private network exposure.
 4. **[04 · Workstation Onboarding](docs/04-new-machine-quickstart.md)** — Attaching new Windows, Linux, macOS, or WSL machines in minutes, plus proxy and TLS troubleshooting.
 5. **[05 · Operations, Tuning & Lessons Learned](docs/05-operations-and-tuning.md)** — Production calibration notes (section chunking, `0.52` recall threshold, reasoning-model token budgets), Git auditing, disaster recovery, and migrating legacy cloud chat exports.
+6. **[06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)** — Isolated empty-brain wind tunnel, virtual clock (`as_of_date`), 7 open L2 scenarios, Frozen Brain Replay, E1–E6 causal evidence packs, and the 4-layer reverse-audit protocol.
 
 ---
 

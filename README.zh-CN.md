@@ -186,7 +186,13 @@ DreamWiki/
 │   ├── 02-architecture.md              # 全景 Mermaid 图、混合检索公式与四阶段梦游流程（EN）
 │   ├── 03-server-deployment.md         # Docker 部署、Deploy Key 与内网反代指南（EN）
 │   ├── 04-new-machine-quickstart.md    # 多终端与新机器快速接入及排障（EN）
-│   └── 05-operations-and-tuning.md     # 阈值校准、生产踩坑复盘、灾难重建与历史导入（EN）
+│   ├── 05-operations-and-tuning.md     # 阈值校准、生产踩坑复盘、灾难重建与历史导入（EN）
+│   └── 06-causal-eval-harness.md       # 因果能力回归验证台与四层反向审计协议（EN）
+├── eval/
+│   ├── scenarios/                      # 7 套全公开零隐私 L2 时间轴剧本（正向能力 × 负向护栏）
+│   ├── sandbox.py / trace.py / ...     # 隔离空脑沙盒、虚拟时钟、正交配置、冻结重放与 CLI
+│   ├── auditor.py                      # 独立四层反向审计器（L1–L4 -> VERIFIED / CONTESTED / INVALID）
+│   └── tests/test_eval_harness.py      # 全离线端到端回归与篡改抓包测试套件
 ├── server/
 │   ├── Dockerfile                      # 单容器 Python 3.12 镜像定义
 │   ├── requirements.txt
@@ -209,6 +215,8 @@ DreamWiki/
     └── install.sh                      # Linux / macOS / WSL 新机一键安装脚本
 ```
 
+> **测试与因果能力回归验证**：除服务端单测（`server/tests/`）外，[`eval/`](eval/) 提供物理隔离、支持虚拟时钟压缩的因果能力回归验证台（`python -m eval.cli run | replay | diff | audit`），内置 7 套公开 L2 剧本、正交 `EngineProfile` × `ModelProfile` 消融对照、Frozen Brain Replay 零梦游复算与独立四层反向审计器。详见 [06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)。
+
 ---
 
 ## 完整文档
@@ -220,6 +228,7 @@ DreamWiki/
 3. **[03 · Server Deployment Guide](docs/03-server-deployment.md)** — 在 NAS / VPS 上从零部署单容器服务、最小权限 Deploy Key、模型接入与私网边界配置。
 4. **[04 · Workstation Onboarding](docs/04-new-machine-quickstart.md)** — 新电脑与多终端快速接入清单，含桌面代理拦截与 TLS 排障建议。
 5. **[05 · Operations, Tuning & Lessons Learned](docs/05-operations-and-tuning.md)** — 实测调优复盘（段落切片、`0.52` 阈值、思考模型 `max_tokens` 预算）、Git 审计回滚、索引重建及旧云端聊天历史迁移方案。
+6. **[06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)** — 物理隔离空脑风洞、虚拟时钟（`as_of_date`）、7 套公开 L2 正负向剧本、Frozen Brain Replay、E1–E6 因果证据包与独立四层反向审计协议。
 
 ---
 

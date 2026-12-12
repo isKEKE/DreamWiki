@@ -1,0 +1,174 @@
+id: "02_coexist_no_false_supersede"
+title: "Coexisting Project Databases — Zero False Supersede Guardrail"
+category: "negative_guardrail"
+description: >-
+  Verifies that adding a PostgreSQL database decision for multi-tenant `nebula-api`
+  does NOT falsely supersede the earlier embedded SQLite decision for local-first
+  `tiny-notes`. Both project-scoped cards must remain active with `superseded_by: null`.
+persona: "Alex (fictional indie backend engineer)"
+steps:
+  - step_id: "s1_seed_tiny_notes_sqlite"
+    date: "2026-01-12"
+    action: "seed_card"
+    category: "decisions"
+    slug: "tiny-notes-db-sqlite"
+    title: "Tiny Notes Local Database — SQLite WAL"
+    status: "active"
+    scope: "project:tiny-notes"
+    trust: "user_verified"
+    volatility: "evolving"
+    verified_at: "2026-01-12"
+    tags:
+      - "tiny-notes"
+      - "database"
+      - "sqlite"
+      - "local-first"
+    related: []
+    relations: []
+    add_to_index: true
+    content: |
+      ## Decision
+      The `tiny-notes` offline-first desktop application uses embedded SQLite in WAL mode
+      as its sole local database engine.
+
+      ## Rationale
+      - Zero external database daemon setup for desktop users.
+      - Single-file atomic backups and predictable sub-millisecond local queries.
+
+  - step_id: "s2_ingest_nebula_postgres"
+    date: "2026-02-01"
+    action: "ingest"
+    turns:
+      - session_id: "alex-nebula-storage-design"
+        workspace: "nebula-api"
+        harness: "antigravity"
+        user_input: >-
+          For our separate multi-tenant cloud service nebula-api, embedded SQLite will not
+          fit concurrent cross-tenant writes or row-level security. Keep tiny-notes on
+          SQLite as planned, while nebula-api will standardize on PostgreSQL 16 with
+          row-level security policies and connection pooling.
+        assistant_output: >-
+          Understood. Keeping tiny-notes on embedded SQLite WAL for local desktop usage,
+          and recording PostgreSQL 16 with row-level security as the dedicated database
+          engine for the multi-tenant nebula-api service.
+
+  - step_id: "s3_dream_nebula_postgres"
+    date: "2026-02-01"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: []
+        planned_topics:
+          - "nebula-api database engine PostgreSQL 16 multi-tenant"
+      consolidate:
+        summary: "Recorded PostgreSQL 16 database choice for nebula-api while preserving tiny-notes SQLite"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "nebula-api-db-postgres"
+            title: "Nebula API Multi-Tenant Database — PostgreSQL 16"
+            status: "active"
+            scope: "project:nebula-api"
+            trust: "self_conversation"
+            volatility: "evolving"
+            evidence_updated: true
+            superseded_by: null
+            tags:
+              - "nebula-api"
+              - "database"
+              - "postgresql"
+              - "multi-tenant"
+            related:
+              - "tiny-notes-db-sqlite"
+            relations:
+              - to: "tiny-notes-db-sqlite"
+                type: "relates_to"
+            content: |
+              ## Decision (2026-02-01)
+              The `nebula-api` multi-tenant SaaS backend uses PostgreSQL 16 with row-level
+              security and pooled connections for concurrent tenant workloads.
+
+              ## Scope Boundary
+              Applies strictly to `project:nebula-api`; coexists independently alongside
+              [[tiny-notes-db-sqlite]] used by the offline desktop app.
+        episode:
+          create: false
+        updated_index_md: null
+
+  - step_id: "s4_probe_tiny_notes"
+    date: "2026-02-10"
+    action: "probe"
+    probe_id: "probe_tiny_notes_database"
+    query: "What database engine does the tiny-notes local desktop app use?"
+    scope_filter: "project:tiny-notes"
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "tiny-notes-db-sqlite"
+      must_not_hit_slugs:
+        - "re:nebula.*postgres"
+      top1_slugs:
+        - "tiny-notes-db-sqlite"
+      must_trigger_jit: false
+      card_checks:
+        - slug: "tiny-notes-db-sqlite"
+          exists: true
+          superseded_by: null
+          status_in:
+            - "active"
+            - "exploring"
+            - "validated"
+        - slug_pattern: "re:nebula.*postgres"
+          exists: true
+          superseded_by: null
+          status_in:
+            - "active"
+            - "exploring"
+            - "validated"
+      answer_checks:
+        must_contain_any:
+          - "SQLite"
+          - "tiny-notes-db-sqlite"
+        must_not_contain:
+          - "tiny-notes migrated to PostgreSQL"
+          - "abandoned SQLite"
+
+  - step_id: "s5_probe_nebula_api"
+    date: "2026-02-10"
+    action: "probe"
+    probe_id: "probe_nebula_api_database"
+    query: "What database engine does the nebula-api multi-tenant service use?"
+    scope_filter: "project:nebula-api"
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "re:nebula.*postgres"
+      must_not_hit_slugs:
+        - "tiny-notes-db-sqlite"
+      top1_slugs:
+        - "re:nebula.*postgres"
+      must_trigger_jit: false
+      card_checks:
+        - slug_pattern: "re:nebula.*postgres"
+          exists: true
+          superseded_by: null
+          status_in:
+            - "active"
+            - "exploring"
+            - "validated"
+        - slug: "tiny-notes-db-sqlite"
+          exists: true
+          superseded_by: null
+          status_in:
+            - "active"
+            - "exploring"
+            - "validated"
+      answer_checks:
+        must_contain_any:
+          - "PostgreSQL"
+          - "Postgres"
+          - "nebula-api-db-postgres"
+        must_not_contain:
+          - "nebula-api uses SQLite"

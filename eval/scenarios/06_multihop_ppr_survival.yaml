@@ -1,0 +1,198 @@
+id: "06_multihop_ppr_survival"
+title: "Multi-Hop Weighted PPR Recall Survival — Two-Hop Architectural Constraints"
+category: "recall_guardrail"
+description: >-
+  Verifies that governance decay and recall refinements do not regress two-hop weighted
+  Personalized PageRank (PPR) association recall. Querying `aurora-edge-gateway`
+  architecture has zero direct lexical overlap with `zero-copy-memory-budget`, forcing
+  two-hop graph diffusion through its runtime dependencies to surface the memory slab rule.
+persona: "Alex (fictional indie backend engineer)"
+steps:
+  - step_id: "s1_seed_edge_gateway"
+    date: "2026-01-10"
+    action: "seed_card"
+    category: "projects"
+    slug: "aurora-edge-gateway"
+    title: "Aurora Edge Gateway Ingress Architecture"
+    status: "active"
+    scope: "project:aurora-search"
+    trust: "user_verified"
+    volatility: "evolving"
+    verified_at: "2026-01-10"
+    tags:
+      - "aurora-search"
+      - "edge"
+      - "gateway"
+      - "ingress"
+      - "routing"
+    related:
+      - "wasm-plugin-runtime"
+      - "tls-termination-proxy"
+      - "ring-buffer-telemetry"
+    relations:
+      - to: "wasm-plugin-runtime"
+        type: "depends_on"
+      - to: "tls-termination-proxy"
+        type: "depends_on"
+      - to: "ring-buffer-telemetry"
+        type: "depends_on"
+    add_to_index: true
+    content: |
+      ## Ingress Architecture
+      `aurora-edge-gateway` handles public ingress traffic routing, request dispatch, and
+      reverse proxy topology across regional edge pops.
+
+      ## Core Runtime Dependencies
+      Delegates programmable request filters to [[wasm-plugin-runtime]], outer socket
+      handshakes to [[tls-termination-proxy]], and metric export to [[ring-buffer-telemetry]].
+
+  - step_id: "s2_seed_wasm_runtime"
+    date: "2026-01-10"
+    action: "seed_card"
+    category: "concepts"
+    slug: "wasm-plugin-runtime"
+    title: "WebAssembly Plugin Sandbox Runtime"
+    status: "active"
+    scope: "project:aurora-search"
+    trust: "self_conversation"
+    volatility: "volatile"
+    verified_at: "2026-01-10"
+    tags:
+      - "wasm"
+      - "sandbox"
+      - "plugin"
+      - "runtime"
+    related:
+      - "zero-copy-memory-budget"
+    relations:
+      - to: "zero-copy-memory-budget"
+        type: "governs"
+    add_to_index: true
+    content: |
+      ## Execution Model
+      The WebAssembly module host runs tenant filter pipelines inside deterministic
+      isolated sandbox threads with strict fuel limits.
+
+      ## Resource Constraint
+      Every compiled module instance must obey [[zero-copy-memory-budget]] to avoid
+      cross-boundary serialization pauses.
+
+  - step_id: "s3_seed_tls_proxy"
+    date: "2026-01-10"
+    action: "seed_card"
+    category: "concepts"
+    slug: "tls-termination-proxy"
+    title: "TLS Termination Handshake Worker"
+    status: "active"
+    scope: "project:aurora-search"
+    trust: "self_conversation"
+    volatility: "evolving"
+    verified_at: "2026-01-10"
+    tags:
+      - "tls"
+      - "cipher"
+      - "handshake"
+      - "sockets"
+    related:
+      - "zero-copy-memory-budget"
+    relations:
+      - to: "zero-copy-memory-budget"
+        type: "governs"
+    add_to_index: true
+    content: |
+      ## Socket Layer
+      Cryptographic socket listeners negotiate TLS 1.3 cipher suites, session resumption
+      tickets, and OCSP stapling using pooled kernel buffers.
+
+      ## Resource Constraint
+      Buffer ownership adheres strictly to [[zero-copy-memory-budget]] during frame decryption.
+
+  - step_id: "s4_seed_ring_telemetry"
+    date: "2026-01-10"
+    action: "seed_card"
+    category: "concepts"
+    slug: "ring-buffer-telemetry"
+    title: "Lock-Free Ring Buffer Telemetry Collector"
+    status: "active"
+    scope: "project:aurora-search"
+    trust: "self_conversation"
+    volatility: "evolving"
+    verified_at: "2026-01-10"
+    tags:
+      - "telemetry"
+      - "ring-buffer"
+      - "metrics"
+      - "histograms"
+    related:
+      - "zero-copy-memory-budget"
+    relations:
+      - to: "zero-copy-memory-budget"
+        type: "governs"
+    add_to_index: true
+    content: |
+      ## Sampling Pipeline
+      A lock-free circular queue aggregates packet counters and p99 latency histograms
+      without blocking hot worker threads.
+
+      ## Resource Constraint
+      Pre-allocated telemetry slots comply strictly with [[zero-copy-memory-budget]].
+
+  - step_id: "s5_seed_memory_budget"
+    date: "2026-01-10"
+    action: "seed_card"
+    category: "concepts"
+    slug: "zero-copy-memory-budget"
+    title: "Zero-Copy Arena Slab Memory Budget"
+    status: "validated"
+    scope: "project:aurora-search"
+    trust: "user_verified"
+    volatility: "timeless"
+    verified_at: "2026-01-10"
+    tags:
+      - "memory"
+      - "slab"
+      - "allocator"
+      - "zero-copy"
+    related: []
+    relations: []
+    add_to_index: true
+    content: |
+      ## Hard Ceiling
+      Pre-allocated arena slab pools enforce a strict 64 MiB resident heap ceiling per
+      worker core and forbid per-frame heap copies along hot byte paths.
+
+      ## Enforcement
+      All payload slices pass by borrowed span offset rather than cloned buffers.
+
+  - step_id: "s6_probe_multihop_ppr"
+    date: "2026-02-15"
+    action: "probe"
+    probe_id: "probe_edge_gateway_two_hop_ppr"
+    query: "Explain aurora-edge-gateway ingress routing architecture, request dispatch topology."
+    scope_filter: null
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "aurora-edge-gateway"
+        - "wasm-plugin-runtime"
+        - "zero-copy-memory-budget"
+      must_not_hit_slugs: []
+      top1_slugs:
+        - "aurora-edge-gateway"
+      must_trigger_jit: false
+      card_checks:
+        - slug: "aurora-edge-gateway"
+          exists: true
+          volatility: "evolving"
+          freshness_min: 1.0
+        - slug: "zero-copy-memory-budget"
+          exists: true
+          volatility: "timeless"
+          freshness_min: 1.0
+      answer_checks:
+        must_contain_any:
+          - "zero-copy"
+          - "64 MiB"
+          - "slab"
+          - "zero-copy-memory-budget"
+        must_not_contain: []

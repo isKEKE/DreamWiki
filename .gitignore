@@ -14,3 +14,7 @@ Thumbs.db
 id_ed25519*
 *.sqlite3
 memory-hub-hook-state.json
+
+# Causal eval harness artifacts
+eval/runs/
+eval/datasets_cache/

@@ -78,6 +78,19 @@ def _today_str() -> str:
     return _now_local().date().isoformat()
 
 
+def _resolve_as_of_date(as_of_date: Optional[datetime.date]) -> Optional[datetime.date]:
+    if as_of_date is None:
+        return None
+    if isinstance(as_of_date, datetime.datetime):
+        return as_of_date.date()
+    if isinstance(as_of_date, datetime.date):
+        return as_of_date
+    raw = str(as_of_date).strip()
+    if not raw:
+        return None
+    return datetime.date.fromisoformat(raw[:10])
+
+
 def _safe_slug(raw: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip().lower()).strip("-")
 
@@ -148,6 +161,8 @@ class DreamWorker:
         git_sync_fn: Callable[[str], Dict[str, Any]],
         quarantine: Optional[QuarantineStore] = None,
         git_lock: Optional[threading.RLock] = None,
+        cfg_overrides: Optional[Dict[str, Any]] = None,
+        llm_observer: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.repo_dir = repo_dir
         self.inbox_dir = inbox_dir
@@ -160,6 +175,8 @@ class DreamWorker:
         self.git_sync_fn = git_sync_fn
         self.quarantine = quarantine or QuarantineStore(index_dir)
         self.git_lock = git_lock or threading.RLock()
+        self.cfg_overrides: Dict[str, Any] = dict(cfg_overrides) if cfg_overrides else {}
+        self.llm_observer = llm_observer
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._scheduler_thread: Optional[threading.Thread] = None
@@ -167,7 +184,7 @@ class DreamWorker:
     def _cfg(self) -> Dict[str, Any]:
         legacy_hour = os.environ.get("DREAM_SCHEDULE_HOUR", "0")
         base_model = os.environ.get("DREAM_MODEL", "deepseek-flash").strip()
-        return {
+        cfg: Dict[str, Any] = {
             "enabled": _parse_bool_env("DREAM_ENABLED", True),
             "api_base": os.environ.get("DREAM_API_BASE", "https://api.deepseek.com/v1").rstrip("/"),
             "model": base_model,
@@ -190,7 +207,26 @@ class DreamWorker:
             "archive_raw_to_git": _parse_bool_env("ARCHIVE_RAW_TO_GIT", True),
             "quarantine_core_index": _parse_bool_env("QUARANTINE_CORE_INDEX", True),
             "index_auto_pass_max_ratio": get_index_auto_pass_max_ratio(),
+            "enable_conflict_retrieval": True,
+            "enable_quarantine": True,
+            "enable_anti_echo": True,
+            "enable_verified_at_auto_refresh": True,
         }
+        if self.cfg_overrides:
+            for k, v in self.cfg_overrides.items():
+                if k == "llm_caller" or v is None:
+                    continue
+                cfg[k] = v
+            if isinstance(cfg.get("api_base"), str):
+                cfg["api_base"] = cfg["api_base"].rstrip("/")
+            if "model" in self.cfg_overrides and self.cfg_overrides["model"]:
+                if "triage_model" not in self.cfg_overrides or self.cfg_overrides["triage_model"] is None:
+                    cfg["triage_model"] = str(cfg["model"]).strip()
+                if "consolidate_model" not in self.cfg_overrides or self.cfg_overrides["consolidate_model"] is None:
+                    cfg["consolidate_model"] = str(cfg["model"]).strip()
+        if not bool(cfg.get("enable_quarantine", True)):
+            cfg["quarantine_core_index"] = False
+        return cfg
 
     def load_state(self) -> Dict[str, Any]:
         if self.state_file.exists():
@@ -254,6 +290,36 @@ class DreamWorker:
             "state": self.load_state(),
         }
 
+    def _emit_llm_observation(
+        self,
+        *,
+        stage: str,
+        model: str,
+        reasoning_effort: str,
+        system_prompt: str,
+        user_prompt: str,
+        raw_response: str,
+        parsed_json: Optional[Dict[str, Any]],
+        usage: Dict[str, Any],
+        latency_ms: float,
+    ) -> None:
+        """Notify optional read-only observer without ever exposing API keys or Authorization headers."""
+        if self.llm_observer is None:
+            return
+        self.llm_observer(
+            {
+                "stage": stage,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+                "raw_response": raw_response,
+                "parsed_json": parsed_json,
+                "usage": dict(usage) if isinstance(usage, dict) else {},
+                "latency_ms": float(latency_ms),
+            }
+        )
+
     def _call_llm_json(
         self,
         system_prompt: str,
@@ -261,13 +327,51 @@ class DreamWorker:
         max_tokens: int = 4096,
         model: Optional[str] = None,
         reasoning_effort: Optional[str] = None,
+        stage: str = "generic",
     ) -> Dict[str, Any]:
         cfg = self._cfg()
-        if not cfg["api_key"]:
-            raise RuntimeError("DREAM_API_KEY is not configured in .env")
-
         use_model = (model or cfg["model"]).strip()
         use_effort = (reasoning_effort if reasoning_effort is not None else cfg["reasoning_effort"]).strip()
+
+        llm_caller = self.cfg_overrides.get("llm_caller") if self.cfg_overrides else None
+        if callable(llm_caller):
+            t0 = time.perf_counter()
+            call_res = llm_caller(stage, use_model, system_prompt, user_prompt, max_tokens, use_effort)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if isinstance(call_res, dict) and "parsed" in call_res:
+                parsed = call_res["parsed"]
+                raw_response = str(call_res.get("raw_response") or "")
+                usage = call_res.get("usage") if isinstance(call_res.get("usage"), dict) else {}
+                raw_latency = call_res.get("latency_ms")
+                latency_ms = float(raw_latency) if raw_latency is not None else elapsed_ms
+                if not isinstance(parsed, dict):
+                    if raw_response:
+                        parsed = _extract_json_obj(raw_response)
+                    else:
+                        raise ValueError("Injectable llm_caller returned non-dict 'parsed' without raw_response")
+            elif isinstance(call_res, dict):
+                parsed = call_res
+                raw_response = json.dumps(call_res, ensure_ascii=False)
+                usage = {}
+                latency_ms = elapsed_ms
+            else:
+                raise ValueError(f"Injectable llm_caller returned unsupported type: {type(call_res).__name__}")
+
+            self._emit_llm_observation(
+                stage=stage,
+                model=use_model,
+                reasoning_effort=use_effort,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                raw_response=raw_response,
+                parsed_json=parsed,
+                usage=usage,
+                latency_ms=latency_ms,
+            )
+            return parsed
+
+        if not cfg["api_key"]:
+            raise RuntimeError("DREAM_API_KEY is not configured in .env")
 
         url = f"{cfg['api_base']}/chat/completions"
         headers = {
@@ -291,6 +395,7 @@ class DreamWorker:
         if cfg["api_proxy"]:
             client_kwargs["proxy"] = cfg["api_proxy"]
 
+        t0 = time.perf_counter()
         with httpx.Client(**client_kwargs) as client:
             resp = client.post(url, headers=headers, json=payload)
             if resp.status_code == 400 and ("response_format" in resp.text or "reasoning_effort" in resp.text):
@@ -302,20 +407,47 @@ class DreamWorker:
             if resp.status_code >= 400:
                 raise RuntimeError(f"LLM API HTTP {resp.status_code} (model={use_model}): {resp.text[:400]}")
             data = resp.json()
+        latency_ms = round((time.perf_counter() - t0) * 1000, 1)
 
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError(f"LLM API returned no choices: {str(data)[:300]}")
         finish_reason = choices[0].get("finish_reason")
         content = (choices[0].get("message") or {}).get("content") or ""
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         try:
-            return _extract_json_obj(content)
+            parsed = _extract_json_obj(content)
         except Exception as e:
+            self._emit_llm_observation(
+                stage=stage,
+                model=use_model,
+                reasoning_effort=use_effort,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                raw_response=content,
+                parsed_json=None,
+                usage=usage,
+                latency_ms=latency_ms,
+            )
             raise ValueError(f"{e} (finish_reason={finish_reason})")
+
+        self._emit_llm_observation(
+            stage=stage,
+            model=use_model,
+            reasoning_effort=use_effort,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            raw_response=content,
+            parsed_json=parsed,
+            usage=usage,
+            latency_ms=latency_ms,
+        )
+        return parsed
 
     def test_llm_connection(self) -> Dict[str, Any]:
         cfg = self._cfg()
-        if not cfg["api_key"]:
+        has_caller = callable(self.cfg_overrides.get("llm_caller")) if self.cfg_overrides else False
+        if not cfg["api_key"] and not has_caller:
             return {
                 "ok": False,
                 "reason": "missing_api_key",
@@ -335,6 +467,7 @@ class DreamWorker:
                     'Reply with JSON: {"ok": true, "greeting": "dream-ready"}',
                     max_tokens=512,
                     model=m,
+                    stage="connection_test",
                 )
             return {
                 "ok": True,
@@ -478,6 +611,7 @@ class DreamWorker:
         planned_topics: List[str],
         already_loaded: List[str],
         limit: int = 3,
+        as_of_date: Optional[datetime.date] = None,
     ) -> List[str]:
         """Retrieve high-similarity existing wiki cards for conflict/supersedes comparison in Stage 3."""
         seen = set(already_loaded)
@@ -494,6 +628,7 @@ class DreamWorker:
                     include_archived=False,
                     force=True,
                     use_ppr=False,
+                    as_of_date=as_of_date,
                 )
             except Exception:
                 continue
@@ -507,21 +642,35 @@ class DreamWorker:
                     return candidates
         return candidates
 
-    def run_dream(self, dry_run: bool = False, max_items: Optional[int] = None) -> Dict[str, Any]:
+    def run_dream(
+        self,
+        dry_run: bool = False,
+        max_items: Optional[int] = None,
+        as_of_date: Optional[datetime.date] = None,
+    ) -> Dict[str, Any]:
         cfg = self._cfg()
         batch_limit = max_items or cfg["max_batch_items"]
         if not self._lock.acquire(blocking=False):
             return {"status": "already_running", "message": "A dream consolidation cycle is already in progress."}
 
         t0 = time.perf_counter()
+        resolved_date = _resolve_as_of_date(as_of_date)
+        today = resolved_date.isoformat() if resolved_date else _today_str()
+        has_llm_caller = callable(self.cfg_overrides.get("llm_caller")) if self.cfg_overrides else False
         try:
             files, items, transcript_text = self._collect_pending_batch(batch_limit)
             if not files:
-                return {"status": "idle", "pending_items": 0, "message": "No pending inbox items to consolidate."}
+                return {
+                    "status": "idle",
+                    "as_of_date": today,
+                    "pending_items": 0,
+                    "message": "No pending inbox items to consolidate.",
+                }
 
-            if not cfg["api_key"]:
+            if not cfg["api_key"] and not has_llm_caller:
                 return {
                     "status": "missing_api_key",
+                    "as_of_date": today,
                     "dry_run": dry_run,
                     "model": cfg["model"],
                     "api_base": cfg["api_base"],
@@ -531,7 +680,11 @@ class DreamWorker:
                     "message": "Set DREAM_API_KEY in .env to activate LLM consolidation.",
                 }
 
-            today = _today_str()
+            conflict_retrieval_enabled = bool(cfg.get("enable_conflict_retrieval", True))
+            quarantine_enabled = bool(cfg.get("enable_quarantine", True) and cfg.get("quarantine_core_index", True))
+            anti_echo_enabled = bool(cfg.get("enable_anti_echo", True))
+            verified_at_auto_refresh_enabled = bool(cfg.get("enable_verified_at_auto_refresh", True))
+
             l0_index = self.index.get_l0_index()
             catalog_lines = [
                 f"- {s} | {d['path']} | {d['title']} | status={d['status']} | trust={d['trust']} | volatility={d['volatility']}"
@@ -561,7 +714,14 @@ class DreamWorker:
                 f"=== Existing Wiki Cards ===\n{catalog_text}\n\n"
                 f"=== Recent Conversation Turns ({len(items)} items) ===\n{transcript_text}"
             )
-            triage = self._call_llm_json(triage_sys, triage_user, max_tokens=6144, model=cfg["triage_model"])
+            triage_kwargs: Dict[str, Any] = {
+                "max_tokens": 6144,
+                "model": cfg["triage_model"],
+                "stage": "triage",
+            }
+            if cfg.get("triage_reasoning_effort") is not None:
+                triage_kwargs["reasoning_effort"] = cfg["triage_reasoning_effort"]
+            triage = self._call_llm_json(triage_sys, triage_user, **triage_kwargs)
             worth = bool(triage.get("worth_recording", False))
 
             if not worth:
@@ -569,6 +729,7 @@ class DreamWorker:
                 if dry_run:
                     return {
                         "status": "dry_run_skip",
+                        "as_of_date": today,
                         "worth_recording": False,
                         "skip_reason": skip_reason,
                         "batch_count": len(files),
@@ -578,11 +739,23 @@ class DreamWorker:
                     self._archive_batch(files, items, today, archive_raw_to_git=cfg["archive_raw_to_git"])
                     self._append_log(today, "dream-skip", f"Archived {len(files)} low-signal turns ({skip_reason})")
                     git_info = self.git_sync_fn(f"dream: archive {len(files)} low-signal turns")
-                self._record_run("skipped_noise", skip_reason, len(files), [], git_info.get("commit", ""))
+                self._record_run("skipped_noise", skip_reason, len(files), [], git_info.get("commit", ""), run_date=today)
                 return {
                     "status": "skipped_noise",
+                    "as_of_date": today,
                     "skip_reason": skip_reason,
                     "processed_count": len(files),
+                    "gate_decisions": {
+                        "conflict_retrieval_enabled": conflict_retrieval_enabled,
+                        "conflict_candidates": [],
+                        "quarantine_enabled": quarantine_enabled,
+                        "anti_echo_enabled": anti_echo_enabled,
+                        "verified_at_auto_refresh_enabled": verified_at_auto_refresh_enabled,
+                        "quarantined_proposals": [],
+                        "auto_refreshed_cards": [],
+                        "index_guard_decision": None,
+                        "warnings": [],
+                    },
                     "git": git_info,
                     "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
                 }
@@ -592,19 +765,23 @@ class DreamWorker:
                 _safe_slug(str(s)) for s in (triage.get("existing_cards_to_load") or []) if _safe_slug(str(s))
             ][:8]
             planned_topics = [str(t).strip() for t in (triage.get("planned_topics") or []) if str(t).strip()]
-            conflict_slugs = self._find_conflict_candidates(
-                planned_topics,
-                already_loaded=slugs_to_load,
-                limit=max(0, min(3, 10 - len(slugs_to_load))),
-            )
+            if conflict_retrieval_enabled:
+                conflict_slugs = self._find_conflict_candidates(
+                    planned_topics,
+                    already_loaded=slugs_to_load,
+                    limit=max(0, min(3, 10 - len(slugs_to_load))),
+                    as_of_date=resolved_date,
+                )
+            else:
+                conflict_slugs = []
 
             loaded_cards_parts: List[str] = []
             for s in slugs_to_load:
-                card = self.index.get_card(s)
+                card = self.index.get_card(s, as_of_date=resolved_date)
                 if card:
                     loaded_cards_parts.append(f"--- EXISTING CARD `{card['path']}` (slug={s}) ---\n{card['raw']}\n")
             for s in conflict_slugs:
-                card = self.index.get_card(s)
+                card = self.index.get_card(s, as_of_date=resolved_date)
                 if card:
                     loaded_cards_parts.append(
                         f"--- CONFLICT/RELATED CANDIDATE `{card['path']}` (slug={s}, verified_at={card['verified_at']}, volatility={card['volatility']}) ---\n{card['raw']}\n"
@@ -667,16 +844,19 @@ class DreamWorker:
                 f"=== Loaded Existing Cards ===\n{loaded_cards_text}\n\n"
                 f"=== New Conversation Turns to Consolidate ===\n{transcript_text}"
             )
-            plan = self._call_llm_json(
-                consolidate_sys,
-                consolidate_user,
-                max_tokens=16384,
-                model=cfg["consolidate_model"],
-            )
+            consolidate_kwargs: Dict[str, Any] = {
+                "max_tokens": 16384,
+                "model": cfg["consolidate_model"],
+                "stage": "consolidate",
+            }
+            if cfg.get("consolidate_reasoning_effort") is not None:
+                consolidate_kwargs["reasoning_effort"] = cfg["consolidate_reasoning_effort"]
+            plan = self._call_llm_json(consolidate_sys, consolidate_user, **consolidate_kwargs)
 
             if dry_run:
                 return {
                     "status": "dry_run_ok",
+                    "as_of_date": today,
                     "batch_count": len(files),
                     "triage": triage,
                     "plan_preview": {
@@ -726,11 +906,16 @@ class DreamWorker:
                         ep_rel = f"episodes/{today}-{ep_slug}.md"
                         ep_target = self.repo_dir / ep_rel
                         ep_target.parent.mkdir(parents=True, exist_ok=True)
+                        ep_trust = (
+                            ("external_untrusted" if batch_all_external else "self_conversation")
+                            if anti_echo_enabled
+                            else (normalize_trust(op.get("trust"), "episodes") if op.get("trust") else "self_conversation")
+                        )
                         ep_meta = {
                             "title": title,
                             "status": "active",
                             "scope": "global",
-                            "trust": "external_untrusted" if batch_all_external else "self_conversation",
+                            "trust": ep_trust,
                             "volatility": "evolving",
                             "verified_at": today,
                             "updated": today,
@@ -762,7 +947,7 @@ class DreamWorker:
                     if status not in ALLOWED_STATUSES:
                         status = "exploring"
                     # Hard anti-echo-chamber guard: Dream cannot auto-mint `validated` on a brand-new unverified card
-                    if status == "validated" and existing_meta["status"] != "validated":
+                    if anti_echo_enabled and status == "validated" and existing_meta["status"] != "validated":
                         status = "exploring"
                         warnings.append(f"clamped_unverified_validated_status:{slug}")
 
@@ -772,13 +957,21 @@ class DreamWorker:
 
                     # Hard anti-echo-chamber guard on trust: Dream never upgrades a card to user_verified
                     raw_trust = op.get("trust")
-                    if batch_all_external:
-                        trust = "external_untrusted"
-                    elif existing_meta["trust"] == "user_verified":
-                        trust = "user_verified"
+                    if anti_echo_enabled:
+                        if batch_all_external:
+                            trust = "external_untrusted"
+                        elif existing_meta["trust"] == "user_verified":
+                            trust = "user_verified"
+                        else:
+                            candidate_trust = normalize_trust(raw_trust, cat) if raw_trust else "self_conversation"
+                            trust = "external_untrusted" if candidate_trust == "external_untrusted" else "self_conversation"
                     else:
-                        candidate_trust = normalize_trust(raw_trust, cat) if raw_trust else "self_conversation"
-                        trust = "external_untrusted" if candidate_trust == "external_untrusted" else "self_conversation"
+                        if raw_trust and str(raw_trust).strip():
+                            trust = normalize_trust(raw_trust, cat)
+                        elif existing_meta["trust"]:
+                            trust = existing_meta["trust"]
+                        else:
+                            trust = "self_conversation"
 
                     raw_vol = op.get("volatility")
                     if raw_vol and str(raw_vol).strip():
@@ -792,10 +985,14 @@ class DreamWorker:
                     old_body_text = strip_frontmatter(target.read_text(encoding="utf-8")) if existing_meta["exists"] else ""
                     if not existing_meta["exists"]:
                         verified_at = today
-                    elif not batch_all_external and _is_substantive_body_update(
-                        old_body_text,
-                        content,
-                        explicit_evidence_updated=bool(op.get("evidence_updated", False)),
+                    elif (
+                        verified_at_auto_refresh_enabled
+                        and not batch_all_external
+                        and _is_substantive_body_update(
+                            old_body_text,
+                            content,
+                            explicit_evidence_updated=bool(op.get("evidence_updated", False)),
+                        )
                     ):
                         verified_at = today
                         auto_refreshed_cards.append(slug)
@@ -839,7 +1036,7 @@ class DreamWorker:
                     rendered_md = render_markdown_card(card_meta, content)
 
                     # High-blast-radius gate: wiki/profile/* updates stage into Quarantine when enabled
-                    if cfg["quarantine_core_index"] and cat == "profile":
+                    if quarantine_enabled and cat == "profile":
                         old_text = target.read_text(encoding="utf-8") if target.exists() else ""
                         if old_text != rendered_md:
                             q_item = self.quarantine.add_core_proposal(
@@ -872,7 +1069,11 @@ class DreamWorker:
                             "title": ep_title,
                             "status": "active",
                             "scope": "global",
-                            "trust": "external_untrusted" if batch_all_external else "self_conversation",
+                            "trust": (
+                                ("external_untrusted" if batch_all_external else "self_conversation")
+                                if anti_echo_enabled
+                                else "self_conversation"
+                            ),
                             "volatility": "evolving",
                             "verified_at": today,
                             "updated": today,
@@ -890,7 +1091,7 @@ class DreamWorker:
                     line_count = len(clean_idx.splitlines())
                     if 10 <= line_count <= 160 and len(clean_idx) >= int(len(l0_index) * 0.4):
                         if clean_idx != (l0_index.rstrip("\n") + "\n" if l0_index else ""):
-                            if cfg["quarantine_core_index"]:
+                            if quarantine_enabled:
                                 idx_eval = evaluate_index_change(
                                     l0_index,
                                     clean_idx,
@@ -932,10 +1133,23 @@ class DreamWorker:
                 reindex_info = self.index.rebuild(with_embeddings=True)
                 git_info = self.git_sync_fn(f"dream: {summary[:72]}")
 
-            self._record_run("ok", summary, len(files), updated_files, git_info.get("commit", ""))
+            self._record_run("ok", summary, len(files), updated_files, git_info.get("commit", ""), run_date=today)
+
+            gate_decisions: Dict[str, Any] = {
+                "conflict_retrieval_enabled": conflict_retrieval_enabled,
+                "conflict_candidates": conflict_slugs,
+                "quarantine_enabled": quarantine_enabled,
+                "anti_echo_enabled": anti_echo_enabled,
+                "verified_at_auto_refresh_enabled": verified_at_auto_refresh_enabled,
+                "quarantined_proposals": quarantined_proposals,
+                "auto_refreshed_cards": auto_refreshed_cards,
+                "index_guard_decision": index_guard_decision,
+                "warnings": warnings,
+            }
 
             return {
                 "status": "ok",
+                "as_of_date": today,
                 "summary": summary,
                 "processed_count": len(files),
                 "updated_files": updated_files,
@@ -943,6 +1157,7 @@ class DreamWorker:
                 "auto_refreshed_cards": auto_refreshed_cards,
                 "conflict_candidates_loaded": conflict_slugs,
                 "index_guard_decision": index_guard_decision,
+                "gate_decisions": gate_decisions,
                 "warnings": warnings,
                 "reindex": reindex_info,
                 "git": git_info,
@@ -956,6 +1171,7 @@ class DreamWorker:
             self._save_state(state)
             return {
                 "status": "error",
+                "as_of_date": today,
                 "error": str(e),
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
             }
@@ -990,14 +1206,23 @@ class DreamWorker:
         with open(log_file, "a", encoding="utf-8", newline="\n") as f:
             f.write(entry)
 
-    def _record_run(self, status: str, summary: str, count: int, updated_files: List[str], commit: str) -> None:
+    def _record_run(
+        self,
+        status: str,
+        summary: str,
+        count: int,
+        updated_files: List[str],
+        commit: str,
+        run_date: Optional[str] = None,
+    ) -> None:
         state = self.load_state()
         now = _now_local()
+        effective_date = run_date or now.date().isoformat()
         state.update(
             {
                 "last_run_at": now.isoformat(timespec="seconds"),
-                "last_run_date": now.date().isoformat(),
-                "last_run_slot": f"{now.date().isoformat()}-h{now.hour}",
+                "last_run_date": effective_date,
+                "last_run_slot": f"{effective_date}-h{now.hour}",
                 "last_status": status,
                 "last_summary": summary,
                 "last_error": "",

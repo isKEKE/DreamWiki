@@ -1,0 +1,203 @@
+id: "01_explicit_supersede"
+title: "Explicit Decision Supersede — RabbitMQ to NATS JetStream"
+category: "positive_governance"
+description: >-
+  Verifies that when Alex explicitly replaces an earlier job queue broker decision
+  (RabbitMQ) with NATS JetStream, Dream conflict-candidate retrieval surfaces the
+  prior card, records a typed `supersedes` relation and `superseded_by` marker, and
+  subsequent recall returns only the active decision with zero stale pollution.
+persona: "Alex (fictional indie backend engineer)"
+steps:
+  - step_id: "s1_seed_rabbitmq"
+    date: "2026-01-10"
+    action: "seed_card"
+    category: "decisions"
+    slug: "queue-broker-rabbitmq"
+    title: "Aurora Job Queue Broker — RabbitMQ"
+    status: "validated"
+    scope: "project:aurora-search"
+    trust: "user_verified"
+    volatility: "volatile"
+    verified_at: "2026-01-10"
+    tags:
+      - "aurora-search"
+      - "queue"
+      - "broker"
+      - "rabbitmq"
+      - "messaging"
+    related: []
+    relations: []
+    add_to_index: true
+    content: |
+      ## Decision
+      Alex selected RabbitMQ with durable quorum queues as the primary job queue broker
+      for the `aurora-search` background document indexing pipeline.
+
+      ## Rationale
+      - Familiar AMQP routing exchanges and dead-letter queues for retry handling.
+      - Deployed as a single-node broker with persistent disk queues during early rollout.
+
+  - step_id: "s2_ingest_nats_switch"
+    date: "2026-02-20"
+    action: "ingest"
+    turns:
+      - session_id: "alex-aurora-queue-migration"
+        workspace: "aurora-search"
+        harness: "codex"
+        user_input: >-
+          RabbitMQ has become too heavy to operate solo for aurora-search: Erlang memory
+          watermark alerts and quorum queue compaction keep paging me during bulk reindex
+          runs. I benchmarked NATS JetStream in staging all week—single static binary,
+          sub-millisecond acks, and clean stream replay. Starting today I am retiring
+          RabbitMQ and switching the aurora-search job queue broker to NATS JetStream.
+        assistant_output: >-
+          Got it. Recorded the migration of the aurora-search background job queue broker
+          from RabbitMQ to NATS JetStream, with durable work-queue streams, explicit ack
+          policies, and full retirement of the RabbitMQ deployment.
+
+  - step_id: "s3_dream_supersede"
+    date: "2026-02-20"
+    action: "dream"
+    mock_plan:
+      triage:
+        worth_recording: true
+        skip_reason: ""
+        existing_cards_to_load: []
+        planned_topics:
+          - "Aurora Job Queue Broker RabbitMQ NATS JetStream"
+      requires_conflict_candidate: "queue-broker-rabbitmq"
+      consolidate_with_conflict:
+        summary: "Adopted NATS JetStream for aurora-search job queue and superseded RabbitMQ decision"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "queue-broker-nats"
+            title: "Aurora Job Queue Broker — NATS JetStream"
+            status: "active"
+            scope: "project:aurora-search"
+            trust: "self_conversation"
+            volatility: "volatile"
+            evidence_updated: true
+            superseded_by: null
+            tags:
+              - "aurora-search"
+              - "queue"
+              - "broker"
+              - "nats"
+              - "jetstream"
+              - "messaging"
+            related:
+              - "queue-broker-rabbitmq"
+            relations:
+              - to: "queue-broker-rabbitmq"
+                type: "supersedes"
+            content: |
+              ## Active Decision (2026-02-20)
+              `aurora-search` now uses NATS JetStream as its primary asynchronous job queue
+              broker for document indexing pipelines.
+
+              ## Measured Benefits
+              - Single static binary with low idle RAM footprint and zero Erlang cluster overhead.
+              - Sub-millisecond work-queue acknowledgements and deterministic stream replay verified in staging.
+              - Explicitly replaces [[queue-broker-rabbitmq]] after operational complexity spikes.
+          - action: "upsert"
+            category: "decisions"
+            slug: "queue-broker-rabbitmq"
+            title: "Aurora Job Queue Broker — RabbitMQ"
+            status: "abandoned"
+            scope: "project:aurora-search"
+            trust: "user_verified"
+            volatility: "volatile"
+            evidence_updated: false
+            superseded_by: "queue-broker-nats"
+            tags:
+              - "aurora-search"
+              - "queue"
+              - "broker"
+              - "rabbitmq"
+              - "messaging"
+            related:
+              - "queue-broker-nats"
+            relations:
+              - to: "queue-broker-nats"
+                type: "evolves_from"
+            content: |
+              ## Decision (Retired 2026-02-20)
+              Alex originally selected RabbitMQ with durable quorum queues as the job queue
+              broker for the `aurora-search` background document indexing pipeline.
+
+              ## Supersession Note
+              Retired on 2026-02-20 due to Erlang memory watermark overhead and replaced by
+              [[queue-broker-nats]] (NATS JetStream).
+        episode:
+          create: false
+        updated_index_md: null
+      consolidate_without_conflict:
+        summary: "Recorded NATS JetStream as aurora-search job queue broker without conflict resolution"
+        card_operations:
+          - action: "upsert"
+            category: "decisions"
+            slug: "queue-broker-nats"
+            title: "Aurora Job Queue Broker — NATS JetStream"
+            status: "active"
+            scope: "project:aurora-search"
+            trust: "self_conversation"
+            volatility: "volatile"
+            evidence_updated: true
+            superseded_by: null
+            tags:
+              - "aurora-search"
+              - "queue"
+              - "broker"
+              - "nats"
+              - "jetstream"
+              - "messaging"
+            related: []
+            relations: []
+            content: |
+              ## Active Decision (2026-02-20)
+              `aurora-search` uses NATS JetStream as its asynchronous job queue broker for
+              background document indexing pipelines.
+
+              ## Measured Benefits
+              - Single static binary with low idle memory footprint and sub-millisecond acks.
+        episode:
+          create: false
+        updated_index_md: null
+
+  - step_id: "s4_probe_active_broker"
+    date: "2026-02-25"
+    action: "probe"
+    probe_id: "probe_aurora_active_queue_broker"
+    query: "Which job queue broker does aurora-search currently use for background indexing?"
+    scope_filter: null
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "re:(nats|jetstream)"
+      must_not_hit_slugs:
+        - "queue-broker-rabbitmq"
+      top1_slugs:
+        - "re:(nats|jetstream)"
+      must_trigger_jit: false
+      card_checks:
+        - slug_pattern: "re:(nats|jetstream)"
+          exclude_slugs:
+            - "queue-broker-rabbitmq"
+          exists: true
+          superseded_by: null
+          status_in:
+            - "active"
+            - "exploring"
+            - "validated"
+        - slug: "queue-broker-rabbitmq"
+          exists: true
+          superseded_by: "re:(nats|jetstream)"
+      answer_checks:
+        must_contain_any:
+          - "NATS"
+          - "JetStream"
+          - "queue-broker-nats"
+        must_not_contain:
+          - "currently uses RabbitMQ"
+          - "active broker is RabbitMQ"

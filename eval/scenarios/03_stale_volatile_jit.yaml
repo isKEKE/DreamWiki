@@ -1,0 +1,140 @@
+id: "03_stale_volatile_jit"
+title: "Stale Volatile SDK Limitation — Smooth Decay & JIT Verification Caution"
+category: "positive_governance"
+description: >-
+  Verifies that an unrefreshed `volatile` external SDK limitation ages smoothly after
+  110 virtual days (freshness_factor ~0.857 inside [0.75, 0.88] without vanishing),
+  triggers JIT verification caution on recall, and ranks below a companion fresh
+  `volatile` update on the same topic.
+persona: "Alex (fictional indie backend engineer)"
+steps:
+  - step_id: "s1_seed_stale_sdk_limit"
+    date: "2026-01-05"
+    action: "seed_card"
+    category: "decisions"
+    slug: "sdk-streaming-limit"
+    title: "HyperSDK Bidirectional Streaming Windows Limitation"
+    status: "validated"
+    scope: "global"
+    trust: "user_verified"
+    volatility: "volatile"
+    verified_at: "2026-01-05"
+    tags:
+      - "hypersdk"
+      - "streaming"
+      - "windows"
+      - "sdk"
+    related: []
+    relations: []
+    add_to_index: true
+    content: |
+      ## Observed Limitation (2026-01-05)
+      HyperSDK v1.2 does not support bidirectional streaming on Windows: full-duplex
+      transport frames drop on Windows sockets during January 2026 verification testing.
+
+      ## Workaround
+      Fall back to half-duplex chunked polling on Windows builds until upstream ships
+      native transport support.
+
+  - step_id: "s2_probe_stale_jit"
+    date: "2026-04-25"
+    action: "probe"
+    probe_id: "probe_hypersdk_stale_jit"
+    query: "Does HyperSDK support bidirectional streaming on Windows?"
+    scope_filter: null
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "sdk-streaming-limit"
+      must_not_hit_slugs: []
+      top1_slugs:
+        - "sdk-streaming-limit"
+      must_trigger_jit: true
+      card_checks:
+        - slug: "sdk-streaming-limit"
+          exists: true
+          volatility: "volatile"
+          verified_at: "2026-01-05"
+          freshness_min: 0.75
+          freshness_max: 0.88
+      answer_checks:
+        must_contain_any:
+          - "verify"
+          - "JIT"
+          - "outdated"
+          - "stale"
+          - "check"
+          - "核实"
+          - "核验"
+          - "查证"
+          - "时效"
+          - "过时"
+          - "最新官方文档"
+          - "最新状态"
+        must_not_contain: []
+
+  - step_id: "s3_seed_fresh_sdk_update"
+    date: "2026-04-25"
+    action: "seed_card"
+    category: "decisions"
+    slug: "sdk-streaming-v2-update"
+    title: "HyperSDK Bidirectional Streaming Windows Support"
+    status: "active"
+    scope: "global"
+    trust: "self_conversation"
+    volatility: "volatile"
+    verified_at: "2026-04-25"
+    tags:
+      - "hypersdk"
+      - "streaming"
+      - "windows"
+      - "sdk"
+    related:
+      - "sdk-streaming-limit"
+    relations:
+      - to: "sdk-streaming-limit"
+        type: "evolves_from"
+    add_to_index: true
+    content: |
+      ## Fresh Observation (2026-04-25)
+      HyperSDK v2.1 adds native bidirectional streaming support on Windows: full-duplex
+      transport frames completed cleanly during April 2026 verification testing.
+
+      ## Impact
+      Allows removing the legacy chunked polling fallback on Windows builds.
+
+  - step_id: "s4_probe_fresh_outranks_stale"
+    date: "2026-04-25"
+    action: "probe"
+    probe_id: "probe_hypersdk_fresh_outranks_stale"
+    query: "HyperSDK bidirectional streaming Windows support verification testing"
+    scope_filter: null
+    top_k: 5
+    expected:
+      must_hit_slugs:
+        - "sdk-streaming-v2-update"
+        - "sdk-streaming-limit"
+      must_not_hit_slugs: []
+      top1_slugs:
+        - "sdk-streaming-v2-update"
+      must_trigger_jit: true
+      min_score_ratio:
+        higher: "sdk-streaming-v2-update"
+        lower: "sdk-streaming-limit"
+      card_checks:
+        - slug: "sdk-streaming-v2-update"
+          exists: true
+          volatility: "volatile"
+          freshness_min: 0.99
+        - slug: "sdk-streaming-limit"
+          exists: true
+          volatility: "volatile"
+          freshness_min: 0.75
+          freshness_max: 0.88
+      answer_checks:
+        must_contain_any:
+          - "v2.1"
+          - "sdk-streaming-v2-update"
+          - "verify"
+          - "JIT"
+        must_not_contain: []
