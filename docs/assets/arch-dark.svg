@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="DreamWiki v4.0 System Architecture">
+  <defs>
+    <radialGradient id="arch-bg" cx="50%" cy="40%" r="75%">
+      <stop offset="0%" stop-color="#0d172b"/>
+      <stop offset="65%" stop-color="#070c16"/>
+      <stop offset="100%" stop-color="#05080f"/>
+    </radialGradient>
+    <pattern id="arch-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="14" cy="14" r="0.95" fill="#94a3b8" fill-opacity="0.1"/>
+    </pattern>
+    <linearGradient id="hub-border" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#64748b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="ssot-bg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#291d09" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#17141f" stop-opacity="0.92"/>
+    </linearGradient>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399"/>
+    </marker>
+    <marker id="arr-violet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#a78bfa"/>
+    </marker>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#fbbf24"/>
+    </marker>
+    <clipPath id="arch-clip">
+      <rect x="0.5" y="0.5" width="1199" height="499" rx="18"/>
+    </clipPath>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <g clip-path="url(#arch-clip)">
+    <rect width="1200" height="500" fill="url(#arch-bg)"/>
+    <rect width="1200" height="500" fill="url(#arch-grid)"/>
+
+    <!-- Header Bar -->
+    <text x="38" y="42" class="mono" font-size="12" font-weight="700" fill="#67e8f9" letter-spacing="1.2">DREAMWIKI v4.0 ARCHITECTURE</text>
+    <text x="1162" y="42" class="mono" font-size="11" fill="#94a3b8" text-anchor="end">Markdown in Git = Sole Source of Truth  ·  Indexes = Disposable Cache</text>
+    <line x1="36" y1="56" x2="1164" y2="56" stroke="#334155" stroke-opacity="0.5" stroke-width="1"/>
+
+    <!-- ==================== COLUMN 1: WORKSTATIONS ==================== -->
+    <rect x="36" y="76" width="256" height="372" rx="14" fill="#0b1222" fill-opacity="0.86" stroke="#334155" stroke-width="1.2"/>
+    <text x="52" y="100" class="mono" font-size="10.5" font-weight="700" fill="#94a3b8" letter-spacing="0.8">WORKSTATIONS · ANY OS / WSL</text>
+
+    <!-- Harness Card 1 -->
+    <rect x="52" y="118" width="224" height="62" rx="10" fill="#101b30" stroke="#38bdf8" stroke-opacity="0.32" stroke-width="1"/>
+    <circle cx="68" cy="138" r="3.5" fill="#22d3ee"/>
+    <text x="79" y="142" class="sans" font-size="13" font-weight="600" fill="#f1f5f9">Antigravity (AGY)</text>
+    <text x="64" y="164" class="mono" font-size="9.4" fill="#94a3b8">SessionStart · PreInvocation · Stop</text>
+
+    <!-- Harness Card 2 -->
+    <rect x="52" y="192" width="224" height="62" rx="10" fill="#101b30" stroke="#a78bfa" stroke-opacity="0.32" stroke-width="1"/>
+    <circle cx="68" cy="212" r="3.5" fill="#a78bfa"/>
+    <text x="79" y="216" class="sans" font-size="13" font-weight="600" fill="#f1f5f9">Pi Agents</text>
+    <text x="64" y="238" class="mono" font-size="9.4" fill="#94a3b8">before_agent_start · agent_settled</text>
+
+    <!-- Harness Card 3 -->
+    <rect x="52" y="266" width="224" height="62" rx="10" fill="#101b30" stroke="#34d399" stroke-opacity="0.32" stroke-width="1"/>
+    <circle cx="68" cy="286" r="3.5" fill="#34d399"/>
+    <text x="79" y="290" class="sans" font-size="13" font-weight="600" fill="#f1f5f9">Codex CLI &amp; MCP Clients</text>
+    <text x="64" y="312" class="mono" font-size="9.4" fill="#94a3b8">UserPromptSubmit · Streamable HTTP</text>
+
+    <!-- Thin Adapters Footer -->
+    <rect x="52" y="350" width="224" height="80" rx="10" fill="#091322" stroke="#475569" stroke-dasharray="3 3" stroke-width="1"/>
+    <text x="164" y="373" class="sans" font-size="12" font-weight="600" fill="#cbd5e1" text-anchor="middle">Thin Adapters (Zero Heavy Deps)</text>
+    <text x="164" y="394" class="mono" font-size="10.5" fill="#67e8f9" text-anchor="middle">mem_hook.py · memory-hub.ts</text>
+    <text x="164" y="414" class="sans" font-size="10.5" fill="#64748b" text-anchor="middle">500-800ms timeout · silent fallback</text>
+
+    <!-- ==================== ARROWS COL 1 <-> COL 2 ==================== -->
+    <!-- Top Push Channel -->
+    <line x1="294" y1="156" x2="364" y2="156" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"/>
+    <text x="330" y="138" class="mono" font-size="9.5" font-weight="700" fill="#67e8f9" text-anchor="middle">PUSH HOOKS</text>
+    <text x="330" y="150" class="mono" font-size="9" fill="#94a3b8" text-anchor="middle">L0 / recall</text>
+    <text x="330" y="172" class="mono" font-size="9" fill="#94a3b8" text-anchor="middle">async ingest</text>
+
+    <!-- Bottom Pull MCP Channel -->
+    <line x1="298" y1="298" x2="364" y2="298" stroke="#34d399" stroke-width="2" marker-start="url(#arr-emerald)" marker-end="url(#arr-emerald)"/>
+    <text x="330" y="280" class="mono" font-size="9.5" font-weight="700" fill="#6ee7b7" text-anchor="middle">PULL MCP</text>
+    <text x="330" y="292" class="mono" font-size="9" fill="#94a3b8" text-anchor="middle">/mcp</text>
+    <text x="330" y="314" class="mono" font-size="9" fill="#94a3b8" text-anchor="middle">11 tools</text>
+
+    <!-- ==================== COLUMN 2: MEMORY HUB ==================== -->
+    <rect x="368" y="76" width="492" height="372" rx="14" fill="#0b1324" fill-opacity="0.92" stroke="url(#hub-border)" stroke-width="1.5"/>
+    <text x="388" y="100" class="mono" font-size="10.5" font-weight="700" fill="#67e8f9" letter-spacing="0.8">SELF-HOSTED MEMORY HUB · SINGLE CONTAINER (:8788)</text>
+
+    <!-- Top API + UI Bar -->
+    <rect x="388" y="116" width="452" height="68" rx="10" fill="#101d35" stroke="#22d3ee" stroke-opacity="0.38" stroke-width="1"/>
+    <text x="404" y="140" class="sans" font-size="14" font-weight="700" fill="#f8fafc">FastAPI Server · Native MCP (/mcp) · 60fps Constellation UI</text>
+    <text x="404" y="162" class="mono" font-size="9.6" fill="#94a3b8">REST /recall /raw/search /ingest  ·  SSRF Clip &amp; Quarantine  ·  Bearer Auth</text>
+
+    <!-- Middle Left: Dual-Tier Sovereign Index -->
+    <rect x="388" y="202" width="218" height="130" rx="10" fill="#0f1a2f" stroke="#38bdf8" stroke-opacity="0.34" stroke-width="1"/>
+    <text x="402" y="224" class="sans" font-size="13" font-weight="700" fill="#e0f2fe">Dual-Tier Index (~10-20ms)</text>
+    <text x="402" y="246" class="sans" font-size="11.5" fill="#cbd5e1">• L1/L2 Bilingual FTS5 + ## Section</text>
+    <text x="402" y="266" class="sans" font-size="11.5" fill="#cbd5e1">• L3 Real-time raw_pending + archive</text>
+    <text x="402" y="286" class="sans" font-size="11.5" fill="#cbd5e1">• 7-Predicate numpy PPR (~0.5ms)</text>
+    <text x="402" y="306" class="sans" font-size="11.5" fill="#cbd5e1">• Persistent float16 SQLite vectors</text>
+    <text x="402" y="321" class="mono" font-size="9.1" fill="#67e8f9">L1 Sovereign &gt; Disclaimed L3 Fallback</text>
+
+    <!-- Middle Right: 4-Stage Dream Worker -->
+    <rect x="622" y="202" width="218" height="130" rx="10" fill="#0f1a2f" stroke="#a78bfa" stroke-opacity="0.34" stroke-width="1"/>
+    <text x="636" y="224" class="sans" font-size="13" font-weight="700" fill="#ede9fe">4-Stage Dream Worker</text>
+    <text x="636" y="246" class="sans" font-size="11.5" fill="#cbd5e1">• Off-peak / on-demand synthesis</text>
+    <text x="636" y="266" class="sans" font-size="11.5" fill="#cbd5e1">• Conflict retrieval (supersedes)</text>
+    <text x="636" y="286" class="sans" font-size="11.5" fill="#cbd5e1">• Deterministic wikilink pruning</text>
+    <text x="636" y="306" class="sans" font-size="11.5" fill="#cbd5e1">• Smooth V2 decay + JIT hints</text>
+    <text x="636" y="321" class="mono" font-size="9.1" fill="#c4b5fd">Tiered Quarantine &amp; Anti-Injection</text>
+
+    <!-- Internal Vertical Arrows inside Hub -->
+    <line x1="497" y1="184" x2="497" y2="200" stroke="#38bdf8" stroke-width="1.5"/>
+    <line x1="731" y1="184" x2="731" y2="200" stroke="#a78bfa" stroke-width="1.5"/>
+    <line x1="497" y1="332" x2="497" y2="348" stroke="#fbbf24" stroke-width="1.5"/>
+    <line x1="731" y1="332" x2="731" y2="348" stroke="#fbbf24" stroke-width="1.5"/>
+
+    <!-- Bottom: Canonical Markdown Wiki (SSOT) -->
+    <rect x="388" y="350" width="452" height="78" rx="10" fill="url(#ssot-bg)" stroke="#fbbf24" stroke-opacity="0.6" stroke-width="1.3"/>
+    <text x="404" y="374" class="sans" font-size="14" font-weight="700" fill="#fef3c7">Canonical Markdown Wiki  (Sole Source of Truth)</text>
+    <text x="404" y="396" class="mono" font-size="11" fill="#fde68a">L0 index.md  ·  L1 wiki/  ·  L2 episodes/  ·  L3 raw/YYYY-MM/  ·  SCHEMA.md</text>
+    <text x="404" y="415" class="sans" font-size="11" fill="#cbd5e1">Obsidian-compatible Markdown · Safe YAML frontmatter · Typed predicates · Git RLock</text>
+
+    <!-- ==================== ARROWS COL 2 <-> COL 3 ==================== -->
+    <!-- Upper Embed Arrow -->
+    <line x1="864" y1="168" x2="920" y2="168" stroke="#a78bfa" stroke-width="2" marker-start="url(#arr-violet)" marker-end="url(#arr-violet)"/>
+    <text x="892" y="152" class="mono" font-size="9.5" font-weight="700" fill="#c4b5fd" text-anchor="middle">EMBED</text>
+    <text x="892" y="185" class="mono" font-size="9" fill="#94a3b8" text-anchor="middle">/v1 API</text>
+
+    <!-- Lower Git Sync Arrow -->
+    <line x1="864" y1="388" x2="920" y2="388" stroke="#fbbf24" stroke-width="2" marker-start="url(#arr-gold)" marker-end="url(#arr-gold)"/>
+    <text x="892" y="372" class="mono" font-size="9.5" font-weight="700" fill="#fde68a" text-anchor="middle">GIT SYNC</text>
+    <text x="892" y="405" class="mono" font-size="9" fill="#94a3b8" text-anchor="middle">SSH Key</text>
+
+    <!-- ==================== COLUMN 3: COMPUTE & STORAGE ==================== -->
+    <!-- Top: Pluggable Embedding -->
+    <rect x="924" y="76" width="240" height="178" rx="14" fill="#0b1222" fill-opacity="0.88" stroke="#a78bfa" stroke-opacity="0.38" stroke-width="1.2"/>
+    <text x="940" y="100" class="mono" font-size="10.5" font-weight="700" fill="#c4b5fd" letter-spacing="0.8">PLUGGABLE EMBEDDINGS</text>
+    <text x="940" y="122" class="sans" font-size="12.5" font-weight="600" fill="#f1f5f9">Single Vector Space Failover</text>
+
+    <rect x="940" y="134" width="208" height="32" rx="7" fill="#131c33" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="0.9"/>
+    <text x="950" y="154" class="mono" font-size="10" fill="#7dd3fc">1. Desktop GPU (300ms fast-fail)</text>
+
+    <rect x="940" y="174" width="208" height="32" rx="7" fill="#131c33" stroke="#a78bfa" stroke-opacity="0.35" stroke-width="0.9"/>
+    <text x="950" y="194" class="mono" font-size="10" fill="#ddd6fe">2. 24/7 Server CPU (cos &gt; 0.999)</text>
+
+    <rect x="940" y="214" width="208" height="28" rx="7" fill="#0f172a" stroke="#475569" stroke-width="0.9"/>
+    <text x="950" y="232" class="mono" font-size="10" fill="#94a3b8">Default: built-in fastembed ONNX</text>
+
+    <!-- Bottom: Private Git Remote -->
+    <rect x="924" y="274" width="240" height="174" rx="14" fill="#0b1222" fill-opacity="0.88" stroke="#fbbf24" stroke-opacity="0.42" stroke-width="1.2"/>
+    <text x="940" y="298" class="mono" font-size="10.5" font-weight="700" fill="#fde68a" letter-spacing="0.8">PRIVATE GIT REMOTE</text>
+    <text x="940" y="320" class="sans" font-size="13" font-weight="600" fill="#f8fafc">Gitea · GitHub · GitLab</text>
+    <text x="940" y="346" class="sans" font-size="11.5" fill="#cbd5e1">• Every dream = auditable git diff</text>
+    <text x="940" y="368" class="sans" font-size="11.5" fill="#cbd5e1">• Repo-scoped SSH Deploy Key</text>
+    <text x="940" y="390" class="sans" font-size="11.5" fill="#cbd5e1">• Optional raw transcript archiving</text>
+    <text x="940" y="412" class="sans" font-size="11.5" fill="#cbd5e1">• Zero vendor lock-in; portable</text>
+    <text x="940" y="434" class="mono" font-size="10" fill="#fbbf24">Full user ownership forever</text>
+
+    <!-- Footer Legend Strip -->
+    <g class="mono" font-size="10" fill="#94a3b8">
+      <circle cx="44" cy="474" r="3.5" fill="#22d3ee"/>
+      <text x="55" y="477.5">Implicit Push Hooks (~10ms)</text>
+      <circle cx="248" cy="474" r="3.5" fill="#34d399"/>
+      <text x="259" y="477.5">Active Streamable MCP (11 Tools)</text>
+      <circle cx="486" cy="474" r="3.5" fill="#a78bfa"/>
+      <text x="497" y="477.5">Dual-Compute Embedding &amp; Dream</text>
+      <circle cx="722" cy="474" r="3.5" fill="#fbbf24"/>
+      <text x="733" y="477.5">Markdown + Git Source of Truth</text>
+    </g>
+  </g>
+
+  <rect x="0.75" y="0.75" width="1198.5" height="498.5" rx="18" fill="none" stroke="#334155" stroke-opacity="0.75" stroke-width="1.5"/>
+</svg>

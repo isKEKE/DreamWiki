@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="DreamWiki — Local-First Personal Memory Hub for AI Coding Agents">
+  <defs>
+    <radialGradient id="bg-grad" cx="28%" cy="42%" r="78%">
+      <stop offset="0%" stop-color="#0f1b33"/>
+      <stop offset="55%" stop-color="#080d18"/>
+      <stop offset="100%" stop-color="#05080f"/>
+    </radialGradient>
+    <radialGradient id="aurora-cyan" cx="78%" cy="48%" r="36%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#6366f1" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#05080f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb-grad" cx="32%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#a5f3fc"/>
+      <stop offset="38%" stop-color="#22d3ee"/>
+      <stop offset="76%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </radialGradient>
+    <linearGradient id="title-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="68%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#67e8f9"/>
+    </linearGradient>
+    <linearGradient id="border-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#64748b" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="glow-seed" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-cyan" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-violet" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dot-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="14" cy="14" r="1" fill="#94a3b8" fill-opacity="0.11"/>
+    </pattern>
+    <filter id="soft-blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <clipPath id="card-clip">
+      <rect x="0.5" y="0.5" width="1199" height="319" rx="18"/>
+    </clipPath>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      @keyframes sonar {
+        0%   { r: 13; opacity: 0.85; stroke-width: 2; }
+        100% { r: 46; opacity: 0;    stroke-width: 0.4; }
+      }
+      @keyframes breathe {
+        0%, 100% { opacity: 0.42; }
+        50%      { opacity: 0.92; }
+      }
+      .sonar-ring { animation: sonar 2.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite; }
+      .sonar-ring-2 { animation: sonar 2.8s cubic-bezier(0.2, 0.7, 0.3, 1) 1.4s infinite; }
+      .pulse-dot { animation: breathe 3.2s ease-in-out infinite; }
+      .pulse-dot-delay { animation: breathe 3.2s ease-in-out 1.6s infinite; }
+    </style>
+  </defs>
+
+  <g clip-path="url(#card-clip)">
+    <!-- Deep Space Canvas -->
+    <rect width="1200" height="320" fill="url(#bg-grad)"/>
+    <rect width="1200" height="320" fill="url(#dot-grid)"/>
+    <rect width="1200" height="320" fill="url(#aurora-cyan)"/>
+
+    <!-- Subtle Orbital Rings on Right -->
+    <g fill="none" stroke="#38bdf8" stroke-opacity="0.09" stroke-width="1">
+      <circle cx="945" cy="158" r="82"/>
+      <circle cx="945" cy="158" r="144" stroke-dasharray="4 6"/>
+      <circle cx="945" cy="158" r="210" stroke-opacity="0.05"/>
+    </g>
+
+    <!-- Right-Side Neural Knowledge Constellation -->
+    <g>
+      <!-- Curved Typed Edges -->
+      <path d="M 945 158 Q 892 104 832 108" fill="none" stroke="#06b6d4" stroke-width="1.8" stroke-opacity="0.72"/>
+      <path d="M 945 158 Q 970 96 1044 82" fill="none" stroke="#10b981" stroke-width="1.8" stroke-opacity="0.72"/>
+      <path d="M 945 158 Q 1030 144 1094 176" fill="none" stroke="#818cf8" stroke-width="1.8" stroke-opacity="0.72"/>
+      <path d="M 945 158 Q 920 218 852 238" fill="none" stroke="#f59e0b" stroke-width="1.8" stroke-opacity="0.72"/>
+      <path d="M 945 158 Q 1008 210 1026 254" fill="none" stroke="#f43f5e" stroke-width="1.5" stroke-opacity="0.65" stroke-dasharray="4 4"/>
+      <path d="M 832 108 Q 782 156 774 202" fill="none" stroke="#475569" stroke-width="1.2" stroke-opacity="0.55"/>
+      <path d="M 1044 82 Q 1104 114 1094 176" fill="none" stroke="#ec4899" stroke-width="1.2" stroke-opacity="0.48" stroke-dasharray="2 3"/>
+      <path d="M 852 238 Q 940 278 1026 254" fill="none" stroke="#475569" stroke-width="1.1" stroke-opacity="0.45"/>
+
+      <!-- Floating Predicate Micro-Pills -->
+      <g class="mono" font-size="9.5" font-weight="600" text-anchor="middle">
+        <rect x="863" y="96" width="54" height="16" rx="4" fill="#070c17" fill-opacity="0.88" stroke="#06b6d4" stroke-opacity="0.65" stroke-width="0.8"/>
+        <text x="890" y="107.5" fill="#22d3ee">governs</text>
+
+        <rect x="973" y="88" width="68" height="16" rx="4" fill="#070c17" fill-opacity="0.88" stroke="#10b981" stroke-opacity="0.65" stroke-width="0.8"/>
+        <text x="1007" y="99.5" fill="#34d399">implements</text>
+
+        <rect x="998" y="150" width="78" height="16" rx="4" fill="#070c17" fill-opacity="0.88" stroke="#818cf8" stroke-opacity="0.65" stroke-width="0.8"/>
+        <text x="1037" y="161.5" fill="#a5b4fc">evolves_from</text>
+
+        <rect x="974" y="210" width="68" height="16" rx="4" fill="#070c17" fill-opacity="0.88" stroke="#f43f5e" stroke-opacity="0.65" stroke-width="0.8"/>
+        <text x="1008" y="221.5" fill="#fda4af">supersedes</text>
+      </g>
+
+      <!-- Node Atmospheric Halos -->
+      <circle cx="945" cy="158" r="36" fill="url(#glow-seed)"/>
+      <circle cx="832" cy="108" r="24" fill="url(#glow-cyan)"/>
+      <circle cx="1044" cy="82" r="22" fill="url(#glow-cyan)"/>
+      <circle cx="1094" cy="176" r="24" fill="url(#glow-violet)"/>
+
+      <!-- Expanding Sonar Waves on Seed Hub -->
+      <circle cx="945" cy="158" r="13" fill="none" stroke="#fbbf24" class="sonar-ring"/>
+      <circle cx="945" cy="158" r="13" fill="none" stroke="#22d3ee" class="sonar-ring-2"/>
+
+      <!-- Nodes -->
+      <!-- Central Seed Hub -->
+      <circle cx="945" cy="158" r="12" fill="#fef3c7" stroke="#fbbf24" stroke-width="2.2"/>
+      <!-- Concepts (Cyan) -->
+      <circle cx="832" cy="108" r="8.5" fill="#22d3ee" stroke="#e0f2fe" stroke-width="1.2"/>
+      <!-- Projects (Emerald) -->
+      <circle cx="1044" cy="82" r="8" fill="#34d399" stroke="#d1fae5" stroke-width="1.2"/>
+      <!-- Ideas (Violet) -->
+      <circle cx="1094" cy="176" r="8" fill="#a78bfa" stroke="#ede9fe" stroke-width="1.2"/>
+      <!-- Decisions (Coral + V2 Aged Dashed Ring) -->
+      <circle cx="852" cy="238" r="7.5" fill="#fb923c" stroke="#ffedd5" stroke-width="1.1"/>
+      <circle cx="852" cy="238" r="12.5" fill="none" stroke="#f59e0b" stroke-width="1.3" stroke-dasharray="3.5 3" class="pulse-dot"/>
+      <!-- Superseded Node -->
+      <circle cx="1026" cy="254" r="6.5" fill="#0b1120" stroke="#fb7185" stroke-width="1.8"/>
+      <!-- Peripheral Episode -->
+      <circle cx="774" cy="202" r="5.5" fill="#64748b" stroke="#cbd5e1" stroke-width="1" class="pulse-dot-delay"/>
+
+      <!-- Crisp Constellation Node Labels -->
+      <g class="sans" font-size="11" font-weight="600" text-anchor="middle">
+        <text x="932" y="185" fill="#fde68a">L1 Sovereign Wiki</text>
+        <text x="832" y="130" fill="#cffafe" font-weight="500">Hybrid + PPR</text>
+        <text x="1044" y="66" fill="#a7f3d0" font-weight="500">Dream Worker</text>
+        <text x="1094" y="200" fill="#ddd6fe" font-weight="500">L3 Raw Tier</text>
+        <text x="852" y="264" fill="#fed7aa" font-weight="500">JIT Epistemic</text>
+        <text x="1026" y="275" fill="#fda4af" font-size="10" font-weight="500">Quarantine T1</text>
+      </g>
+    </g>
+
+    <!-- Left Editorial Content -->
+    <g>
+      <!-- Top Status Eyebrow Pill -->
+      <rect x="64" y="50" width="288" height="26" rx="13" fill="#0d172a" fill-opacity="0.88" stroke="#38bdf8" stroke-opacity="0.28" stroke-width="1"/>
+      <circle cx="80" cy="63" r="3.5" fill="#34d399"/>
+      <circle cx="80" cy="63" r="6.5" fill="#34d399" fill-opacity="0.25" class="pulse-dot"/>
+      <text x="93" y="67" class="mono" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="0.6">LOCAL-FIRST  ·  GIT + MARKDOWN  ·  MCP</text>
+
+      <!-- Brand Orb + Logotype -->
+      <rect x="64" y="98" width="54" height="54" rx="14" fill="url(#orb-grad)"/>
+      <rect x="64" y="98" width="54" height="54" rx="14" fill="none" stroke="#e0f2fe" stroke-opacity="0.45" stroke-width="1"/>
+      <!-- Geometric Constellation 'D' Monogram inside Orb -->
+      <path d="M 81 112 L 92 112 C 101 112 106 117.5 106 125 C 106 132.5 101 138 92 138 L 81 138 Z" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linejoin="round"/>
+      <circle cx="81" cy="112" r="2.4" fill="#ffffff"/>
+      <circle cx="81" cy="138" r="2.4" fill="#ffffff"/>
+      <circle cx="105.5" cy="125" r="2.8" fill="#fef3c7"/>
+
+      <text x="134" y="143" class="sans" font-size="54" font-weight="800" fill="url(#title-grad)" letter-spacing="-1.6">DreamWiki</text>
+
+      <!-- Value Proposition -->
+      <text x="64" y="186" class="sans" font-size="20" font-weight="500" fill="#e2e8f0">Give every AI coding agent a persistent, user-owned brain.</text>
+      <text x="64" y="216" class="sans" font-size="14" fill="#94a3b8">Dual-tier memory (L1 Wiki + L3 Raw)  ·  ~10ms hybrid + PPR recall  ·  4-stage sleep-time consolidation</text>
+
+      <!-- Harness Pills -->
+      <g class="mono" font-size="11" font-weight="500">
+        <rect x="64" y="244" width="136" height="28" rx="8" fill="#0d172a" fill-opacity="0.9" stroke="#334155" stroke-width="1"/>
+        <text x="132" y="262" fill="#cbd5e1" text-anchor="middle">Antigravity (AGY)</text>
+
+        <rect x="210" y="244" width="92" height="28" rx="8" fill="#0d172a" fill-opacity="0.9" stroke="#334155" stroke-width="1"/>
+        <text x="256" y="262" fill="#cbd5e1" text-anchor="middle">Pi Agents</text>
+
+        <rect x="312" y="244" width="92" height="28" rx="8" fill="#0d172a" fill-opacity="0.9" stroke="#334155" stroke-width="1"/>
+        <text x="358" y="262" fill="#cbd5e1" text-anchor="middle">Codex CLI</text>
+
+        <rect x="414" y="244" width="134" height="28" rx="8" fill="#091d26" fill-opacity="0.9" stroke="#22d3ee" stroke-opacity="0.4" stroke-width="1"/>
+        <text x="481" y="262" fill="#67e8f9" text-anchor="middle">Streamable MCP</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Crisp Outer Hairline Border -->
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="18" fill="none" stroke="url(#border-grad)" stroke-width="1.5"/>
+</svg>
