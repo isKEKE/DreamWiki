@@ -1,4 +1,4 @@
-"""Pluggable LLM providers (OpenAI-compatible HTTP and deterministic offline mock)."""
+"""Pluggable LLM providers (OpenAI-compatible HTTP, deterministic offline mock, and isolated Docker agy probe)."""
 
 from __future__ import annotations
 
@@ -224,6 +224,134 @@ class OpenAICompatProvider(ModelProvider):
             changed = True
         return changed
 
+    def _anthropic_messages_url(self) -> str:
+        base = (self.slot.api_base or "").strip().rstrip("/")
+        if base.endswith("/chat/completions"):
+            base = base[: -len("/chat/completions")].rstrip("/")
+        if base.endswith("/messages"):
+            return base
+        return f"{base}/messages"
+
+    def _should_fallback_to_anthropic(self, status_code: int, error_text: str) -> bool:
+        if status_code not in (400, 403, 404):
+            return False
+        model_l = (self.slot.model or "").lower()
+        err_l = (error_text or "").lower()
+        if "claude" not in model_l:
+            return False
+        return (
+            "/chat/completions" in err_l
+            or "chat/completions" in err_l
+            or "messages" in err_l
+            or "不支持" in (error_text or "")
+            or "unsupported" in err_l
+        )
+
+    def _post_with_retry(
+        self,
+        client: httpx.Client,
+        url: str,
+        *,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+    ) -> httpx.Response:
+        max_attempts = 1 if self._transport is not None else 3
+        last_exc: Optional[Exception] = None
+        for attempt in range(max_attempts):
+            try:
+                resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 502, 503, 504) and attempt + 1 < max_attempts:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                return resp
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt + 1 >= max_attempts:
+                    raise
+                time.sleep(1.5 * (attempt + 1))
+        assert last_exc is not None
+        raise last_exc
+
+    def _invoke_anthropic_messages(
+        self,
+        client: httpx.Client,
+        api_key: str,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        json_mode: bool,
+        max_tokens: Optional[int],
+        temperature: Optional[float],
+        t0: float,
+    ) -> LLMCallResult:
+        url = self._anthropic_messages_url()
+        headers = {
+            "x-api-key": api_key,
+            "Authorization": f"Bearer {api_key}",
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        eff_system = system_prompt
+        if json_mode and "json" not in (eff_system or "").lower():
+            eff_system = f"{eff_system}\nReturn ONLY a single valid JSON object.".strip()
+        payload: Dict[str, Any] = {
+            "model": self.slot.model,
+            "max_tokens": self.slot.max_tokens if max_tokens is None else int(max_tokens),
+            "temperature": self.slot.temperature if temperature is None else float(temperature),
+            "system": eff_system,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        resp = self._post_with_retry(client, url, headers=headers, payload=payload)
+        if (
+            resp.status_code == 400
+            and "temperature" in payload
+            and ("temperature" in (resp.text or "").lower())
+        ):
+            payload.pop("temperature", None)
+            resp = self._post_with_retry(client, url, headers=headers, payload=payload)
+        if resp.status_code >= 400:
+            raise RuntimeError(
+                f"Anthropic Messages API HTTP {resp.status_code} (model={self.slot.model}): {resp.text[:400]}"
+            )
+        raw_response = resp.text
+        data = resp.json()
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+        blocks = data.get("content") or []
+        if isinstance(blocks, list):
+            text = "".join(
+                str(part.get("text") or "")
+                for part in blocks
+                if isinstance(part, dict) and part.get("type", "text") == "text"
+            )
+        else:
+            text = str(blocks or "")
+        stop_reason = data.get("stop_reason")
+        raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        prompt_tokens = int(raw_usage.get("input_tokens") or raw_usage.get("prompt_tokens") or 0)
+        completion_tokens = int(raw_usage.get("output_tokens") or raw_usage.get("completion_tokens") or 0)
+        usage = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+        parsed_json: Optional[Dict[str, Any]] = None
+        if json_mode:
+            try:
+                parsed_json = _extract_json_obj(text)
+            except Exception as exc:
+                raise ValueError(f"{exc} (stop_reason={stop_reason})") from exc
+
+        return LLMCallResult(
+            text=text,
+            parsed_json=parsed_json,
+            raw_response=raw_response or json.dumps(data, ensure_ascii=False),
+            model=self.slot.model,
+            provider=self.slot.provider,
+            usage=usage,
+            latency_ms=latency_ms,
+        )
+
     def _invoke(
         self,
         system_prompt: str,
@@ -253,21 +381,49 @@ class OpenAICompatProvider(ModelProvider):
             temperature=temperature,
         )
 
-        client_kwargs: Dict[str, Any] = {"timeout": float(self.slot.timeout)}
-        if self.slot.api_proxy:
-            client_kwargs["proxy"] = self.slot.api_proxy
+        client_kwargs: Dict[str, Any] = {"timeout": float(self.slot.timeout), "trust_env": False}
+        resolved_proxy = (
+            self.slot.resolve_api_proxy()
+            if hasattr(self.slot, "resolve_api_proxy") and callable(self.slot.resolve_api_proxy)
+            else self.slot.api_proxy
+        )
+        resolved_proxy = str(resolved_proxy or "").strip()
+        if resolved_proxy:
+            client_kwargs["proxy"] = resolved_proxy
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
 
         t0 = time.perf_counter()
         with httpx.Client(**client_kwargs) as client:
-            resp = client.post(url, headers=headers, json=payload)
+            if (self.slot.api_base or "").strip().rstrip("/").endswith("/messages"):
+                return self._invoke_anthropic_messages(
+                    client,
+                    api_key,
+                    system_prompt,
+                    user_prompt,
+                    json_mode=json_mode,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    t0=t0,
+                )
+            resp = self._post_with_retry(client, url, headers=headers, payload=payload)
             retries = 0
             while resp.status_code == 400 and retries < 2:
                 if not self._maybe_strip_unsupported_fields(payload, resp.text):
                     break
                 retries += 1
-                resp = client.post(url, headers=headers, json=payload)
+                resp = self._post_with_retry(client, url, headers=headers, payload=payload)
+            if self._should_fallback_to_anthropic(resp.status_code, resp.text):
+                return self._invoke_anthropic_messages(
+                    client,
+                    api_key,
+                    system_prompt,
+                    user_prompt,
+                    json_mode=json_mode,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    t0=t0,
+                )
             if resp.status_code >= 400:
                 raise RuntimeError(
                     f"LLM API HTTP {resp.status_code} (model={self.slot.model}): {resp.text[:400]}"
@@ -1007,6 +1163,10 @@ def build_provider(slot: ModelSlotConfig) -> ModelProvider:
         return ScriptedMockProvider(slot)
     if slot.provider == "openai_compat":
         return OpenAICompatProvider(slot)
+    if slot.provider == "docker_agy":
+        from .docker_probe import DockerAgyProvider
+
+        return DockerAgyProvider(slot)
     raise ValueError(f"Unsupported model provider: {slot.provider!r}")
 
 

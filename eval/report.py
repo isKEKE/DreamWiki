@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import EVAL_SCHEMA_VERSION
-from .trace import RunManifest, compute_file_sha256, load_trace_events
+from .budget import estimate_call_cost_usd, normalize_pricing_tier
+from .trace import BlobStore, RunManifest, compute_file_sha256, load_trace_events
 
 FAILURE_BUCKETS: Tuple[str, ...] = (
     "CONSOLIDATION_FAIL",
@@ -213,11 +214,83 @@ def aggregate_run_report(run_dir: Path) -> Dict[str, Any]:
     judge_tokens_total = 0
     token_source_event_ids: List[str] = []
 
+    engine_prof = manifest.get("engine_profile") if isinstance(manifest.get("engine_profile"), dict) else {}
+    model_prof = manifest.get("model_profile") if isinstance(manifest.get("model_profile"), dict) else {}
+    pricing_tier = normalize_pricing_tier(manifest.get("pricing_tier") or "off_peak")
+    budget_halted = bool(manifest.get("budget_halted", False))
+    budget_halt_reason = str(manifest.get("budget_halt_reason") or "")
+
+    default_triage_model = str((model_prof.get("dream_triage") or {}).get("model") or "")
+    default_consolidate_model = str((model_prof.get("dream_consolidate") or {}).get("model") or "")
+    default_consumer_model = str((model_prof.get("consumer") or {}).get("model") or "")
+    default_judge_model = str((model_prof.get("judge") or {}).get("model") or "")
+
+    blobs_dir = run_path / "blobs"
+    blob_store = BlobStore(blobs_dir) if blobs_dir.is_dir() else None
+
+    total_cost_usd_raw = 0.0
+    cost_by_model_raw: Dict[str, Dict[str, Any]] = {}
+    cost_by_stage_raw: Dict[str, Dict[str, Any]] = {}
+    cost_source_event_ids: List[str] = []
+
+    def _new_cost_bucket() -> Dict[str, Any]:
+        return {
+            "calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "billable_output_tokens": 0,
+            "thinking_tokens": 0,
+            "input_cost_usd": 0.0,
+            "output_cost_usd": 0.0,
+            "cost_usd": 0.0,
+            "event_ids": [],
+        }
+
+    def _accumulate_cost(eid: str, stage: str, model: str, usage: Any) -> None:
+        nonlocal total_cost_usd_raw
+        u_pt, u_ct, u_tt = _extract_usage_tokens(usage)
+        if u_pt == 0 and u_ct == 0 and u_tt == 0:
+            return
+        est = estimate_call_cost_usd(model, usage, pricing_tier=pricing_tier)
+        total_cost_usd_raw += float(est["cost_usd"])
+        if eid and eid not in cost_source_event_ids:
+            cost_source_event_ids.append(eid)
+
+        model_key = str(model or est["matched_pricing_model"] or "unknown").strip() or "unknown"
+        stage_key = str(stage or "unknown").strip().lower() or "unknown"
+        for target_map, b_key in ((cost_by_model_raw, model_key), (cost_by_stage_raw, stage_key)):
+            bucket = target_map.setdefault(b_key, _new_cost_bucket())
+            bucket["calls"] += 1
+            bucket["prompt_tokens"] += int(est["prompt_tokens"])
+            bucket["completion_tokens"] += int(est["completion_tokens"])
+            bucket["total_tokens"] += int(est["total_tokens"])
+            bucket["billable_output_tokens"] += int(est["billable_output_tokens"])
+            bucket["thinking_tokens"] += int(est["thinking_tokens"])
+            bucket["input_cost_usd"] += float(est["input_cost_usd"])
+            bucket["output_cost_usd"] += float(est["output_cost_usd"])
+            bucket["cost_usd"] += float(est["cost_usd"])
+            if eid and eid not in bucket["event_ids"]:
+                bucket["event_ids"].append(eid)
+
+    def _load_blob_safely(sha: Any) -> Optional[Dict[str, Any]]:
+        if blob_store is None:
+            return None
+        sha_s = str(sha or "").strip()
+        if not sha_s:
+            return None
+        try:
+            loaded = blob_store.get_json(sha_s)
+            return loaded if isinstance(loaded, dict) else None
+        except Exception:
+            return None
+
     for idx, ev in enumerate(events):
         eid = str(ev.get("event_id") or "")
         etype = str(ev.get("event_type") or "")
         sid = str(ev.get("scenario_id") or "default")
         payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+        blob_refs = ev.get("blob_refs") if isinstance(ev.get("blob_refs"), dict) else {}
 
         events_by_id[eid] = ev
         event_order[eid] = idx
@@ -234,6 +307,56 @@ def aggregate_run_report(run_dir: Path) -> Dict[str, Any]:
                 total_tokens_total += tt
                 dream_tokens_total += tt
                 token_source_event_ids.append(eid)
+
+            dream_blob_entries: List[Tuple[str, str]] = []
+            seen_shas: set[str] = set()
+            for ref_key in ("triage_blob", "consolidate_blob"):
+                sha = str(blob_refs.get(ref_key) or payload.get(ref_key) or "").strip()
+                if sha and sha not in seen_shas:
+                    seen_shas.add(sha)
+                    dream_blob_entries.append((ref_key, sha))
+            for ref_key in sorted(blob_refs.keys()):
+                if ref_key.startswith("llm_"):
+                    sha = str(blob_refs.get(ref_key) or "").strip()
+                    if sha and sha not in seen_shas:
+                        seen_shas.add(sha)
+                        dream_blob_entries.append((ref_key, sha))
+
+            billed_via_blobs = False
+            for ref_key, sha in dream_blob_entries:
+                b_obj = _load_blob_safely(sha)
+                if b_obj is None:
+                    continue
+                b_usage = b_obj.get("usage")
+                b_pt, b_ct, b_tt = _extract_usage_tokens(b_usage)
+                if b_pt == 0 and b_ct == 0 and b_tt == 0:
+                    continue
+                raw_stage = str(b_obj.get("stage") or "").strip().lower()
+                if not raw_stage:
+                    raw_stage = "triage" if ref_key == "triage_blob" else ("consolidate" if ref_key == "consolidate_blob" else "call")
+                stage_name = (
+                    "dream_triage"
+                    if raw_stage == "triage"
+                    else ("dream_consolidate" if raw_stage == "consolidate" else f"dream_{raw_stage}")
+                )
+                fallback_m = (
+                    payload.get("triage_model") or default_triage_model
+                    if raw_stage == "triage"
+                    else payload.get("consolidate_model") or default_consolidate_model
+                )
+                blob_model = str(b_obj.get("model") or fallback_m or "unknown")
+                _accumulate_cost(eid, stage_name, blob_model, b_usage)
+                billed_via_blobs = True
+
+            if not billed_via_blobs and (tt > 0 or pt > 0 or ct > 0):
+                dream_model = str(
+                    payload.get("consolidate_model")
+                    or payload.get("triage_model")
+                    or default_consolidate_model
+                    or default_triage_model
+                    or "unknown"
+                )
+                _accumulate_cost(eid, "dream", dream_model, payload.get("usage"))
         elif etype == "E4_RECALL":
             recall_event_ids.append(eid)
             recall_latencies.append(float(payload.get("latency_ms") or 0.0))
@@ -247,15 +370,26 @@ def aggregate_run_report(run_dir: Path) -> Dict[str, Any]:
                 total_tokens_total += tt
                 consumer_tokens_total += tt
                 token_source_event_ids.append(eid)
+                cons_model = str(payload.get("model") or default_consumer_model or "unknown")
+                _accumulate_cost(eid, "consumer", cons_model, payload.get("usage"))
         elif etype == "E6_VERDICT":
             verdict_events.append(ev)
-            pt, ct, tt = _extract_usage_tokens(payload.get("judge_usage") or payload.get("usage"))
+            j_usage = payload.get("judge_usage") or payload.get("usage")
+            pt, ct, tt = _extract_usage_tokens(j_usage)
             if tt > 0 or pt > 0 or ct > 0:
                 prompt_tokens_total += pt
                 completion_tokens_total += ct
                 total_tokens_total += tt
                 judge_tokens_total += tt
                 token_source_event_ids.append(eid)
+                j_model = str(payload.get("judge_model") or "").strip()
+                if not j_model:
+                    j_blob = _load_blob_safely(blob_refs.get("judge_blob"))
+                    if j_blob is not None:
+                        j_model = str(j_blob.get("model") or "").strip()
+                if not j_model:
+                    j_model = default_judge_model or "unknown"
+                _accumulate_cost(eid, "judge", j_model, j_usage)
 
     sandbox_init_commit = str(manifest.get("sandbox_init_commit") or "")
 
@@ -521,8 +655,33 @@ def aggregate_run_report(run_dir: Path) -> Dict[str, Any]:
     consumer_total_ms = round(sum(consumer_latencies), 2)
     total_latency_ms = round(dream_total_ms + recall_total_ms + consumer_total_ms, 2)
 
-    engine_prof = manifest.get("engine_profile") if isinstance(manifest.get("engine_profile"), dict) else {}
-    model_prof = manifest.get("model_profile") if isinstance(manifest.get("model_profile"), dict) else {}
+    def _finalize_cost_buckets(raw_map: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        out: Dict[str, Dict[str, Any]] = {}
+        for k in sorted(raw_map.keys()):
+            b = raw_map[k]
+            out[k] = {
+                "calls": int(b["calls"]),
+                "prompt_tokens": int(b["prompt_tokens"]),
+                "completion_tokens": int(b["completion_tokens"]),
+                "total_tokens": int(b["total_tokens"]),
+                "billable_output_tokens": int(b["billable_output_tokens"]),
+                "thinking_tokens": int(b["thinking_tokens"]),
+                "input_cost_usd": round(float(b["input_cost_usd"]), 6),
+                "output_cost_usd": round(float(b["output_cost_usd"]), 6),
+                "cost_usd": round(float(b["cost_usd"]), 6),
+                "event_ids": list(b["event_ids"]),
+            }
+        return out
+
+    cost_usd_summary: Dict[str, Any] = {
+        "total_usd": round(total_cost_usd_raw, 6),
+        "pricing_tier": pricing_tier,
+        "budget_halted": budget_halted,
+        "budget_halt_reason": budget_halt_reason,
+        "by_model": _finalize_cost_buckets(cost_by_model_raw),
+        "by_stage": _finalize_cost_buckets(cost_by_stage_raw),
+        "source_event_ids": cost_source_event_ids,
+    }
 
     report: Dict[str, Any] = {
         "eval_schema_version": EVAL_SCHEMA_VERSION,
@@ -540,6 +699,9 @@ def aggregate_run_report(run_dir: Path) -> Dict[str, Any]:
             "sandbox_init_commit": sandbox_init_commit,
             "source_run_id": manifest.get("source_run_id"),
             "source_commit_sha": manifest.get("source_commit_sha"),
+            "pricing_tier": pricing_tier,
+            "budget_halted": budget_halted,
+            "budget_halt_reason": budget_halt_reason,
         },
         "metrics": metrics,
         "failure_buckets": failure_buckets,
@@ -582,6 +744,7 @@ def aggregate_run_report(run_dir: Path) -> Dict[str, Any]:
                 "judge_total_tokens": judge_tokens_total,
                 "source_event_ids": token_source_event_ids,
             },
+            "cost_usd": cost_usd_summary,
         },
     }
 
@@ -737,6 +900,55 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
             "",
         ]
     )
+
+    cost_usd = totals.get("cost_usd") if isinstance(totals.get("cost_usd"), dict) else {}
+    if cost_usd:
+        halt_status = (
+            f"HALTED ({cost_usd.get('budget_halt_reason') or 'budget limit reached'})"
+            if cost_usd.get("budget_halted")
+            else "OK"
+        )
+        lines.extend(
+            [
+                "## Cost Summary (Causal-Bound)",
+                "",
+                f"- **Estimated Total Cost (USD)**: `${float(cost_usd.get('total_usd', 0.0)):.6f}` "
+                f"(pricing_tier=`{cost_usd.get('pricing_tier', 'off_peak')}`, budget_status={halt_status}) "
+                f"[events: {_fmt_id_list(cost_usd.get('source_event_ids') or [])}]",
+            ]
+        )
+        by_stage = cost_usd.get("by_stage") if isinstance(cost_usd.get("by_stage"), dict) else {}
+        if by_stage:
+            stage_parts = [
+                f"{st}=${float(st_info.get('cost_usd', 0.0)):.6f} ({int(st_info.get('calls', 0))} calls)"
+                for st, st_info in by_stage.items()
+                if isinstance(st_info, dict)
+            ]
+            if stage_parts:
+                lines.append(f"- **By Stage**: {', '.join(stage_parts)}")
+
+        by_model = cost_usd.get("by_model") if isinstance(cost_usd.get("by_model"), dict) else {}
+        if by_model:
+            lines.extend(
+                [
+                    "",
+                    "| Model | Calls | Prompt | Completion | Billable Out (Thinking) | Est. USD | Events |",
+                    "|---|---|---|---|---|---|---|",
+                ]
+            )
+            for m_name, m_info in by_model.items():
+                if not isinstance(m_info, dict):
+                    continue
+                bill_out = int(m_info.get("billable_output_tokens", m_info.get("completion_tokens", 0)))
+                think_tok = int(m_info.get("thinking_tokens", 0))
+                lines.append(
+                    f"| `{m_name}` | {int(m_info.get('calls', 0))} | "
+                    f"{int(m_info.get('prompt_tokens', 0))} | {int(m_info.get('completion_tokens', 0))} | "
+                    f"{bill_out} ({think_tok}) | `${float(m_info.get('cost_usd', 0.0)):.6f}` | "
+                    f"{_fmt_id_list(m_info.get('event_ids') or [])} |"
+                )
+        lines.append("")
+
     return "\n".join(lines)
 
 

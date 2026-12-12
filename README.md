@@ -48,7 +48,7 @@ Modern AI coding agents excel at reasoning and tool execution, yet long-term col
   - **Tiered Quarantine Isolation**: External clips (`/connectors/clip` & `memory_clip`) and `wiki/profile/*` always stage into `/data/index/quarantine/` with heuristic prompt-injection checks; `index.md` uses a 4-gate tiered guardrail—purely additive safe updates (`<= INDEX_AUTO_PASS_MAX_CHANGE_RATIO`, no removed `[[slug]]`, zero injection flags) auto-pass so L0 never freezes when you rarely open the web UI, while deletions or large/risky diffs still quarantine.
   - **Optional Quick Verify & Stale Audit**: `POST /cards/{slug}/verify` remains available as a 1-click optional shortcut; `GET /audit/stale` inspects aged `volatile` cards with live `freshness_factor`.
 - **Sub-20 ms Bilingual Hybrid + `numpy` PPR Multi-Hop Recall (CPU-Only)**: Fuses ASCII + CJK n-gram SQLite FTS5 (with signed-BM25 normalization preventing small-corpus negative-IDF inversion, pre-filter `eligible_slugs` scoping, and strict project-scoped `episodes/` isolation across FTS5 & PPR), incremental `sha256`-cached section-chunked ONNX embeddings (`paraphrase-multilingual-MiniLM-L12-v2`, single-card updates recompute only changed cards; `POST /reindex?full=true` forces full rebuild), smooth `volatile` freshness weighting, and weighted directed **Personalized PageRank (PPR)** multi-hop diffusion (~0.5 ms in pure `numpy`)—no graph database or GPU required.
-- **Causal Capability Regression & 4-Layer Reverse-Audit Harness (v3.1)**: Ships a standalone, zero-new-dependency verification wind tunnel under [`eval/`](eval/) (`python -m eval.cli run | replay | diff | audit`) featuring physically isolated empty-brain sandboxes (zero Git remotes, zero host config/personal repo access), deterministic virtual clock (`as_of_date`) time compression, 7 open fictional-persona L2 positive/guardrail scenarios, orthogonal `EngineProfile` × `ModelProfile` multi-family ablations, zero-Dream `Frozen Brain Replay`, content-addressed redacted causal evidence packs (`E1`–`E6`), and a stateless 4-layer reverse auditor (`VERIFIED` / `CONTESTED` / `INVALID`).
+- **Causal Capability Regression & 4-Layer Reverse-Audit Harness (v3.1+)**: Ships a standalone, zero-new-dependency verification wind tunnel under [`eval/`](eval/) (`python -m eval.cli run | replay | diff | audit | longmemeval | matrix`) featuring physically isolated empty-brain sandboxes (zero Git remotes, zero host config/personal repo access), deterministic virtual clock (`as_of_date`) time compression, 7 open fictional-persona L2 positive/guardrail scenarios, a curated 30-question LongMemEval-S stratified slice adapter, real-time USD budget circuit-breaking (`--max-budget-usd`, thinking-token aware), 5-family live model matrix orchestration with zero-Dream `Frozen Brain Replay`, an ephemeral read-only Docker `agy -p` consumer probe, content-addressed redacted causal evidence packs (`E1`–`E6`), a stateless 4-layer reverse auditor (`VERIFIED` / `CONTESTED` / `INVALID`), and sanitized `VERIFIED`-only baseline summaries under `eval/baselines/`.
 - **Interactive Dark Optical-Glass Constellation UI (v3.1)**: Built-in zero-CDN 60fps Canvas knowledge constellation at `/` (`UI_LOCALE=en|zh-CN`) with live PPR multi-hop photon-pulse visualization, objective observation-age rings & decay gauges (`freshness_factor`) for aged `V2` nodes, hollow subtle glow rings for `T1` external nodes, conditional top-bar `⚠ Review N` pill + Quarantine diff/risk review modal (auto-hidden when 0), and slide-over Markdown/2-hop inspector.
 - **Hardened Single-Container Security**: Global Git `RLock` preventing concurrent `.git/index.lock` races, optional `MEMORY_API_TOKEN` Bearer auth middleware (open when empty for private LAN/Tailnet; enforced on write/admin/MCP routes while keeping `GET /health` open), SSRF protection on `/connectors/clip` (http/https only, blocks loopback/private/link-local/CGNAT IPs across redirects, 2 MB body hard cap), cross-category slug collision guard (`409 Conflict`), and `ARCHIVE_RAW_TO_GIT=true|false` privacy toggle.
 - **Dual-Channel Harness Integration**:
@@ -191,9 +191,12 @@ DreamWiki/
 │   └── 06-causal-eval-harness.md       # Causal capability regression harness & 4-layer reverse audit
 ├── eval/
 │   ├── scenarios/                      # 7 open, zero-privacy L2 timeline scenarios (positive + guardrail pairs)
-│   ├── sandbox.py / trace.py / ...     # Isolated sandbox, virtual clock, orthogonal profiles, Frozen Brain Replay & CLI
+│   ├── datasets/ & matrices/           # LongMemEval-S 30q stratified adapter & 5-family budget-capped matrix specs
+│   ├── baselines/                      # Sanitized, VERIFIED-only aggregate milestone summaries (v3.1-wave2-summary.*)
+│   ├── docker/ & docker_probe.py       # Ephemeral read-only Docker `agy -p` probe (zero host config mount)
+│   ├── budget.py / matrix.py / ...     # Hard budget circuit-breaker, sandbox, virtual clock, Replay & CLI
 │   ├── auditor.py                      # Independent 4-layer reverse auditor (L1-L4 -> VERIFIED / CONTESTED / INVALID)
-│   └── tests/test_eval_harness.py      # Offline end-to-end regression & tamper-detection test suite
+│   └── tests/                          # Offline regression, budget-guard, container-isolation & tamper test suites
 ├── server/
 │   ├── Dockerfile                      # Single Python 3.12 container image
 │   ├── requirements.txt
@@ -216,7 +219,7 @@ DreamWiki/
     └── install.sh                      # One-command Linux / macOS / WSL workstation installer
 ```
 
-> **Testing & Causal Capability Regression**: Alongside server unit tests (`server/tests/`), [`eval/`](eval/) provides an isolated, virtual-clock capability regression wind tunnel (`python -m eval.cli run | replay | diff | audit`) with 7 open L2 scenarios, orthogonal `EngineProfile` × `ModelProfile` ablations, Frozen Brain Replay, and an independent 4-layer reverse auditor. See [06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md).
+> **Testing & Causal Capability Regression**: Alongside server unit tests (`server/tests/`), [`eval/`](eval/) provides an isolated, virtual-clock capability regression wind tunnel (`python -m eval.cli run | replay | diff | audit | longmemeval | matrix`) with 7 open L2 scenarios, a curated LongMemEval-S 30-question slice, `--max-budget-usd` real-time billing circuit-breakers, 5-family matrix + Docker `agy -p` probe support, Frozen Brain Replay, a 4-layer reverse auditor, and sanitized `VERIFIED`-only baseline outputs (`eval/baselines/v3.1-wave2-summary.md`). See [06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md).
 
 ---
 
@@ -229,7 +232,7 @@ All in-depth engineering specifications and runbooks live in [`docs/`](docs/):
 3. **[03 · Server Deployment Guide](docs/03-server-deployment.md)** — Deploying the container on a NAS/VPS, scoping Git Deploy Keys, configuring DeepSeek / OpenAI-compatible models, and private network exposure.
 4. **[04 · Workstation Onboarding](docs/04-new-machine-quickstart.md)** — Attaching new Windows, Linux, macOS, or WSL machines in minutes, plus proxy and TLS troubleshooting.
 5. **[05 · Operations, Tuning & Lessons Learned](docs/05-operations-and-tuning.md)** — Production calibration notes (section chunking, `0.52` recall threshold, reasoning-model token budgets), Git auditing, disaster recovery, and migrating legacy cloud chat exports.
-6. **[06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)** — Isolated empty-brain wind tunnel, virtual clock (`as_of_date`), 7 open L2 scenarios, Frozen Brain Replay, E1–E6 causal evidence packs, and the 4-layer reverse-audit protocol.
+6. **[06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)** — Isolated empty-brain wind tunnel, virtual clock (`as_of_date`), 7 open L2 scenarios, real-time budget circuit-breaker, curated LongMemEval-S slice, 5-family matrix & Docker `agy -p` probe, Frozen Brain Replay, 4-layer reverse audit, and `VERIFIED`-only `eval/baselines/` summaries.
 
 ---
 

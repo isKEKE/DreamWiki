@@ -1079,7 +1079,7 @@ def evaluate_consumer_answer(
         if must_contain_any:
             effective_expected.extend(matched_any if matched_any else must_contain_any)
 
-        judge_payload = {
+        judge_payload: Dict[str, Any] = {
             "query": query,
             "recall_hint": recall_hint,
             "answer": text,
@@ -1088,6 +1088,9 @@ def evaluate_consumer_answer(
             "must_not_include": must_not_contain,
             "expected_terms": effective_expected,
         }
+        for extra_key in ("reference_answer", "question_type", "is_abstention", "judge_rubric"):
+            if extra_key in checks and checks[extra_key] not in (None, ""):
+                judge_payload[extra_key] = checks[extra_key]
         judge_user = json.dumps(judge_payload, ensure_ascii=False, indent=2)
         call_res = judge_provider.complete_json(judge_sys, judge_user)
         judge_result = dict(call_res.parsed_json or {})
@@ -1110,6 +1113,9 @@ def evaluate_consumer_answer(
                     "latency_ms": float(call_res.latency_ms or 0.0),
                 }
             )
+        if bool(checks.get("judge_authoritative")):
+            # Semantic judge overrides deterministic substring fallback while keeping must_not_contain active
+            failures = [f for f in failures if f.get("check") == "must_not_contain"]
         if judge_result.get("passed") is False:
             failures.append(
                 {

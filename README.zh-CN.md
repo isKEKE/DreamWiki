@@ -48,7 +48,7 @@
   - **分级 Quarantine 隔离护栏**：外部剪藏（`T1`）与 `wiki/profile/*` 始终进入 `/data/index/quarantine/` 并附启发式注入风险标记；`index.md` 采用四重门禁分级放行——纯增量追加且无删卡行、改动占比 ≤ `INDEX_AUTO_PASS_MAX_CHANGE_RATIO`（默认 `0.20`）且零注入风险时自动落盘（长期不开星图 L0 底图也不会冻结），删卡/大改/高风险仍强制拦截进隔离审阅。
   - **可选快捷复核与时龄审计**：保留 `POST /cards/{slug}/verify` 作为低干扰可选捷径；`GET /audit/stale` 列出带实时 `freshness_factor` 的陈旧易变卡。
 - **纯 CPU ~10–20 ms 双语混合 + 增量向量 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5（含小语料负 IDF 防反转的有符号 BM25 归一化、`eligible_slugs` 预过滤与跨 FTS5/PPR 的项目级 `episodes/` 作用域隔离）、按卡片 `sha256` 指纹增量缓存的段落级 ONNX 向量（单卡写入仅重算变更卡片，较全量重建提速 >20x；`POST /reindex?full=true` 支持强制全量重建）、平滑时效加权与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），无需图数据库或 GPU。
-- **因果能力回归验证台与独立四层反向审计（v3.1）**：在 [`eval/`](eval/) 提供零新增第三方依赖的独立验证风洞（`python -m eval.cli run | replay | diff | audit`），支持物理隔离空脑沙盒（零 Git 远端、绝不碰个人记忆仓与宿主机配置）、虚拟时钟（`as_of_date`）跨月时间压缩、7 套全公开虚构角色 L2 正/负向剧本、正交 `EngineProfile` × `ModelProfile` 多家族消融、零 Dream 调用的 `Frozen Brain Replay`、内容寻址脱敏因果证据包（`E1`–`E6`）以及无状态四层反向审计器（`VERIFIED` / `CONTESTED` / `INVALID`）。
+- **因果能力回归验证台与独立四层反向审计（v3.1+）**：在 [`eval/`](eval/) 提供零新增第三方依赖的独立验证风洞（`python -m eval.cli run | replay | diff | audit | longmemeval | matrix`），支持物理隔离空脑沙盒（零 Git 远端、绝不碰个人记忆仓与宿主机配置）、虚拟时钟（`as_of_date`）跨月时间压缩、7 套全公开虚构角色 L2 正/负向剧本、LongMemEval-S 精选 30 题分层切片适配器、实时美元硬预算熔断（`--max-budget-usd`，含 thinking token 计费）、五大家族实弹矩阵编排与零 Dream `Frozen Brain Replay`、一次性只读 Docker `agy -p` 消费探针、内容寻址脱敏因果证据包（`E1`–`E6`）、无状态四层反向审计器（`VERIFIED` / `CONTESTED` / `INVALID`）以及 `eval/baselines/` 仅收录 `VERIFIED` 运行的脱敏聚合基线。
 - **暗色光学玻璃交互式知识星图 UI（v3.1）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、客观的陈旧 `V2` 观测时龄环与衰减标尺（`freshness_factor`）、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）以及左下角 `◷ 外部时龄观测` 快捷过滤。
 - **工程与安全加固**：统一 Git `RLock` 互斥锁消除 `.git/index.lock` 并发冲突；可选 `MEMORY_API_TOKEN` Bearer 鉴权中间件（留空保持私网免鉴权直连，非空时保护写接口、`/dream/*`、`/connectors/*`、`/quarantine/*`、`/reindex` 与 `/mcp`，`GET /health` 保持可探活）；`/connectors/clip` SSRF 防护（仅允许 `http/https`、含重定向复检拦截内网/回环/链路本地/CGNAT IP、响应体硬上限 2MB）；跨目录同名 slug 冲突保护（409）；`ARCHIVE_RAW_TO_GIT` 原始对话入库开关。
 - **Push + Pull 双通道接入**：
@@ -191,9 +191,12 @@ DreamWiki/
 │   └── 06-causal-eval-harness.md       # 因果能力回归验证台与四层反向审计协议（EN）
 ├── eval/
 │   ├── scenarios/                      # 7 套全公开零隐私 L2 时间轴剧本（正向能力 × 负向护栏）
-│   ├── sandbox.py / trace.py / ...     # 隔离空脑沙盒、虚拟时钟、正交配置、冻结重放与 CLI
+│   ├── datasets/ & matrices/           # LongMemEval-S 30 题分层切片适配器与五大家族预算封顶矩阵配置
+│   ├── baselines/                      # 仅采纳 VERIFIED 证据包自动导出的脱敏聚合里程碑基线（v3.1-wave2-summary.*）
+│   ├── docker/ & docker_probe.py       # 一次性只读 Docker `agy -p` 隔离消费探针（零宿主机配置挂载）
+│   ├── budget.py / matrix.py / ...     # 实时硬预算熔断、空脑沙盒、虚拟时钟、冻结重放与统一 CLI
 │   ├── auditor.py                      # 独立四层反向审计器（L1–L4 -> VERIFIED / CONTESTED / INVALID）
-│   └── tests/test_eval_harness.py      # 全离线端到端回归与篡改抓包测试套件
+│   └── tests/                          # 全离线回归、熔断止损、容器隔离与防篡改抓包测试套件
 ├── server/
 │   ├── Dockerfile                      # 单容器 Python 3.12 镜像定义
 │   ├── requirements.txt
@@ -216,7 +219,7 @@ DreamWiki/
     └── install.sh                      # Linux / macOS / WSL 新机一键安装脚本
 ```
 
-> **测试与因果能力回归验证**：除服务端单测（`server/tests/`）外，[`eval/`](eval/) 提供物理隔离、支持虚拟时钟压缩的因果能力回归验证台（`python -m eval.cli run | replay | diff | audit`），内置 7 套公开 L2 剧本、正交 `EngineProfile` × `ModelProfile` 消融对照、Frozen Brain Replay 零梦游复算与独立四层反向审计器。详见 [06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)。
+> **测试与因果能力回归验证**：除服务端单测（`server/tests/`）外，[`eval/`](eval/) 提供物理隔离、支持虚拟时钟压缩的因果能力回归验证台（`python -m eval.cli run | replay | diff | audit | longmemeval | matrix`），内置 7 套公开 L2 剧本、LongMemEval-S 30 题分层切片、`--max-budget-usd` 实时计费硬熔断、五大家族矩阵与 Docker `agy -p` 隔离探针、Frozen Brain Replay、独立四层反向审计器，以及仅收录 `VERIFIED` 结果的脱敏基线输出（`eval/baselines/v3.1-wave2-summary.md`）。详见 [06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)。
 
 ---
 
@@ -229,7 +232,7 @@ DreamWiki/
 3. **[03 · Server Deployment Guide](docs/03-server-deployment.md)** — 在 NAS / VPS 上从零部署单容器服务、最小权限 Deploy Key、模型接入与私网边界配置。
 4. **[04 · Workstation Onboarding](docs/04-new-machine-quickstart.md)** — 新电脑与多终端快速接入清单，含桌面代理拦截与 TLS 排障建议。
 5. **[05 · Operations, Tuning & Lessons Learned](docs/05-operations-and-tuning.md)** — 实测调优复盘（段落切片、`0.52` 阈值、思考模型 `max_tokens` 预算）、Git 审计回滚、索引重建及旧云端聊天历史迁移方案。
-6. **[06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)** — 物理隔离空脑风洞、虚拟时钟（`as_of_date`）、7 套公开 L2 正负向剧本、Frozen Brain Replay、E1–E6 因果证据包与独立四层反向审计协议。
+6. **[06 · Causal Capability Regression & Reverse-Audit Harness](docs/06-causal-eval-harness.md)** — 物理隔离空脑风洞、虚拟时钟（`as_of_date`）、7 套公开 L2 剧本、实时硬预算熔断、LongMemEval-S 30 题切片、五大家族矩阵与 Docker `agy -p` 隔离探针、Frozen Brain Replay、四层反向审计及 `eval/baselines/` 脱敏基线。
 
 ---
 

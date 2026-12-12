@@ -40,11 +40,17 @@ _CANONICAL_KWARGS = frozenset(
         "engine_profile",
         "model_profile",
         "scenarios",
+        "scenarios_override",
+        "dataset_manifest_override",
         "run_id",
         "runs_dir",
         "models_dir",
         "use_real_embeddings",
         "use_judge",
+        "max_budget_usd",
+        "pricing_tier",
+        "budget_tracker",
+        "budget_account_key",
         "repo_root",
     }
 )
@@ -214,6 +220,8 @@ def _handle_run(args: argparse.Namespace) -> int:
         "use_real_embeddings": bool(args.real_embeddings),
         "real_embeddings": bool(args.real_embeddings),
         "use_judge": bool(args.use_judge),
+        "max_budget_usd": args.max_budget_usd,
+        "pricing_tier": args.pricing_tier,
     }
     result = runner.run(**_filter_kwargs(runner.run, run_candidates))
     run_dir, report = _extract_run_dir_and_report(result, runs_dir)
@@ -289,6 +297,8 @@ def _handle_replay(args: argparse.Namespace) -> int:
         "use_real_embeddings": bool(args.real_embeddings),
         "real_embeddings": bool(args.real_embeddings),
         "use_judge": bool(args.use_judge),
+        "max_budget_usd": args.max_budget_usd,
+        "pricing_tier": args.pricing_tier,
     }
     result = runner.replay(**_filter_kwargs(runner.replay, replay_candidates))
     run_dir, report = _extract_run_dir_and_report(result, runs_dir)
@@ -336,8 +346,183 @@ def _handle_audit(args: argparse.Namespace) -> int:
     return _audit_exit_code(str(audit_data.get("verdict") or "INVALID"))
 
 
+def _handle_longmemeval(args: argparse.Namespace) -> int:
+    from .budget import infer_account_key
+    from .datasets.longmemeval import (
+        build_synthetic_longmemeval_sample,
+        convert_slice_to_scenarios,
+        load_longmemeval_dataset,
+    )
+    from .matrix import _build_lme_dataset_manifest
+    from .profiles import load_engine_profile, load_model_profile
+    from .runner import EvalRunner
+
+    engine_profile = load_engine_profile(args.engine)
+    model_profile = load_model_profile(args.model)
+
+    # Enforce Gemini $40 monthly credit protection on LongMemEval-S write-side runs
+    if engine_profile.mode != "naive_rag":
+        gemini_hit = any(
+            infer_account_key(slot.model) == "gemini"
+            for slot in (
+                model_profile.dream_triage,
+                model_profile.dream_consolidate,
+                model_profile.consumer,
+            )
+        ) or ("gemini" in model_profile.name.lower())
+        if gemini_hit:
+            print(
+                "Error: Gemini $40 monthly credit protection forbids running LongMemEval-S write-side "
+                "consolidation on Gemini models. Use DeepSeek/Qwen for write-side runs and "
+                "'python -m eval.cli replay' for Gemini evaluation.",
+                file=sys.stderr,
+            )
+            return 1
+
+    batch_char_budget = max(2000, int(args.batch_char_budget))
+    max_batches = max(1, int(args.max_batches))
+    limit = max(1, int(args.limit))
+    seed = int(args.seed)
+
+    if engine_profile.mode == "dreamwiki" and engine_profile.dream_batch_char_budget is None:
+        engine_profile.dream_batch_char_budget = batch_char_budget
+
+    repo_root = Path(__file__).resolve().parents[1]
+    runs_dir = Path(args.runs_dir).resolve() if args.runs_dir else _default_runs_dir()
+    models_dir = Path(args.models_dir).resolve() if args.models_dir else None
+
+    if args.synthetic:
+        records = build_synthetic_longmemeval_sample(
+            num_questions=max(limit, 30),
+            sessions_per_question=40,
+            seed=seed,
+        )
+        source_path: Optional[Path] = None
+    else:
+        records, source_path = load_longmemeval_dataset(
+            cache_dir=args.cache_dir,
+            download=bool(args.download),
+            proxy=args.proxy,
+        )
+
+    scenarios = convert_slice_to_scenarios(
+        records,
+        limit=limit,
+        seed=seed,
+        batch_char_budget=batch_char_budget,
+        max_batches=max_batches,
+        source_path=source_path,
+    )
+    dataset_manifest_override = _build_lme_dataset_manifest(
+        scenarios,
+        source_path=source_path,
+        repo_root=repo_root,
+        limit=limit,
+        seed=seed,
+        batch_char_budget=batch_char_budget,
+        max_batches=max_batches,
+    )
+
+    runner = EvalRunner(
+        repo_root=repo_root,
+        runs_dir=runs_dir,
+        use_real_embeddings=bool(args.real_embeddings),
+        models_dir=models_dir,
+    )
+    result = runner.run(
+        engine_profile=engine_profile,
+        model_profile=model_profile,
+        run_id=args.run_id,
+        use_judge=bool(args.use_judge),
+        scenarios_override=scenarios,
+        max_budget_usd=args.max_budget_usd,
+        pricing_tier=args.pricing_tier,
+        dataset_manifest_override=dataset_manifest_override,
+    )
+    run_dir, report = _extract_run_dir_and_report(result, runs_dir)
+    return _emit_run_output(
+        run_dir,
+        report,
+        result,
+        do_audit=bool(args.audit),
+        as_json=bool(args.json),
+    )
+
+
+def _handle_matrix(args: argparse.Namespace) -> int:
+    from .matrix import MatrixRunner, MatrixSpec
+
+    repo_root = Path(__file__).resolve().parents[1]
+    spec = MatrixSpec.load(args.spec)
+    runner = MatrixRunner(spec, repo_root=repo_root)
+
+    only_jobs: Optional[List[str]] = None
+    if args.only:
+        parsed_only: List[str] = []
+        for item in args.only:
+            for part in str(item or "").split(","):
+                cleaned = part.strip()
+                if cleaned and cleaned not in parsed_only:
+                    parsed_only.append(cleaned)
+        if parsed_only:
+            only_jobs = parsed_only
+
+    if args.dry_run:
+        plan = runner.dry_run(
+            limit=args.limit,
+            max_total_budget_usd=args.max_total_budget_usd,
+            pricing_tier=args.pricing_tier,
+            only_jobs=only_jobs,
+            offline_mock=bool(args.offline_mock),
+        )
+        if args.json:
+            json_out = {k: v for k, v in plan.items() if k != "markdown"}
+            print(json.dumps(json_out, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(str(plan.get("markdown") or "").rstrip())
+        return 0 if bool((plan.get("safety_checks") or {}).get("within_budget")) else 1
+
+    runs_dir = Path(args.runs_dir).resolve() if args.runs_dir else _default_runs_dir()
+    models_dir = Path(args.models_dir).resolve() if args.models_dir else None
+
+    result = runner.run(
+        runs_dir=runs_dir,
+        matrix_id=args.matrix_id,
+        limit=args.limit,
+        seed=args.seed,
+        max_total_budget_usd=args.max_total_budget_usd,
+        pricing_tier=args.pricing_tier,
+        offline_mock=bool(args.offline_mock),
+        use_real_embeddings=bool(args.real_embeddings),
+        only_jobs=only_jobs,
+        resume=bool(args.resume),
+        download_dataset=bool(args.download),
+        proxy=args.proxy,
+        export_baseline=args.export_baseline,
+        strict_verified=bool(args.strict_verified),
+        models_dir=models_dir,
+    )
+
+    if args.json:
+        json_out = {k: v for k, v in result.items() if k not in ("markdown", "verified_summary")}
+        if isinstance(result.get("verified_summary"), dict):
+            json_out["verified_summary"] = {
+                k: v for k, v in result["verified_summary"].items() if k != "markdown"
+            }
+        print(json.dumps(json_out, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(str(result.get("markdown") or "").rstrip())
+
+    if bool(result.get("all_jobs_verified")):
+        return 0
+    verdicts = [str(j.get("audit_verdict") or "").upper() for j in (result.get("jobs") or [])]
+    if verdicts and all(v in ("VERIFIED", "CONTESTED") for v in verdicts) and not result.get("budget_halted"):
+        return 2
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level argparse parser with run, replay, diff, and audit subcommands."""
+    """Build the top-level argparse parser with run, replay, diff, audit, longmemeval, and matrix subcommands."""
     parser = argparse.ArgumentParser(
         prog="python -m eval.cli",
         description="DreamWiki Causal Evaluation Harness & Four-Layer Reverse Auditor.",
@@ -374,6 +559,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use fastembed ONNX embeddings instead of deterministic offline embeddings.",
     )
     p_run.add_argument("--models-dir", default=None, help="Optional fastembed ONNX model cache directory.")
+    p_run.add_argument(
+        "--max-budget-usd",
+        type=float,
+        default=None,
+        help="Optional hard USD budget cap for this run; halts gracefully on breach.",
+    )
+    p_run.add_argument(
+        "--pricing-tier",
+        choices=["off_peak", "peak"],
+        default="off_peak",
+        help="LLM pricing tier used for cost accounting and budget guard (default: off_peak).",
+    )
     p_run.add_argument(
         "--audit",
         action="store_true",
@@ -417,6 +614,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use fastembed ONNX embeddings instead of deterministic offline embeddings.",
     )
     p_replay.add_argument("--models-dir", default=None, help="Optional fastembed ONNX model cache directory.")
+    p_replay.add_argument(
+        "--max-budget-usd",
+        type=float,
+        default=None,
+        help="Optional hard USD budget cap for this replay run; halts gracefully on breach.",
+    )
+    p_replay.add_argument(
+        "--pricing-tier",
+        choices=["off_peak", "peak"],
+        default="off_peak",
+        help="LLM pricing tier used for cost accounting and budget guard (default: off_peak).",
+    )
     p_replay.add_argument(
         "--audit",
         action="store_true",
@@ -466,6 +675,180 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_audit.add_argument("--json", action="store_true", help="Emit JSON audit output instead of Markdown.")
     p_audit.set_defaults(handler=_handle_audit)
+
+    # Subcommand: longmemeval
+    p_lme = subparsers.add_parser(
+        "longmemeval",
+        help="Run a stratified LongMemEval-S slice inside isolated DreamWiki sandboxes.",
+    )
+    p_lme.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="Use built-in zero-network synthetic LongMemEval-S benchmark fixture.",
+    )
+    p_lme.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Local cache directory for longmemeval_s_cleaned.json (default: eval/datasets_cache).",
+    )
+    p_lme.add_argument(
+        "--download",
+        action="store_true",
+        help="Download longmemeval_s_cleaned.json into cache-dir if missing.",
+    )
+    p_lme.add_argument(
+        "--proxy",
+        default=None,
+        help="Optional HTTP/HTTPS proxy URL for dataset download.",
+    )
+    p_lme.add_argument(
+        "--limit",
+        type=int,
+        default=30,
+        help="Number of stratified LongMemEval-S questions to evaluate (default: 30).",
+    )
+    p_lme.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Deterministic stratified sampling seed (default: 42).",
+    )
+    p_lme.add_argument(
+        "--batch-char-budget",
+        type=int,
+        default=38000,
+        help="Dream batch character budget for session packing and consolidation (default: 38000).",
+    )
+    p_lme.add_argument(
+        "--max-batches",
+        type=int,
+        default=12,
+        help="Maximum Dream consolidation batches per question (default: 12).",
+    )
+    p_lme.add_argument(
+        "--engine",
+        default="v3_full",
+        help="Built-in EngineProfile name or YAML/JSON path (default: v3_full).",
+    )
+    p_lme.add_argument(
+        "--model",
+        default="offline_mock",
+        help="Built-in ModelProfile name or YAML/JSON path (default: offline_mock).",
+    )
+    p_lme.add_argument("--run-id", default=None, help="Explicit immutable run_id.")
+    p_lme.add_argument("--runs-dir", default=None, help="Root directory for run bundles (default: eval/runs).")
+    p_lme.add_argument("--use-judge", action="store_true", help="Enable optional LLM judge evaluation.")
+    p_lme.add_argument(
+        "--real-embeddings",
+        action="store_true",
+        help="Use fastembed ONNX embeddings instead of deterministic offline embeddings.",
+    )
+    p_lme.add_argument("--models-dir", default=None, help="Optional fastembed ONNX model cache directory.")
+    p_lme.add_argument(
+        "--max-budget-usd",
+        type=float,
+        default=None,
+        help="Optional hard USD budget cap for this run; halts gracefully on breach.",
+    )
+    p_lme.add_argument(
+        "--pricing-tier",
+        choices=["off_peak", "peak"],
+        default="off_peak",
+        help="LLM pricing tier used for cost accounting and budget guard (default: off_peak).",
+    )
+    p_lme.add_argument(
+        "--audit",
+        action="store_true",
+        help="Run the four-layer reverse auditor immediately after execution.",
+    )
+    p_lme.add_argument("--json", action="store_true", help="Emit JSON output instead of Markdown.")
+    p_lme.set_defaults(handler=_handle_longmemeval)
+
+    # Subcommand: matrix
+    p_mat = subparsers.add_parser(
+        "matrix",
+        help="Plan or execute a declarative multi-family evaluation matrix under hard budget caps.",
+    )
+    p_mat.add_argument(
+        "--spec",
+        required=True,
+        help="Path to declarative YAML/JSON matrix specification (e.g. eval/matrices/wave2_budget6_matrix.yaml).",
+    )
+    p_mat.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run pre-flight safety checks and deterministic USD cost estimation without executing jobs.",
+    )
+    p_mat.add_argument(
+        "--offline-mock",
+        action="store_true",
+        help="Execute the full matrix offline with mock providers and synthetic LongMemEval-S data.",
+    )
+    p_mat.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Override LongMemEval-S slice question limit (e.g. 2 for smoke check, 30 for Scheme B).",
+    )
+    p_mat.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Override LongMemEval-S deterministic sampling seed.",
+    )
+    p_mat.add_argument(
+        "--max-total-budget-usd",
+        type=float,
+        default=None,
+        help="Override global hard USD budget ceiling shared across all matrix jobs.",
+    )
+    p_mat.add_argument(
+        "--pricing-tier",
+        choices=["off_peak", "peak"],
+        default=None,
+        help="Override pricing tier (off_peak or peak).",
+    )
+    p_mat.add_argument("--runs-dir", default=None, help="Root directory for matrix run bundles (default: eval/runs).")
+    p_mat.add_argument("--matrix-id", default=None, help="Explicit matrix run identifier (recommended with --resume).")
+    p_mat.add_argument(
+        "--only",
+        nargs="*",
+        default=None,
+        help="Optional subset of job IDs to execute (space- or comma-separated).",
+    )
+    p_mat.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip jobs whose audit_report.json already exists with VERIFIED status and restore their spend.",
+    )
+    p_mat.add_argument(
+        "--download",
+        action="store_true",
+        help="Download longmemeval_s_cleaned.json into cache-dir if missing.",
+    )
+    p_mat.add_argument(
+        "--proxy",
+        default=None,
+        help="Optional HTTP/HTTPS proxy URL for dataset download.",
+    )
+    p_mat.add_argument(
+        "--real-embeddings",
+        action="store_true",
+        help="Use fastembed ONNX embeddings instead of deterministic offline embeddings.",
+    )
+    p_mat.add_argument("--models-dir", default=None, help="Optional fastembed ONNX model cache directory.")
+    p_mat.add_argument(
+        "--export-baseline",
+        default=None,
+        help="Output path prefix for sanitized VERIFIED baseline export (writes <prefix>.md and <prefix>.json).",
+    )
+    p_mat.add_argument(
+        "--strict-verified",
+        action="store_true",
+        help="Fail baseline export if any job in the matrix does not achieve VERIFIED audit status.",
+    )
+    p_mat.add_argument("--json", action="store_true", help="Emit JSON output instead of Markdown.")
+    p_mat.set_defaults(handler=_handle_matrix)
 
     return parser
 

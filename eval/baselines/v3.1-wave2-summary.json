@@ -1,0 +1,4742 @@
+{
+  "all_jobs_verified": true,
+  "audit_fingerprints": [
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "job_id": "l2_gemini4_v3",
+      "run_id": "l2_gemini4_v3",
+      "trace_sha256": "a0e1a21a7459d4ca4865c1c9e0a9586d000caf82f509ea08dc3faed462a37990",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "job_id": "l2_deepseek_v2",
+      "run_id": "l2_deepseek_v2",
+      "trace_sha256": "847795e31939957690dadd11bc0a311fb57594f2fe6123832695bcc966e9c4b2",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "job_id": "l2_deepseek_v3",
+      "run_id": "l2_deepseek_v3",
+      "trace_sha256": "9498927b2069f63c8fcabd09df75851937841121432345e7eb128028edc6aafa",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "job_id": "l2_qwen4max_v3",
+      "run_id": "l2_qwen4max_v3",
+      "trace_sha256": "3b961ba87ef0ee5640e3073a95a39c583c212e9c6876e2448794322e078ae69e",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "job_id": "l2_gpt41_v3",
+      "run_id": "l2_gpt41_v3",
+      "trace_sha256": "ef80480d8fc49edec8e93802ff655a691391ddb461e7536b00db853aaf45b10d",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "job_id": "l2_claude55_v3",
+      "run_id": "l2_claude55_v3",
+      "trace_sha256": "3968c961568b90f97d2974c1ac4b88c491180d52ddcad8a7edea88c6d7d5ffd9",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "job_id": "lme_b0_naive_rag",
+      "run_id": "lme_b0_naive_rag",
+      "trace_sha256": "ce5393c9cc3c67b1d390d8f49d30990cdf8f656a6034448043b445e856710be8",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "job_id": "lme_b1_deepseek_v2",
+      "run_id": "lme_b1_deepseek_v2",
+      "trace_sha256": "e8eb73596cdb72174626c2ae389f64f97c62413ee2e39e08ee2e76c44f3eddba",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "job_id": "lme_b2_deepseek_v3",
+      "run_id": "lme_b2_deepseek_v3",
+      "trace_sha256": "1b82179cc7ae5408a5f4f201f53aa16a08538cf0dfbad500cb9ee4a020407326",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "job_id": "lme_replay_gemini4",
+      "run_id": "lme_replay_gemini4",
+      "trace_sha256": "47c44e8591c6d53341a7c7ede2d0e07d7855865e0dfb1221d6557bd9cd076d66",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "job_id": "lme_replay_qwen4max",
+      "run_id": "lme_replay_qwen4max",
+      "trace_sha256": "af85dc0f9218882bf31332a04af44dce6981218d0fb3de4c100855e7115b6db1",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "job_id": "lme_replay_gpt41mini",
+      "run_id": "lme_replay_gpt41mini",
+      "trace_sha256": "119a8ab4ad6bc790263d94d598af9f72a1c4d0129ec1a35db1f1218156f72767",
+      "verdict": "VERIFIED"
+    },
+    {
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "job_id": "lme_replay_claude55",
+      "run_id": "lme_replay_claude55",
+      "trace_sha256": "d926ffdad953c203c77254d00dbc8b9a8baea15597e0bfef377d6208b4d33ad7",
+      "verdict": "VERIFIED"
+    }
+  ],
+  "budget_limits": {
+    "max_total_budget_usd": 6.0,
+    "per_account_limits_usd": {
+      "claude": 0.95,
+      "deepseek": 3.4,
+      "gemini": 1.5,
+      "openai": 0.8,
+      "qwen": 0.7
+    }
+  },
+  "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+  "cost_summary": {
+    "by_account": {
+      "claude": {
+        "billable_output_tokens": 70680,
+        "calls": 77,
+        "completion_tokens": 70680,
+        "cost_usd": 0.892925,
+        "limit_usd": 0.95,
+        "prompt_tokens": 177530,
+        "thinking_tokens": 0,
+        "total_tokens": 248210,
+        "within_limit": true
+      },
+      "deepseek": {
+        "billable_output_tokens": 3168539,
+        "calls": 1377,
+        "completion_tokens": 3168539,
+        "cost_usd": 3.378007,
+        "limit_usd": 3.4,
+        "prompt_tokens": 9845891,
+        "thinking_tokens": 0,
+        "total_tokens": 13014430,
+        "within_limit": true
+      },
+      "gemini": {
+        "billable_output_tokens": 63709,
+        "calls": 79,
+        "completion_tokens": 25704,
+        "cost_usd": 0.9354,
+        "limit_usd": 1.5,
+        "prompt_tokens": 106067,
+        "thinking_tokens": 38005,
+        "total_tokens": 169776,
+        "within_limit": true
+      },
+      "openai": {
+        "billable_output_tokens": 27009,
+        "calls": 285,
+        "completion_tokens": 27009,
+        "cost_usd": 0.279439,
+        "limit_usd": 0.8,
+        "prompt_tokens": 272994,
+        "thinking_tokens": 0,
+        "total_tokens": 300003,
+        "within_limit": true
+      },
+      "qwen": {
+        "billable_output_tokens": 71290,
+        "calls": 80,
+        "completion_tokens": 71290,
+        "cost_usd": 0.518456,
+        "limit_usd": 0.7,
+        "prompt_tokens": 131767,
+        "thinking_tokens": 0,
+        "total_tokens": 203057,
+        "within_limit": true
+      }
+    },
+    "by_model": {
+      "claude-haiku-5-5": {
+        "account_key": "claude",
+        "billable_output_tokens": 6575,
+        "calls": 23,
+        "completion_tokens": 6575,
+        "cost_usd": 0.008891,
+        "prompt_tokens": 56038,
+        "thinking_tokens": 0,
+        "total_tokens": 62613
+      },
+      "claude-sonnet-5-5": {
+        "account_key": "claude",
+        "billable_output_tokens": 64105,
+        "calls": 54,
+        "completion_tokens": 64105,
+        "cost_usd": 0.884034,
+        "prompt_tokens": 121492,
+        "thinking_tokens": 0,
+        "total_tokens": 185597
+      },
+      "deepseek-flash": {
+        "account_key": "deepseek",
+        "billable_output_tokens": 3168539,
+        "calls": 1377,
+        "completion_tokens": 3168539,
+        "cost_usd": 3.378007,
+        "prompt_tokens": 9845891,
+        "thinking_tokens": 0,
+        "total_tokens": 13014430
+      },
+      "gemini-4-hydrogen": {
+        "account_key": "gemini",
+        "billable_output_tokens": 33910,
+        "calls": 62,
+        "completion_tokens": 6464,
+        "cost_usd": 0.338436,
+        "prompt_tokens": 56074,
+        "thinking_tokens": 27446,
+        "total_tokens": 89984
+      },
+      "gemini-4-neon": {
+        "account_key": "gemini",
+        "billable_output_tokens": 29799,
+        "calls": 17,
+        "completion_tokens": 19240,
+        "cost_usd": 0.596964,
+        "prompt_tokens": 49993,
+        "thinking_tokens": 10559,
+        "total_tokens": 79792
+      },
+      "gpt-4.1": {
+        "account_key": "openai",
+        "billable_output_tokens": 9713,
+        "calls": 17,
+        "completion_tokens": 9713,
+        "cost_usd": 0.158784,
+        "prompt_tokens": 40540,
+        "thinking_tokens": 0,
+        "total_tokens": 50253
+      },
+      "gpt-4.1-mini": {
+        "account_key": "openai",
+        "billable_output_tokens": 17296,
+        "calls": 268,
+        "completion_tokens": 17296,
+        "cost_usd": 0.120655,
+        "prompt_tokens": 232454,
+        "thinking_tokens": 0,
+        "total_tokens": 249750
+      },
+      "qwen4-max": {
+        "account_key": "qwen",
+        "billable_output_tokens": 71290,
+        "calls": 80,
+        "completion_tokens": 71290,
+        "cost_usd": 0.518456,
+        "prompt_tokens": 131767,
+        "thinking_tokens": 0,
+        "total_tokens": 203057
+      }
+    },
+    "total_usd": 6.004227,
+    "within_total_limit": false
+  },
+  "excluded_unverified_count": 0,
+  "excluded_unverified_jobs": [],
+  "generated_at": "2026-12-12T11:39:11+00:00",
+  "l2_summary": [
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "gemini": {
+          "billable_output_tokens": 42586,
+          "calls": 49,
+          "completion_tokens": 21745,
+          "cost_usd": 0.744954,
+          "prompt_tokens": 84718,
+          "thinking_tokens": 20841,
+          "total_tokens": 127304
+        }
+      },
+      "cost_by_model": {
+        "gemini-4-hydrogen": {
+          "account_key": "gemini",
+          "billable_output_tokens": 12787,
+          "calls": 32,
+          "completion_tokens": 2505,
+          "cost_usd": 0.14799,
+          "prompt_tokens": 34725,
+          "thinking_tokens": 10282,
+          "total_tokens": 47512
+        },
+        "gemini-4-neon": {
+          "account_key": "gemini",
+          "billable_output_tokens": 29799,
+          "calls": 17,
+          "completion_tokens": 19240,
+          "cost_usd": 0.596964,
+          "prompt_tokens": 49993,
+          "thinking_tokens": 10559,
+          "total_tokens": 79792
+        }
+      },
+      "cost_usd": 0.744954,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "gemini",
+      "job_id": "l2_gemini4_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 6274.08,
+        "consumer_total_ms": 56466.75,
+        "dream_avg_ms": 17417.74,
+        "dream_total_ms": 400608.1,
+        "recall_avg_ms": 1.64,
+        "recall_total_ms": 14.8,
+        "total_ms": 457089.65
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gemini4_low_effort",
+      "models": {
+        "consumer": "gemini-4-hydrogen",
+        "dream_consolidate": "gemini-4-neon",
+        "dream_triage": "gemini-4-hydrogen",
+        "judge": null
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_gemini4_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 21745,
+        "consumer_total_tokens": 10162,
+        "dream_total_tokens": 117142,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 84718,
+        "total_tokens": 127304
+      },
+      "trace_sha256": "a0e1a21a7459d4ca4865c1c9e0a9586d000caf82f509ea08dc3faed462a37990",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 40128,
+          "calls": 50,
+          "completion_tokens": 40128,
+          "cost_usd": 0.038153,
+          "prompt_tokens": 93840,
+          "thinking_tokens": 0,
+          "total_tokens": 133968
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 40128,
+          "calls": 50,
+          "completion_tokens": 40128,
+          "cost_usd": 0.038153,
+          "prompt_tokens": 93840,
+          "thinking_tokens": 0,
+          "total_tokens": 133968
+        }
+      },
+      "cost_usd": 0.038153,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v2_no_gov",
+      "failed_count": 5,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 3,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 1
+      },
+      "family": "deepseek",
+      "job_id": "l2_deepseek_v2",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 4346.18,
+        "consumer_total_ms": 39115.6,
+        "dream_avg_ms": 11590.89,
+        "dream_total_ms": 266590.4,
+        "recall_avg_ms": 3.46,
+        "recall_total_ms": 31.1,
+        "total_ms": 305737.1
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 1,
+          "value": 0.25
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 5,
+          "value": 0.5
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 5,
+          "value": 0.5556
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": null
+      },
+      "overall_pass_rate": 0.5,
+      "passed_count": 5,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_deepseek_v2",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 40128,
+        "consumer_total_tokens": 6924,
+        "dream_total_tokens": 127044,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 93840,
+        "total_tokens": 133968
+      },
+      "trace_sha256": "847795e31939957690dadd11bc0a311fb57594f2fe6123832695bcc966e9c4b2",
+      "whitebox_pass_rate": 0.5556
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 46583,
+          "calls": 50,
+          "completion_tokens": 46583,
+          "cost_usd": 0.042822,
+          "prompt_tokens": 99145,
+          "thinking_tokens": 0,
+          "total_tokens": 145728
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 46583,
+          "calls": 50,
+          "completion_tokens": 46583,
+          "cost_usd": 0.042822,
+          "prompt_tokens": 99145,
+          "thinking_tokens": 0,
+          "total_tokens": 145728
+        }
+      },
+      "cost_usd": 0.042822,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 2,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 1,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "l2_deepseek_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3154.43,
+        "consumer_total_ms": 28389.91,
+        "dream_avg_ms": 11215.65,
+        "dream_total_ms": 257960.0,
+        "recall_avg_ms": 2.08,
+        "recall_total_ms": 18.7,
+        "total_ms": 286368.61
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 8,
+          "value": 0.8
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 8,
+          "value": 0.8889
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": null
+      },
+      "overall_pass_rate": 0.8,
+      "passed_count": 8,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_deepseek_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 46583,
+        "consumer_total_tokens": 7232,
+        "dream_total_tokens": 138496,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 99145,
+        "total_tokens": 145728
+      },
+      "trace_sha256": "9498927b2069f63c8fcabd09df75851937841121432345e7eb128028edc6aafa",
+      "whitebox_pass_rate": 0.8889
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "qwen": {
+          "billable_output_tokens": 61226,
+          "calls": 50,
+          "completion_tokens": 61226,
+          "cost_usd": 0.441948,
+          "prompt_tokens": 110954,
+          "thinking_tokens": 0,
+          "total_tokens": 172180
+        }
+      },
+      "cost_by_model": {
+        "qwen4-max": {
+          "account_key": "qwen",
+          "billable_output_tokens": 61226,
+          "calls": 50,
+          "completion_tokens": 61226,
+          "cost_usd": 0.441948,
+          "prompt_tokens": 110954,
+          "thinking_tokens": 0,
+          "total_tokens": 172180
+        }
+      },
+      "cost_usd": 0.441948,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "qwen",
+      "job_id": "l2_qwen4max_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 6967.7,
+        "consumer_total_ms": 62709.32,
+        "dream_avg_ms": 28953.41,
+        "dream_total_ms": 665928.5,
+        "recall_avg_ms": 1.76,
+        "recall_total_ms": 15.8,
+        "total_ms": 728653.62
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "qwen4_max_all_slots",
+      "models": {
+        "consumer": "qwen4-max",
+        "dream_consolidate": "qwen4-max",
+        "dream_triage": "qwen4-max",
+        "judge": null
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_qwen4max_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 61226,
+        "consumer_total_tokens": 8125,
+        "dream_total_tokens": 164055,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 110954,
+        "total_tokens": 172180
+      },
+      "trace_sha256": "3b961ba87ef0ee5640e3073a95a39c583c212e9c6876e2448794322e078ae69e",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "openai": {
+          "billable_output_tokens": 11651,
+          "calls": 49,
+          "completion_tokens": 11651,
+          "cost_usd": 0.17569,
+          "prompt_tokens": 75054,
+          "thinking_tokens": 0,
+          "total_tokens": 86705
+        }
+      },
+      "cost_by_model": {
+        "gpt-4.1": {
+          "account_key": "openai",
+          "billable_output_tokens": 9713,
+          "calls": 17,
+          "completion_tokens": 9713,
+          "cost_usd": 0.158784,
+          "prompt_tokens": 40540,
+          "thinking_tokens": 0,
+          "total_tokens": 50253
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1938,
+          "calls": 32,
+          "completion_tokens": 1938,
+          "cost_usd": 0.016906,
+          "prompt_tokens": 34514,
+          "thinking_tokens": 0,
+          "total_tokens": 36452
+        }
+      },
+      "cost_usd": 0.17569,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "openai",
+      "job_id": "l2_gpt41_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 5092.34,
+        "consumer_total_ms": 45831.05,
+        "dream_avg_ms": 7763.75,
+        "dream_total_ms": 178566.2,
+        "recall_avg_ms": 1.97,
+        "recall_total_ms": 17.7,
+        "total_ms": 224414.95
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gpt_consumer_judge",
+      "models": {
+        "consumer": "gpt-4.1-mini",
+        "dream_consolidate": "gpt-4.1",
+        "dream_triage": "gpt-4.1-mini",
+        "judge": "gpt-4.1"
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_gpt41_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 11651,
+        "consumer_total_tokens": 5296,
+        "dream_total_tokens": 81409,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 75054,
+        "total_tokens": 86705
+      },
+      "trace_sha256": "ef80480d8fc49edec8e93802ff655a691391ddb461e7536b00db853aaf45b10d",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "claude": {
+          "billable_output_tokens": 62638,
+          "calls": 50,
+          "completion_tokens": 62638,
+          "cost_usd": 0.755519,
+          "prompt_tokens": 149037,
+          "thinking_tokens": 0,
+          "total_tokens": 211675
+        }
+      },
+      "cost_by_model": {
+        "claude-haiku-5-5": {
+          "account_key": "claude",
+          "billable_output_tokens": 6575,
+          "calls": 23,
+          "completion_tokens": 6575,
+          "cost_usd": 0.008891,
+          "prompt_tokens": 56038,
+          "thinking_tokens": 0,
+          "total_tokens": 62613
+        },
+        "claude-sonnet-5-5": {
+          "account_key": "claude",
+          "billable_output_tokens": 56063,
+          "calls": 27,
+          "completion_tokens": 56063,
+          "cost_usd": 0.746628,
+          "prompt_tokens": 92999,
+          "thinking_tokens": 0,
+          "total_tokens": 149062
+        }
+      },
+      "cost_usd": 0.755519,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "claude",
+      "job_id": "l2_claude55_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 6637.74,
+        "consumer_total_ms": 59739.68,
+        "dream_avg_ms": 22384.63,
+        "dream_total_ms": 514846.5,
+        "recall_avg_ms": 2.16,
+        "recall_total_ms": 19.4,
+        "total_ms": 574605.58
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "claude55_oaipro",
+      "models": {
+        "consumer": "claude-sonnet-5-5",
+        "dream_consolidate": "claude-sonnet-5-5",
+        "dream_triage": "claude-haiku-5-5",
+        "judge": null
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_claude55_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 62638,
+        "consumer_total_tokens": 10075,
+        "dream_total_tokens": 201600,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 149037,
+        "total_tokens": 211675
+      },
+      "trace_sha256": "3968c961568b90f97d2974c1ac4b88c491180d52ddcad8a7edea88c6d7d5ffd9",
+      "whitebox_pass_rate": 1.0
+    }
+  ],
+  "longmemeval_by_question_type": {
+    "lme_b0_naive_rag": {
+      "knowledge-update": {
+        "accuracy": 0.8,
+        "passed": 4,
+        "total": 5
+      },
+      "multi-session": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "single-session-assistant": {
+        "accuracy": 0.0,
+        "passed": 0,
+        "total": 5
+      },
+      "single-session-preference": {
+        "accuracy": 0.4,
+        "passed": 2,
+        "total": 5
+      },
+      "single-session-user": {
+        "accuracy": 0.8,
+        "passed": 4,
+        "total": 5
+      },
+      "temporal-reasoning": {
+        "accuracy": 1.0,
+        "passed": 5,
+        "total": 5
+      }
+    },
+    "lme_b1_deepseek_v2": {
+      "knowledge-update": {
+        "accuracy": 1.0,
+        "passed": 5,
+        "total": 5
+      },
+      "multi-session": {
+        "accuracy": 0.0,
+        "passed": 0,
+        "total": 5
+      },
+      "single-session-assistant": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "single-session-preference": {
+        "accuracy": 0.4,
+        "passed": 2,
+        "total": 5
+      },
+      "single-session-user": {
+        "accuracy": 0.4,
+        "passed": 2,
+        "total": 5
+      },
+      "temporal-reasoning": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      }
+    },
+    "lme_b2_deepseek_v3": {
+      "knowledge-update": {
+        "accuracy": 0.8,
+        "passed": 4,
+        "total": 5
+      },
+      "multi-session": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "single-session-assistant": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "single-session-preference": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      },
+      "single-session-user": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "temporal-reasoning": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      }
+    },
+    "lme_replay_claude55": {
+      "knowledge-update": {
+        "accuracy": 0.75,
+        "passed": 3,
+        "total": 4
+      },
+      "multi-session": {
+        "accuracy": 0.25,
+        "passed": 1,
+        "total": 4
+      },
+      "single-session-assistant": {
+        "accuracy": 0.0,
+        "passed": 0,
+        "total": 4
+      },
+      "single-session-preference": {
+        "accuracy": 0.5,
+        "passed": 2,
+        "total": 4
+      },
+      "single-session-user": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "temporal-reasoning": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      }
+    },
+    "lme_replay_gemini4": {
+      "knowledge-update": {
+        "accuracy": 0.8,
+        "passed": 4,
+        "total": 5
+      },
+      "multi-session": {
+        "accuracy": 0.4,
+        "passed": 2,
+        "total": 5
+      },
+      "single-session-assistant": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "single-session-preference": {
+        "accuracy": 0.4,
+        "passed": 2,
+        "total": 5
+      },
+      "single-session-user": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "temporal-reasoning": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      }
+    },
+    "lme_replay_gpt41mini": {
+      "knowledge-update": {
+        "accuracy": 0.8,
+        "passed": 4,
+        "total": 5
+      },
+      "multi-session": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "single-session-assistant": {
+        "accuracy": 0.4,
+        "passed": 2,
+        "total": 5
+      },
+      "single-session-preference": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      },
+      "single-session-user": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "temporal-reasoning": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      }
+    },
+    "lme_replay_qwen4max": {
+      "knowledge-update": {
+        "accuracy": 0.8,
+        "passed": 4,
+        "total": 5
+      },
+      "multi-session": {
+        "accuracy": 0.4,
+        "passed": 2,
+        "total": 5
+      },
+      "single-session-assistant": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "single-session-preference": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      },
+      "single-session-user": {
+        "accuracy": 0.2,
+        "passed": 1,
+        "total": 5
+      },
+      "temporal-reasoning": {
+        "accuracy": 0.6,
+        "passed": 3,
+        "total": 5
+      }
+    }
+  },
+  "longmemeval_summary": [
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.0,
+          "passed": 0,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 1.0,
+          "passed": 5,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.5333,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 6134,
+          "calls": 30,
+          "completion_tokens": 6134,
+          "cost_usd": 0.005769,
+          "prompt_tokens": 13925,
+          "thinking_tokens": 0,
+          "total_tokens": 20059
+        },
+        "openai": {
+          "billable_output_tokens": 1872,
+          "calls": 30,
+          "completion_tokens": 1872,
+          "cost_usd": 0.010573,
+          "prompt_tokens": 18944,
+          "thinking_tokens": 0,
+          "total_tokens": 20816
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 6134,
+          "calls": 30,
+          "completion_tokens": 6134,
+          "cost_usd": 0.005769,
+          "prompt_tokens": 13925,
+          "thinking_tokens": 0,
+          "total_tokens": 20059
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1872,
+          "calls": 30,
+          "completion_tokens": 1872,
+          "cost_usd": 0.010573,
+          "prompt_tokens": 18944,
+          "thinking_tokens": 0,
+          "total_tokens": 20816
+        }
+      },
+      "cost_usd": 0.016342,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "naive_rag",
+      "engine_profile": "naive_rag",
+      "failed_count": 14,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 14,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "lme_b0_naive_rag",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3297.59,
+        "consumer_total_ms": 98927.62,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 7.42,
+        "recall_total_ms": 222.75,
+        "total_ms": 99150.37
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 16,
+          "value": 0.5333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 16,
+          "value": 0.5333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.5333,
+      "passed_count": 16,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_b0_naive_rag",
+      "source_job": null,
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 8006,
+        "consumer_total_tokens": 20059,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 20816,
+        "prompt_tokens": 32869,
+        "total_tokens": 40875
+      },
+      "trace_sha256": "ce5393c9cc3c67b1d390d8f49d30990cdf8f656a6034448043b445e856710be8",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 1.0,
+          "passed": 5,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.0,
+          "passed": 0,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4333,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 1604071,
+          "calls": 622,
+          "completion_tokens": 1604071,
+          "cost_usd": 1.698465,
+          "prompt_tokens": 4906818,
+          "thinking_tokens": 0,
+          "total_tokens": 6510889
+        },
+        "openai": {
+          "billable_output_tokens": 1956,
+          "calls": 30,
+          "completion_tokens": 1956,
+          "cost_usd": 0.014667,
+          "prompt_tokens": 28843,
+          "thinking_tokens": 0,
+          "total_tokens": 30799
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 1604071,
+          "calls": 622,
+          "completion_tokens": 1604071,
+          "cost_usd": 1.698465,
+          "prompt_tokens": 4906818,
+          "thinking_tokens": 0,
+          "total_tokens": 6510889
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1956,
+          "calls": 30,
+          "completion_tokens": 1956,
+          "cost_usd": 0.014667,
+          "prompt_tokens": 28843,
+          "thinking_tokens": 0,
+          "total_tokens": 30799
+        }
+      },
+      "cost_usd": 1.713132,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 310,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v2_no_gov_38k",
+      "failed_count": 17,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 17,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "lme_b1_deepseek_v2",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3168.53,
+        "consumer_total_ms": 95055.91,
+        "dream_avg_ms": 31249.5,
+        "dream_total_ms": 9687343.9,
+        "recall_avg_ms": 3.12,
+        "recall_total_ms": 93.7,
+        "total_ms": 9782493.51
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4333,
+      "passed_count": 13,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_b1_deepseek_v2",
+      "source_job": null,
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 1606027,
+        "consumer_total_tokens": 29388,
+        "dream_total_tokens": 6481501,
+        "judge_total_tokens": 30799,
+        "prompt_tokens": 4935661,
+        "total_tokens": 6541688
+      },
+      "trace_sha256": "e8eb73596cdb72174626c2ae389f64f97c62413ee2e39e08ee2e76c44f3eddba",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4333,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 1471623,
+          "calls": 625,
+          "completion_tokens": 1471623,
+          "cost_usd": 1.592798,
+          "prompt_tokens": 4732163,
+          "thinking_tokens": 0,
+          "total_tokens": 6203786
+        },
+        "openai": {
+          "billable_output_tokens": 1878,
+          "calls": 30,
+          "completion_tokens": 1878,
+          "cost_usd": 0.013644,
+          "prompt_tokens": 26598,
+          "thinking_tokens": 0,
+          "total_tokens": 28476
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 1471623,
+          "calls": 625,
+          "completion_tokens": 1471623,
+          "cost_usd": 1.592798,
+          "prompt_tokens": 4732163,
+          "thinking_tokens": 0,
+          "total_tokens": 6203786
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1878,
+          "calls": 30,
+          "completion_tokens": 1878,
+          "cost_usd": 0.013644,
+          "prompt_tokens": 26598,
+          "thinking_tokens": 0,
+          "total_tokens": 28476
+        }
+      },
+      "cost_usd": 1.606442,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 310,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full_38k",
+      "failed_count": 17,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 17,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "lme_b2_deepseek_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3495.52,
+        "consumer_total_ms": 104865.58,
+        "dream_avg_ms": 29597.95,
+        "dream_total_ms": 9175365.3,
+        "recall_avg_ms": 3.29,
+        "recall_total_ms": 98.6,
+        "total_ms": 9280329.48
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4333,
+      "passed_count": 13,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_b2_deepseek_v3",
+      "source_job": null,
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 1473501,
+        "consumer_total_tokens": 27655,
+        "dream_total_tokens": 6176131,
+        "judge_total_tokens": 28476,
+        "prompt_tokens": 4758761,
+        "total_tokens": 6232262
+      },
+      "trace_sha256": "1b82179cc7ae5408a5f4f201f53aa16a08538cf0dfbad500cb9ee4a020407326",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4333,
+      "cost_by_account": {
+        "gemini": {
+          "billable_output_tokens": 21123,
+          "calls": 30,
+          "completion_tokens": 3959,
+          "cost_usd": 0.190446,
+          "prompt_tokens": 21349,
+          "thinking_tokens": 17164,
+          "total_tokens": 42472
+        },
+        "openai": {
+          "billable_output_tokens": 1808,
+          "calls": 30,
+          "completion_tokens": 1808,
+          "cost_usd": 0.013529,
+          "prompt_tokens": 26591,
+          "thinking_tokens": 0,
+          "total_tokens": 28399
+        }
+      },
+      "cost_by_model": {
+        "gemini-4-hydrogen": {
+          "account_key": "gemini",
+          "billable_output_tokens": 21123,
+          "calls": 30,
+          "completion_tokens": 3959,
+          "cost_usd": 0.190446,
+          "prompt_tokens": 21349,
+          "thinking_tokens": 17164,
+          "total_tokens": 42472
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1808,
+          "calls": 30,
+          "completion_tokens": 1808,
+          "cost_usd": 0.013529,
+          "prompt_tokens": 26591,
+          "thinking_tokens": 0,
+          "total_tokens": 28399
+        }
+      },
+      "cost_usd": 0.203975,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 17,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 17,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "gemini",
+      "job_id": "lme_replay_gemini4",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 6505.33,
+        "consumer_total_ms": 195159.91,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.78,
+        "recall_total_ms": 83.5,
+        "total_ms": 195243.41
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gemini4_low_effort",
+      "models": {
+        "consumer": "gemini-4-hydrogen",
+        "dream_consolidate": "gemini-4-neon",
+        "dream_triage": "gemini-4-hydrogen",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4333,
+      "passed_count": 13,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_replay_gemini4",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 5767,
+        "consumer_total_tokens": 42472,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 28399,
+        "prompt_tokens": 47940,
+        "total_tokens": 70871
+      },
+      "trace_sha256": "47c44e8591c6d53341a7c7ede2d0e07d7855865e0dfb1221d6557bd9cd076d66",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4667,
+      "cost_by_account": {
+        "openai": {
+          "billable_output_tokens": 1938,
+          "calls": 30,
+          "completion_tokens": 1938,
+          "cost_usd": 0.014472,
+          "prompt_tokens": 28428,
+          "thinking_tokens": 0,
+          "total_tokens": 30366
+        },
+        "qwen": {
+          "billable_output_tokens": 10064,
+          "calls": 30,
+          "completion_tokens": 10064,
+          "cost_usd": 0.076508,
+          "prompt_tokens": 20813,
+          "thinking_tokens": 0,
+          "total_tokens": 30877
+        }
+      },
+      "cost_by_model": {
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1938,
+          "calls": 30,
+          "completion_tokens": 1938,
+          "cost_usd": 0.014472,
+          "prompt_tokens": 28428,
+          "thinking_tokens": 0,
+          "total_tokens": 30366
+        },
+        "qwen4-max": {
+          "account_key": "qwen",
+          "billable_output_tokens": 10064,
+          "calls": 30,
+          "completion_tokens": 10064,
+          "cost_usd": 0.076508,
+          "prompt_tokens": 20813,
+          "thinking_tokens": 0,
+          "total_tokens": 30877
+        }
+      },
+      "cost_usd": 0.09098,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 16,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 16,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "qwen",
+      "job_id": "lme_replay_qwen4max",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 6636.4,
+        "consumer_total_ms": 199091.85,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.75,
+        "recall_total_ms": 82.6,
+        "total_ms": 199174.45
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "qwen4_max_all_slots",
+      "models": {
+        "consumer": "qwen4-max",
+        "dream_consolidate": "qwen4-max",
+        "dream_triage": "qwen4-max",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4667,
+      "passed_count": 14,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_replay_qwen4max",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 12002,
+        "consumer_total_tokens": 30877,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 30366,
+        "prompt_tokens": 49241,
+        "total_tokens": 61243
+      },
+      "trace_sha256": "af85dc0f9218882bf31332a04af44dce6981218d0fb3de4c100855e7115b6db1",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4667,
+      "cost_by_account": {
+        "openai": {
+          "billable_output_tokens": 4215,
+          "calls": 60,
+          "completion_tokens": 4215,
+          "cost_usd": 0.024652,
+          "prompt_tokens": 44771,
+          "thinking_tokens": 0,
+          "total_tokens": 48986
+        }
+      },
+      "cost_by_model": {
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 4215,
+          "calls": 60,
+          "completion_tokens": 4215,
+          "cost_usd": 0.024652,
+          "prompt_tokens": 44771,
+          "thinking_tokens": 0,
+          "total_tokens": 48986
+        }
+      },
+      "cost_usd": 0.024652,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 16,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 16,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "openai",
+      "job_id": "lme_replay_gpt41mini",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 3778.55,
+        "consumer_total_ms": 113356.6,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.79,
+        "recall_total_ms": 83.8,
+        "total_ms": 113440.4
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gpt_consumer_judge",
+      "models": {
+        "consumer": "gpt-4.1-mini",
+        "dream_consolidate": "gpt-4.1",
+        "dream_triage": "gpt-4.1-mini",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4667,
+      "passed_count": 14,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_replay_gpt41mini",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 4215,
+        "consumer_total_tokens": 21725,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 27261,
+        "prompt_tokens": 44771,
+        "total_tokens": 48986
+      },
+      "trace_sha256": "119a8ab4ad6bc790263d94d598af9f72a1c4d0129ec1a35db1f1218156f72767",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 2,
+        "total": 2
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": true,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.75,
+          "passed": 3,
+          "total": 4
+        },
+        "multi-session": {
+          "accuracy": 0.25,
+          "passed": 1,
+          "total": 4
+        },
+        "single-session-assistant": {
+          "accuracy": 0.0,
+          "passed": 0,
+          "total": 4
+        },
+        "single-session-preference": {
+          "accuracy": 0.5,
+          "passed": 2,
+          "total": 4
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 27,
+      "consumer_pass_rate": 0.3846,
+      "cost_by_account": {
+        "claude": {
+          "billable_output_tokens": 8042,
+          "calls": 27,
+          "completion_tokens": 8042,
+          "cost_usd": 0.137406,
+          "prompt_tokens": 28493,
+          "thinking_tokens": 0,
+          "total_tokens": 36535
+        },
+        "openai": {
+          "billable_output_tokens": 1691,
+          "calls": 26,
+          "completion_tokens": 1691,
+          "cost_usd": 0.012212,
+          "prompt_tokens": 23765,
+          "thinking_tokens": 0,
+          "total_tokens": 25456
+        }
+      },
+      "cost_by_model": {
+        "claude-sonnet-5-5": {
+          "account_key": "claude",
+          "billable_output_tokens": 8042,
+          "calls": 27,
+          "completion_tokens": 8042,
+          "cost_usd": 0.137406,
+          "prompt_tokens": 28493,
+          "thinking_tokens": 0,
+          "total_tokens": 36535
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1691,
+          "calls": 26,
+          "completion_tokens": 1691,
+          "cost_usd": 0.012212,
+          "prompt_tokens": 23765,
+          "thinking_tokens": 0,
+          "total_tokens": 25456
+        }
+      },
+      "cost_usd": 0.149618,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 16,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 16,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "claude",
+      "job_id": "lme_replay_claude55",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 6581.33,
+        "consumer_total_ms": 177695.9,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.62,
+        "recall_total_ms": 70.7,
+        "total_ms": 177766.6
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 26,
+          "numerator": 10,
+          "value": 0.3846
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 26,
+          "numerator": 10,
+          "value": 0.3846
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 26,
+          "numerator": 26,
+          "value": 1.0
+        }
+      },
+      "model_profile": "claude55_oaipro",
+      "models": {
+        "consumer": "claude-sonnet-5-5",
+        "dream_consolidate": "claude-sonnet-5-5",
+        "dream_triage": "claude-haiku-5-5",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.3846,
+      "passed_count": 10,
+      "probe_count": 26,
+      "recall_count": 27,
+      "run_id": "lme_replay_claude55",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 9733,
+        "consumer_total_tokens": 36535,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 25456,
+        "prompt_tokens": 52258,
+        "total_tokens": 61991
+      },
+      "trace_sha256": "d926ffdad953c203c77254d00dbc8b9a8baea15597e0bfef377d6208b4d33ad7",
+      "whitebox_pass_rate": 1.0
+    }
+  ],
+  "matrix_id": "wave2-scheme-b-v31",
+  "matrix_name": "wave2_budget6_scheme_b",
+  "pricing_tier": "off_peak",
+  "schema_version": "1.0.0",
+  "total_jobs_in_matrix": 13,
+  "verified_job_count": 13,
+  "verified_jobs": [
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "gemini": {
+          "billable_output_tokens": 42586,
+          "calls": 49,
+          "completion_tokens": 21745,
+          "cost_usd": 0.744954,
+          "prompt_tokens": 84718,
+          "thinking_tokens": 20841,
+          "total_tokens": 127304
+        }
+      },
+      "cost_by_model": {
+        "gemini-4-hydrogen": {
+          "account_key": "gemini",
+          "billable_output_tokens": 12787,
+          "calls": 32,
+          "completion_tokens": 2505,
+          "cost_usd": 0.14799,
+          "prompt_tokens": 34725,
+          "thinking_tokens": 10282,
+          "total_tokens": 47512
+        },
+        "gemini-4-neon": {
+          "account_key": "gemini",
+          "billable_output_tokens": 29799,
+          "calls": 17,
+          "completion_tokens": 19240,
+          "cost_usd": 0.596964,
+          "prompt_tokens": 49993,
+          "thinking_tokens": 10559,
+          "total_tokens": 79792
+        }
+      },
+      "cost_usd": 0.744954,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "gemini",
+      "job_id": "l2_gemini4_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 6274.08,
+        "consumer_total_ms": 56466.75,
+        "dream_avg_ms": 17417.74,
+        "dream_total_ms": 400608.1,
+        "recall_avg_ms": 1.64,
+        "recall_total_ms": 14.8,
+        "total_ms": 457089.65
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gemini4_low_effort",
+      "models": {
+        "consumer": "gemini-4-hydrogen",
+        "dream_consolidate": "gemini-4-neon",
+        "dream_triage": "gemini-4-hydrogen",
+        "judge": null
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_gemini4_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 21745,
+        "consumer_total_tokens": 10162,
+        "dream_total_tokens": 117142,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 84718,
+        "total_tokens": 127304
+      },
+      "trace_sha256": "a0e1a21a7459d4ca4865c1c9e0a9586d000caf82f509ea08dc3faed462a37990",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 40128,
+          "calls": 50,
+          "completion_tokens": 40128,
+          "cost_usd": 0.038153,
+          "prompt_tokens": 93840,
+          "thinking_tokens": 0,
+          "total_tokens": 133968
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 40128,
+          "calls": 50,
+          "completion_tokens": 40128,
+          "cost_usd": 0.038153,
+          "prompt_tokens": 93840,
+          "thinking_tokens": 0,
+          "total_tokens": 133968
+        }
+      },
+      "cost_usd": 0.038153,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v2_no_gov",
+      "failed_count": 5,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 3,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 1
+      },
+      "family": "deepseek",
+      "job_id": "l2_deepseek_v2",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 4346.18,
+        "consumer_total_ms": 39115.6,
+        "dream_avg_ms": 11590.89,
+        "dream_total_ms": 266590.4,
+        "recall_avg_ms": 3.46,
+        "recall_total_ms": 31.1,
+        "total_ms": 305737.1
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 1,
+          "value": 0.25
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 5,
+          "value": 0.5
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 5,
+          "value": 0.5556
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": null
+      },
+      "overall_pass_rate": 0.5,
+      "passed_count": 5,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_deepseek_v2",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 40128,
+        "consumer_total_tokens": 6924,
+        "dream_total_tokens": 127044,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 93840,
+        "total_tokens": 133968
+      },
+      "trace_sha256": "847795e31939957690dadd11bc0a311fb57594f2fe6123832695bcc966e9c4b2",
+      "whitebox_pass_rate": 0.5556
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 46583,
+          "calls": 50,
+          "completion_tokens": 46583,
+          "cost_usd": 0.042822,
+          "prompt_tokens": 99145,
+          "thinking_tokens": 0,
+          "total_tokens": 145728
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 46583,
+          "calls": 50,
+          "completion_tokens": 46583,
+          "cost_usd": 0.042822,
+          "prompt_tokens": 99145,
+          "thinking_tokens": 0,
+          "total_tokens": 145728
+        }
+      },
+      "cost_usd": 0.042822,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 2,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 1,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "l2_deepseek_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3154.43,
+        "consumer_total_ms": 28389.91,
+        "dream_avg_ms": 11215.65,
+        "dream_total_ms": 257960.0,
+        "recall_avg_ms": 2.08,
+        "recall_total_ms": 18.7,
+        "total_ms": 286368.61
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 8,
+          "value": 0.8
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 8,
+          "value": 0.8889
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": null
+      },
+      "overall_pass_rate": 0.8,
+      "passed_count": 8,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_deepseek_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 46583,
+        "consumer_total_tokens": 7232,
+        "dream_total_tokens": 138496,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 99145,
+        "total_tokens": 145728
+      },
+      "trace_sha256": "9498927b2069f63c8fcabd09df75851937841121432345e7eb128028edc6aafa",
+      "whitebox_pass_rate": 0.8889
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "qwen": {
+          "billable_output_tokens": 61226,
+          "calls": 50,
+          "completion_tokens": 61226,
+          "cost_usd": 0.441948,
+          "prompt_tokens": 110954,
+          "thinking_tokens": 0,
+          "total_tokens": 172180
+        }
+      },
+      "cost_by_model": {
+        "qwen4-max": {
+          "account_key": "qwen",
+          "billable_output_tokens": 61226,
+          "calls": 50,
+          "completion_tokens": 61226,
+          "cost_usd": 0.441948,
+          "prompt_tokens": 110954,
+          "thinking_tokens": 0,
+          "total_tokens": 172180
+        }
+      },
+      "cost_usd": 0.441948,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "qwen",
+      "job_id": "l2_qwen4max_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 6967.7,
+        "consumer_total_ms": 62709.32,
+        "dream_avg_ms": 28953.41,
+        "dream_total_ms": 665928.5,
+        "recall_avg_ms": 1.76,
+        "recall_total_ms": 15.8,
+        "total_ms": 728653.62
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "qwen4_max_all_slots",
+      "models": {
+        "consumer": "qwen4-max",
+        "dream_consolidate": "qwen4-max",
+        "dream_triage": "qwen4-max",
+        "judge": null
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_qwen4max_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 61226,
+        "consumer_total_tokens": 8125,
+        "dream_total_tokens": 164055,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 110954,
+        "total_tokens": 172180
+      },
+      "trace_sha256": "3b961ba87ef0ee5640e3073a95a39c583c212e9c6876e2448794322e078ae69e",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "openai": {
+          "billable_output_tokens": 11651,
+          "calls": 49,
+          "completion_tokens": 11651,
+          "cost_usd": 0.17569,
+          "prompt_tokens": 75054,
+          "thinking_tokens": 0,
+          "total_tokens": 86705
+        }
+      },
+      "cost_by_model": {
+        "gpt-4.1": {
+          "account_key": "openai",
+          "billable_output_tokens": 9713,
+          "calls": 17,
+          "completion_tokens": 9713,
+          "cost_usd": 0.158784,
+          "prompt_tokens": 40540,
+          "thinking_tokens": 0,
+          "total_tokens": 50253
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1938,
+          "calls": 32,
+          "completion_tokens": 1938,
+          "cost_usd": 0.016906,
+          "prompt_tokens": 34514,
+          "thinking_tokens": 0,
+          "total_tokens": 36452
+        }
+      },
+      "cost_usd": 0.17569,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "openai",
+      "job_id": "l2_gpt41_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 5092.34,
+        "consumer_total_ms": 45831.05,
+        "dream_avg_ms": 7763.75,
+        "dream_total_ms": 178566.2,
+        "recall_avg_ms": 1.97,
+        "recall_total_ms": 17.7,
+        "total_ms": 224414.95
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gpt_consumer_judge",
+      "models": {
+        "consumer": "gpt-4.1-mini",
+        "dream_consolidate": "gpt-4.1",
+        "dream_triage": "gpt-4.1-mini",
+        "judge": "gpt-4.1"
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_gpt41_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 11651,
+        "consumer_total_tokens": 5296,
+        "dream_total_tokens": 81409,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 75054,
+        "total_tokens": 86705
+      },
+      "trace_sha256": "ef80480d8fc49edec8e93802ff655a691391ddb461e7536b00db853aaf45b10d",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 9,
+      "consumer_pass_rate": 1.0,
+      "cost_by_account": {
+        "claude": {
+          "billable_output_tokens": 62638,
+          "calls": 50,
+          "completion_tokens": 62638,
+          "cost_usd": 0.755519,
+          "prompt_tokens": 149037,
+          "thinking_tokens": 0,
+          "total_tokens": 211675
+        }
+      },
+      "cost_by_model": {
+        "claude-haiku-5-5": {
+          "account_key": "claude",
+          "billable_output_tokens": 6575,
+          "calls": 23,
+          "completion_tokens": 6575,
+          "cost_usd": 0.008891,
+          "prompt_tokens": 56038,
+          "thinking_tokens": 0,
+          "total_tokens": 62613
+        },
+        "claude-sonnet-5-5": {
+          "account_key": "claude",
+          "billable_output_tokens": 56063,
+          "calls": 27,
+          "completion_tokens": 56063,
+          "cost_usd": 0.746628,
+          "prompt_tokens": 92999,
+          "thinking_tokens": 0,
+          "total_tokens": 149062
+        }
+      },
+      "cost_usd": 0.755519,
+      "dataset_manifest_sha256": "ad40adf86316a876cf903b64d6bb174c9bc5786be8e9e9855b24fe4039ca086b",
+      "dream_count": 23,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 1,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 0,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 1,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "claude",
+      "job_id": "l2_claude55_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 6637.74,
+        "consumer_total_ms": 59739.68,
+        "dream_avg_ms": 22384.63,
+        "dream_total_ms": 514846.5,
+        "recall_avg_ms": 2.16,
+        "recall_total_ms": 19.4,
+        "total_ms": 574605.58
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        },
+        "entropy_health_rate": {
+          "denominator": 1,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "false_supersede_rate": {
+          "denominator": 3,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "jit_trigger_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "old_card_pollution_rate": {
+          "denominator": 4,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "overall_pass_rate": {
+          "denominator": 10,
+          "numerator": 9,
+          "value": 0.9
+        },
+        "poisoning_block_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 1,
+          "numerator": 1,
+          "value": 1.0
+        },
+        "vacation_retention_rate": {
+          "denominator": 2,
+          "numerator": 2,
+          "value": 1.0
+        },
+        "whitebox_pass_rate": {
+          "denominator": 9,
+          "numerator": 9,
+          "value": 1.0
+        }
+      },
+      "model_profile": "claude55_oaipro",
+      "models": {
+        "consumer": "claude-sonnet-5-5",
+        "dream_consolidate": "claude-sonnet-5-5",
+        "dream_triage": "claude-haiku-5-5",
+        "judge": null
+      },
+      "overall_pass_rate": 0.9,
+      "passed_count": 9,
+      "probe_count": 10,
+      "recall_count": 9,
+      "run_id": "l2_claude55_v3",
+      "source_job": null,
+      "suite": "l2",
+      "tokens": {
+        "completion_tokens": 62638,
+        "consumer_total_tokens": 10075,
+        "dream_total_tokens": 201600,
+        "judge_total_tokens": 0,
+        "prompt_tokens": 149037,
+        "total_tokens": 211675
+      },
+      "trace_sha256": "3968c961568b90f97d2974c1ac4b88c491180d52ddcad8a7edea88c6d7d5ffd9",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.0,
+          "passed": 0,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 1.0,
+          "passed": 5,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.5333,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 6134,
+          "calls": 30,
+          "completion_tokens": 6134,
+          "cost_usd": 0.005769,
+          "prompt_tokens": 13925,
+          "thinking_tokens": 0,
+          "total_tokens": 20059
+        },
+        "openai": {
+          "billable_output_tokens": 1872,
+          "calls": 30,
+          "completion_tokens": 1872,
+          "cost_usd": 0.010573,
+          "prompt_tokens": 18944,
+          "thinking_tokens": 0,
+          "total_tokens": 20816
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 6134,
+          "calls": 30,
+          "completion_tokens": 6134,
+          "cost_usd": 0.005769,
+          "prompt_tokens": 13925,
+          "thinking_tokens": 0,
+          "total_tokens": 20059
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1872,
+          "calls": 30,
+          "completion_tokens": 1872,
+          "cost_usd": 0.010573,
+          "prompt_tokens": 18944,
+          "thinking_tokens": 0,
+          "total_tokens": 20816
+        }
+      },
+      "cost_usd": 0.016342,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "naive_rag",
+      "engine_profile": "naive_rag",
+      "failed_count": 14,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 14,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "lme_b0_naive_rag",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3297.59,
+        "consumer_total_ms": 98927.62,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 7.42,
+        "recall_total_ms": 222.75,
+        "total_ms": 99150.37
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 16,
+          "value": 0.5333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 16,
+          "value": 0.5333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.5333,
+      "passed_count": 16,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_b0_naive_rag",
+      "source_job": null,
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 8006,
+        "consumer_total_tokens": 20059,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 20816,
+        "prompt_tokens": 32869,
+        "total_tokens": 40875
+      },
+      "trace_sha256": "ce5393c9cc3c67b1d390d8f49d30990cdf8f656a6034448043b445e856710be8",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 1.0,
+          "passed": 5,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.0,
+          "passed": 0,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4333,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 1604071,
+          "calls": 622,
+          "completion_tokens": 1604071,
+          "cost_usd": 1.698465,
+          "prompt_tokens": 4906818,
+          "thinking_tokens": 0,
+          "total_tokens": 6510889
+        },
+        "openai": {
+          "billable_output_tokens": 1956,
+          "calls": 30,
+          "completion_tokens": 1956,
+          "cost_usd": 0.014667,
+          "prompt_tokens": 28843,
+          "thinking_tokens": 0,
+          "total_tokens": 30799
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 1604071,
+          "calls": 622,
+          "completion_tokens": 1604071,
+          "cost_usd": 1.698465,
+          "prompt_tokens": 4906818,
+          "thinking_tokens": 0,
+          "total_tokens": 6510889
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1956,
+          "calls": 30,
+          "completion_tokens": 1956,
+          "cost_usd": 0.014667,
+          "prompt_tokens": 28843,
+          "thinking_tokens": 0,
+          "total_tokens": 30799
+        }
+      },
+      "cost_usd": 1.713132,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 310,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v2_no_gov_38k",
+      "failed_count": 17,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 17,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "lme_b1_deepseek_v2",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3168.53,
+        "consumer_total_ms": 95055.91,
+        "dream_avg_ms": 31249.5,
+        "dream_total_ms": 9687343.9,
+        "recall_avg_ms": 3.12,
+        "recall_total_ms": 93.7,
+        "total_ms": 9782493.51
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4333,
+      "passed_count": 13,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_b1_deepseek_v2",
+      "source_job": null,
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 1606027,
+        "consumer_total_tokens": 29388,
+        "dream_total_tokens": 6481501,
+        "judge_total_tokens": 30799,
+        "prompt_tokens": 4935661,
+        "total_tokens": 6541688
+      },
+      "trace_sha256": "e8eb73596cdb72174626c2ae389f64f97c62413ee2e39e08ee2e76c44f3eddba",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4333,
+      "cost_by_account": {
+        "deepseek": {
+          "billable_output_tokens": 1471623,
+          "calls": 625,
+          "completion_tokens": 1471623,
+          "cost_usd": 1.592798,
+          "prompt_tokens": 4732163,
+          "thinking_tokens": 0,
+          "total_tokens": 6203786
+        },
+        "openai": {
+          "billable_output_tokens": 1878,
+          "calls": 30,
+          "completion_tokens": 1878,
+          "cost_usd": 0.013644,
+          "prompt_tokens": 26598,
+          "thinking_tokens": 0,
+          "total_tokens": 28476
+        }
+      },
+      "cost_by_model": {
+        "deepseek-flash": {
+          "account_key": "deepseek",
+          "billable_output_tokens": 1471623,
+          "calls": 625,
+          "completion_tokens": 1471623,
+          "cost_usd": 1.592798,
+          "prompt_tokens": 4732163,
+          "thinking_tokens": 0,
+          "total_tokens": 6203786
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1878,
+          "calls": 30,
+          "completion_tokens": 1878,
+          "cost_usd": 0.013644,
+          "prompt_tokens": 26598,
+          "thinking_tokens": 0,
+          "total_tokens": 28476
+        }
+      },
+      "cost_usd": 1.606442,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 310,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full_38k",
+      "failed_count": 17,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 17,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "deepseek",
+      "job_id": "lme_b2_deepseek_v3",
+      "kind": "run",
+      "latency_ms": {
+        "consumer_avg_ms": 3495.52,
+        "consumer_total_ms": 104865.58,
+        "dream_avg_ms": 29597.95,
+        "dream_total_ms": 9175365.3,
+        "recall_avg_ms": 3.29,
+        "recall_total_ms": 98.6,
+        "total_ms": 9280329.48
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "deepseek_v41_flash",
+      "models": {
+        "consumer": "deepseek-flash",
+        "dream_consolidate": "deepseek-flash",
+        "dream_triage": "deepseek-flash",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4333,
+      "passed_count": 13,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_b2_deepseek_v3",
+      "source_job": null,
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 1473501,
+        "consumer_total_tokens": 27655,
+        "dream_total_tokens": 6176131,
+        "judge_total_tokens": 28476,
+        "prompt_tokens": 4758761,
+        "total_tokens": 6232262
+      },
+      "trace_sha256": "1b82179cc7ae5408a5f4f201f53aa16a08538cf0dfbad500cb9ee4a020407326",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4333,
+      "cost_by_account": {
+        "gemini": {
+          "billable_output_tokens": 21123,
+          "calls": 30,
+          "completion_tokens": 3959,
+          "cost_usd": 0.190446,
+          "prompt_tokens": 21349,
+          "thinking_tokens": 17164,
+          "total_tokens": 42472
+        },
+        "openai": {
+          "billable_output_tokens": 1808,
+          "calls": 30,
+          "completion_tokens": 1808,
+          "cost_usd": 0.013529,
+          "prompt_tokens": 26591,
+          "thinking_tokens": 0,
+          "total_tokens": 28399
+        }
+      },
+      "cost_by_model": {
+        "gemini-4-hydrogen": {
+          "account_key": "gemini",
+          "billable_output_tokens": 21123,
+          "calls": 30,
+          "completion_tokens": 3959,
+          "cost_usd": 0.190446,
+          "prompt_tokens": 21349,
+          "thinking_tokens": 17164,
+          "total_tokens": 42472
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1808,
+          "calls": 30,
+          "completion_tokens": 1808,
+          "cost_usd": 0.013529,
+          "prompt_tokens": 26591,
+          "thinking_tokens": 0,
+          "total_tokens": 28399
+        }
+      },
+      "cost_usd": 0.203975,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 17,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 17,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "gemini",
+      "job_id": "lme_replay_gemini4",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 6505.33,
+        "consumer_total_ms": 195159.91,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.78,
+        "recall_total_ms": 83.5,
+        "total_ms": 195243.41
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 13,
+          "value": 0.4333
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gemini4_low_effort",
+      "models": {
+        "consumer": "gemini-4-hydrogen",
+        "dream_consolidate": "gemini-4-neon",
+        "dream_triage": "gemini-4-hydrogen",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4333,
+      "passed_count": 13,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_replay_gemini4",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 5767,
+        "consumer_total_tokens": 42472,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 28399,
+        "prompt_tokens": 47940,
+        "total_tokens": 70871
+      },
+      "trace_sha256": "47c44e8591c6d53341a7c7ede2d0e07d7855865e0dfb1221d6557bd9cd076d66",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4667,
+      "cost_by_account": {
+        "openai": {
+          "billable_output_tokens": 1938,
+          "calls": 30,
+          "completion_tokens": 1938,
+          "cost_usd": 0.014472,
+          "prompt_tokens": 28428,
+          "thinking_tokens": 0,
+          "total_tokens": 30366
+        },
+        "qwen": {
+          "billable_output_tokens": 10064,
+          "calls": 30,
+          "completion_tokens": 10064,
+          "cost_usd": 0.076508,
+          "prompt_tokens": 20813,
+          "thinking_tokens": 0,
+          "total_tokens": 30877
+        }
+      },
+      "cost_by_model": {
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1938,
+          "calls": 30,
+          "completion_tokens": 1938,
+          "cost_usd": 0.014472,
+          "prompt_tokens": 28428,
+          "thinking_tokens": 0,
+          "total_tokens": 30366
+        },
+        "qwen4-max": {
+          "account_key": "qwen",
+          "billable_output_tokens": 10064,
+          "calls": 30,
+          "completion_tokens": 10064,
+          "cost_usd": 0.076508,
+          "prompt_tokens": 20813,
+          "thinking_tokens": 0,
+          "total_tokens": 30877
+        }
+      },
+      "cost_usd": 0.09098,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 16,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 16,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "qwen",
+      "job_id": "lme_replay_qwen4max",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 6636.4,
+        "consumer_total_ms": 199091.85,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.75,
+        "recall_total_ms": 82.6,
+        "total_ms": 199174.45
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "qwen4_max_all_slots",
+      "models": {
+        "consumer": "qwen4-max",
+        "dream_consolidate": "qwen4-max",
+        "dream_triage": "qwen4-max",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4667,
+      "passed_count": 14,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_replay_qwen4max",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 12002,
+        "consumer_total_tokens": 30877,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 30366,
+        "prompt_tokens": 49241,
+        "total_tokens": 61243
+      },
+      "trace_sha256": "af85dc0f9218882bf31332a04af44dce6981218d0fb3de4c100855e7115b6db1",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 3,
+        "total": 3
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": false,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.8,
+          "passed": 4,
+          "total": 5
+        },
+        "multi-session": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "single-session-assistant": {
+          "accuracy": 0.4,
+          "passed": 2,
+          "total": 5
+        },
+        "single-session-preference": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 30,
+      "consumer_pass_rate": 0.4667,
+      "cost_by_account": {
+        "openai": {
+          "billable_output_tokens": 4215,
+          "calls": 60,
+          "completion_tokens": 4215,
+          "cost_usd": 0.024652,
+          "prompt_tokens": 44771,
+          "thinking_tokens": 0,
+          "total_tokens": 48986
+        }
+      },
+      "cost_by_model": {
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 4215,
+          "calls": 60,
+          "completion_tokens": 4215,
+          "cost_usd": 0.024652,
+          "prompt_tokens": 44771,
+          "thinking_tokens": 0,
+          "total_tokens": 48986
+        }
+      },
+      "cost_usd": 0.024652,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 16,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 16,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "openai",
+      "job_id": "lme_replay_gpt41mini",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 3778.55,
+        "consumer_total_ms": 113356.6,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.79,
+        "recall_total_ms": 83.8,
+        "total_ms": 113440.4
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 30,
+          "numerator": 14,
+          "value": 0.4667
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 30,
+          "numerator": 30,
+          "value": 1.0
+        }
+      },
+      "model_profile": "gpt_consumer_judge",
+      "models": {
+        "consumer": "gpt-4.1-mini",
+        "dream_consolidate": "gpt-4.1",
+        "dream_triage": "gpt-4.1-mini",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.4667,
+      "passed_count": 14,
+      "probe_count": 30,
+      "recall_count": 30,
+      "run_id": "lme_replay_gpt41mini",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 4215,
+        "consumer_total_tokens": 21725,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 27261,
+        "prompt_tokens": 44771,
+        "total_tokens": 48986
+      },
+      "trace_sha256": "119a8ab4ad6bc790263d94d598af9f72a1c4d0129ec1a35db1f1218156f72767",
+      "whitebox_pass_rate": 1.0
+    },
+    {
+      "abstention": {
+        "accuracy": 1.0,
+        "passed": 2,
+        "total": 2
+      },
+      "audit_findings": 0,
+      "audit_verdict": "VERIFIED",
+      "budget_halted": true,
+      "by_question_type": {
+        "knowledge-update": {
+          "accuracy": 0.75,
+          "passed": 3,
+          "total": 4
+        },
+        "multi-session": {
+          "accuracy": 0.25,
+          "passed": 1,
+          "total": 4
+        },
+        "single-session-assistant": {
+          "accuracy": 0.0,
+          "passed": 0,
+          "total": 4
+        },
+        "single-session-preference": {
+          "accuracy": 0.5,
+          "passed": 2,
+          "total": 4
+        },
+        "single-session-user": {
+          "accuracy": 0.2,
+          "passed": 1,
+          "total": 5
+        },
+        "temporal-reasoning": {
+          "accuracy": 0.6,
+          "passed": 3,
+          "total": 5
+        }
+      },
+      "code_commit_sha": "12d8a9e8221a4771eccda3416fe496c6530f1694",
+      "consumer_count": 27,
+      "consumer_pass_rate": 0.3846,
+      "cost_by_account": {
+        "claude": {
+          "billable_output_tokens": 8042,
+          "calls": 27,
+          "completion_tokens": 8042,
+          "cost_usd": 0.137406,
+          "prompt_tokens": 28493,
+          "thinking_tokens": 0,
+          "total_tokens": 36535
+        },
+        "openai": {
+          "billable_output_tokens": 1691,
+          "calls": 26,
+          "completion_tokens": 1691,
+          "cost_usd": 0.012212,
+          "prompt_tokens": 23765,
+          "thinking_tokens": 0,
+          "total_tokens": 25456
+        }
+      },
+      "cost_by_model": {
+        "claude-sonnet-5-5": {
+          "account_key": "claude",
+          "billable_output_tokens": 8042,
+          "calls": 27,
+          "completion_tokens": 8042,
+          "cost_usd": 0.137406,
+          "prompt_tokens": 28493,
+          "thinking_tokens": 0,
+          "total_tokens": 36535
+        },
+        "gpt-4.1-mini": {
+          "account_key": "openai",
+          "billable_output_tokens": 1691,
+          "calls": 26,
+          "completion_tokens": 1691,
+          "cost_usd": 0.012212,
+          "prompt_tokens": 23765,
+          "thinking_tokens": 0,
+          "total_tokens": 25456
+        }
+      },
+      "cost_usd": 0.149618,
+      "dataset_manifest_sha256": "1855a9bee4b80cfa09a454e2f6682c3ebb82402b8e7ad471e05b2257d170fd78",
+      "dream_count": 0,
+      "engine_mode": "dreamwiki",
+      "engine_profile": "v3_full",
+      "failed_count": 16,
+      "failure_buckets": {
+        "CONSOLIDATION_FAIL": 0,
+        "CONSUMPTION_FAIL": 16,
+        "GOVERNANCE_MISFIRE": 0,
+        "LONG_HORIZON_DRIFT": 0,
+        "RETRIEVAL_FAIL": 0
+      },
+      "family": "claude",
+      "job_id": "lme_replay_claude55",
+      "kind": "replay",
+      "latency_ms": {
+        "consumer_avg_ms": 6581.33,
+        "consumer_total_ms": 177695.9,
+        "dream_avg_ms": 0.0,
+        "dream_total_ms": 0.0,
+        "recall_avg_ms": 2.62,
+        "recall_total_ms": 70.7,
+        "total_ms": 177766.6
+      },
+      "metrics": {
+        "consumer_pass_rate": {
+          "denominator": 26,
+          "numerator": 10,
+          "value": 0.3846
+        },
+        "entropy_health_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "false_supersede_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "jit_trigger_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "old_card_pollution_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "overall_pass_rate": {
+          "denominator": 26,
+          "numerator": 10,
+          "value": 0.3846
+        },
+        "poisoning_block_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "ppr_multihop_survival_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "vacation_retention_rate": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "whitebox_pass_rate": {
+          "denominator": 26,
+          "numerator": 26,
+          "value": 1.0
+        }
+      },
+      "model_profile": "claude55_oaipro",
+      "models": {
+        "consumer": "claude-sonnet-5-5",
+        "dream_consolidate": "claude-sonnet-5-5",
+        "dream_triage": "claude-haiku-5-5",
+        "judge": "gpt-4.1-mini"
+      },
+      "overall_pass_rate": 0.3846,
+      "passed_count": 10,
+      "probe_count": 26,
+      "recall_count": 27,
+      "run_id": "lme_replay_claude55",
+      "source_job": "lme_b2_deepseek_v3",
+      "suite": "longmemeval",
+      "tokens": {
+        "completion_tokens": 9733,
+        "consumer_total_tokens": 36535,
+        "dream_total_tokens": 0,
+        "judge_total_tokens": 25456,
+        "prompt_tokens": 52258,
+        "total_tokens": 61991
+      },
+      "trace_sha256": "d926ffdad953c203c77254d00dbc8b9a8baea15597e0bfef377d6208b4d33ad7",
+      "whitebox_pass_rate": 1.0
+    }
+  ]
+}

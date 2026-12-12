@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import yaml
 
 VALID_ENGINE_MODES = ("naive_rag", "dreamwiki")
-VALID_MODEL_PROVIDERS = ("mock", "openai_compat")
+VALID_MODEL_PROVIDERS = ("mock", "openai_compat", "docker_agy")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ENV_KEY_FALLBACKS: Dict[str, tuple[str, ...]] = {
     "GEMINI_API_KEY": ("DREAM_API_KEY",),
@@ -35,8 +35,8 @@ def _coerce_bool(value: Any, default: bool) -> bool:
     return default
 
 
-def _validate_env_var_spec(raw: str) -> str:
-    """Validate that api_key_env contains only env var name(s), never raw secrets."""
+def _validate_env_var_spec(raw: str, field_name: str = "api_key_env") -> str:
+    """Validate that an env var spec contains only env var name(s), never raw secrets."""
     spec = (raw or "").strip()
     if not spec:
         return ""
@@ -46,7 +46,7 @@ def _validate_env_var_spec(raw: str) -> str:
     for part in parts:
         if not _ENV_NAME_RE.match(part):
             raise ValueError(
-                f"api_key_env must reference environment variable name(s), not raw credentials: {raw!r}"
+                f"{field_name} must reference environment variable name(s), not raw credentials: {raw!r}"
             )
     return spec
 
@@ -92,6 +92,7 @@ class EngineProfile:
     min_score: float = 0.42
     use_ppr: bool = True
     output_language: str = "English"
+    dream_batch_char_budget: Optional[int] = None
 
     def __post_init__(self) -> None:
         self.name = str(self.name or "custom").strip() or "custom"
@@ -115,6 +116,8 @@ class EngineProfile:
         self.min_score = max(0.0, float(self.min_score))
         self.use_ppr = bool(self.use_ppr)
         self.output_language = str(self.output_language or "English").strip() or "English"
+        if self.dream_batch_char_budget is not None:
+            self.dream_batch_char_budget = max(2000, int(self.dream_batch_char_budget))
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize engine profile parameters into a JSON-compatible dictionary."""
@@ -163,7 +166,7 @@ class EngineProfile:
 
     def to_dream_overrides(self) -> Dict[str, Any]:
         """Convert profile governance toggles into DreamWorker cfg_overrides."""
-        return {
+        overrides: Dict[str, Any] = {
             "enable_conflict_retrieval": bool(self.enable_conflict_retrieval),
             "enable_supersedes_filter": bool(self.enable_supersedes_filter),
             "enable_volatile_decay": bool(self.enable_volatile_decay),
@@ -179,6 +182,9 @@ class EngineProfile:
             "output_language": self.output_language,
             "archive_raw_to_git": True,
         }
+        if self.dream_batch_char_budget is not None:
+            overrides["batch_char_budget"] = int(self.dream_batch_char_budget)
+        return overrides
 
     def to_recall_kwargs(self) -> Dict[str, Any]:
         """Convert read-side retrieval flags into MemoryIndex.recall keyword arguments."""
@@ -241,10 +247,13 @@ class ModelSlotConfig:
     api_base: str = ""
     api_key_env: str = ""
     api_proxy: str = ""
+    api_proxy_env: str = ""
     reasoning_effort: str = ""
     temperature: float = 0.0
     max_tokens: int = 4096
     timeout: float = 120.0
+    docker_image: str = ""
+    docker_cmd: str = ""
 
     def __post_init__(self) -> None:
         self.provider = str(self.provider or "mock").strip().lower()
@@ -254,12 +263,15 @@ class ModelSlotConfig:
             )
         self.model = str(self.model or "mock-eval-v1").strip() or "mock-eval-v1"
         self.api_base = str(self.api_base or "").strip().rstrip("/")
-        self.api_key_env = _validate_env_var_spec(str(self.api_key_env or ""))
+        self.api_key_env = _validate_env_var_spec(str(self.api_key_env or ""), field_name="api_key_env")
         self.api_proxy = str(self.api_proxy or "").strip()
+        self.api_proxy_env = _validate_env_var_spec(str(self.api_proxy_env or ""), field_name="api_proxy_env")
         self.reasoning_effort = str(self.reasoning_effort or "").strip()
         self.temperature = max(0.0, float(self.temperature))
         self.max_tokens = max(1, int(self.max_tokens))
         self.timeout = max(1.0, float(self.timeout))
+        self.docker_image = str(self.docker_image or "").strip()
+        self.docker_cmd = str(self.docker_cmd or "").strip()
 
     def resolve_api_key(self) -> str:
         """Read API key from os.environ strictly at call time without caching it."""
@@ -279,8 +291,22 @@ class ModelSlotConfig:
                 return val
         return ""
 
+    def resolve_api_proxy(self) -> str:
+        """Return explicit api_proxy or read proxy URL from api_proxy_env at call time without caching."""
+        if self.api_proxy:
+            return self.api_proxy
+        if not self.api_proxy_env:
+            return ""
+        candidates = [p.strip() for p in re.split(r"[|,/]", self.api_proxy_env) if p.strip()]
+        for env_name in candidates:
+            val = os.environ.get(env_name, "").strip()
+            if val:
+                return val
+        return ""
+
     def to_safe_dict(self) -> Dict[str, Any]:
         """Serialize slot metadata safely without ever exposing raw API keys or proxy creds."""
+        resolved_proxy = self.resolve_api_proxy()
         return {
             "provider": self.provider,
             "model": self.model,
@@ -288,11 +314,14 @@ class ModelSlotConfig:
             "api_key_env": self.api_key_env,
             "api_key_configured": bool(self.resolve_api_key()),
             "api_proxy": _sanitize_proxy_url(self.api_proxy),
-            "api_proxy_configured": bool(self.api_proxy),
+            "api_proxy_env": self.api_proxy_env,
+            "api_proxy_configured": bool(resolved_proxy),
             "reasoning_effort": self.reasoning_effort,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "timeout": self.timeout,
+            "docker_image": self.docker_image,
+            "docker_cmd": self.docker_cmd,
         }
 
     @classmethod
@@ -362,10 +391,13 @@ class ModelProfile:
             "api_base",
             "api_key_env",
             "api_proxy",
+            "api_proxy_env",
             "reasoning_effort",
             "temperature",
             "max_tokens",
             "timeout",
+            "docker_image",
+            "docker_cmd",
         )
         shared_defaults = {k: data[k] for k in shared_keys if k in data and data[k] is not None}
 
@@ -584,6 +616,97 @@ BUILTIN_MODEL_PROFILES: Dict[str, ModelProfile] = {
             temperature=0.0,
             max_tokens=1024,
         ),
+    ),
+    "gemini4_low_effort": ModelProfile(
+        name="gemini4_low_effort",
+        dream_triage=ModelSlotConfig(
+            provider="openai_compat",
+            model="gemini-4-hydrogen",
+            api_base="https://generativelanguage.googleapis.com/v1beta/openai",
+            api_key_env="EVAL_GOOGLE_KEY|GEMINI_API_KEY",
+            temperature=0.0,
+            max_tokens=4096,
+        ),
+        dream_consolidate=ModelSlotConfig(
+            provider="openai_compat",
+            model="gemini-4-neon",
+            api_base="https://generativelanguage.googleapis.com/v1beta/openai",
+            api_key_env="EVAL_GOOGLE_KEY|GEMINI_API_KEY",
+            reasoning_effort="low",
+            temperature=0.1,
+            max_tokens=8192,
+        ),
+        consumer=ModelSlotConfig(
+            provider="openai_compat",
+            model="gemini-4-hydrogen",
+            api_base="https://generativelanguage.googleapis.com/v1beta/openai",
+            api_key_env="EVAL_GOOGLE_KEY|GEMINI_API_KEY",
+            temperature=0.0,
+            max_tokens=2048,
+        ),
+        judge=None,
+    ),
+    "claude55_oaipro": ModelProfile(
+        name="claude55_oaipro",
+        dream_triage=ModelSlotConfig(
+            provider="openai_compat",
+            model="claude-haiku-5-5",
+            api_base="https://api.oaipro.com/v1",
+            api_key_env="EVAL_OAIPRO_KEY|OAIPRO_API_KEY",
+            api_proxy_env="EVAL_OAIPRO_PROXY|HTTPS_PROXY|HTTP_PROXY",
+            temperature=0.0,
+            max_tokens=4096,
+        ),
+        dream_consolidate=ModelSlotConfig(
+            provider="openai_compat",
+            model="claude-sonnet-5-5",
+            api_base="https://api.oaipro.com/v1",
+            api_key_env="EVAL_OAIPRO_KEY|OAIPRO_API_KEY",
+            api_proxy_env="EVAL_OAIPRO_PROXY|HTTPS_PROXY|HTTP_PROXY",
+            temperature=0.1,
+            max_tokens=8192,
+        ),
+        consumer=ModelSlotConfig(
+            provider="openai_compat",
+            model="claude-sonnet-5-5",
+            api_base="https://api.oaipro.com/v1",
+            api_key_env="EVAL_OAIPRO_KEY|OAIPRO_API_KEY",
+            api_proxy_env="EVAL_OAIPRO_PROXY|HTTPS_PROXY|HTTP_PROXY",
+            temperature=0.0,
+            max_tokens=2048,
+        ),
+        judge=None,
+    ),
+    "deepseek_v41_flash": ModelProfile(
+        name="deepseek_v41_flash",
+        dream_triage=ModelSlotConfig(
+            provider="openai_compat",
+            model="deepseek-v4.1-flash",
+            api_base="https://api.deepseek.com/v1",
+            api_key_env="DEEPSEEK_API_KEY|EVAL_DEEPSEEK_KEY",
+            reasoning_effort="low",
+            temperature=0.0,
+            max_tokens=4096,
+        ),
+        dream_consolidate=ModelSlotConfig(
+            provider="openai_compat",
+            model="deepseek-v4.1-flash",
+            api_base="https://api.deepseek.com/v1",
+            api_key_env="DEEPSEEK_API_KEY|EVAL_DEEPSEEK_KEY",
+            reasoning_effort="low",
+            temperature=0.1,
+            max_tokens=8192,
+        ),
+        consumer=ModelSlotConfig(
+            provider="openai_compat",
+            model="deepseek-v4.1-flash",
+            api_base="https://api.deepseek.com/v1",
+            api_key_env="DEEPSEEK_API_KEY|EVAL_DEEPSEEK_KEY",
+            reasoning_effort="low",
+            temperature=0.0,
+            max_tokens=2048,
+        ),
+        judge=None,
     ),
 }
 

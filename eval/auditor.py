@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import random
 import re
@@ -23,6 +24,7 @@ if _SERVER_DIR not in sys.path:
 
 from indexer import compute_freshness_factor  # noqa: E402
 
+from .docker_probe import validate_mounts_isolated  # noqa: E402
 from .report import FAILURE_BUCKETS  # noqa: E402
 from .trace import (  # noqa: E402
     BlobStore,
@@ -69,7 +71,7 @@ def _run_git(repo_dir: Path, args: Sequence[str]) -> Tuple[int, str, str]:
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
         proc = subprocess.run(
-            ["git", "-C", str(repo_dir), *args],
+            ["git", "-c", "core.longpaths=true", "-C", str(repo_dir), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -94,7 +96,7 @@ def _git_commit_exists(repo_dir: Path, commit_sha: str) -> bool:
 def _git_diff_stat(repo_dir: Path, before_sha: str, after_sha: str) -> Tuple[bool, str]:
     if not before_sha or not after_sha or not repo_dir.is_dir():
         return False, "missing_sha_or_repo"
-    rc, stdout, stderr = _run_git(repo_dir, ["diff", "--stat", f"{before_sha}..{after_sha}"])
+    rc, stdout, stderr = _run_git(repo_dir, ["diff", "--stat", before_sha, after_sha, "--"])
     if rc != 0:
         return False, (stderr or stdout or "git_diff_failed").strip()
     return True, stdout.strip()
@@ -466,6 +468,7 @@ def _recompute_report_accounting(
 
     return {
         "trace_sha256": trace_sha256,
+        "known_event_ids": [str(ev.get("event_id") or "") for ev in events if ev.get("event_id")],
         "summary": summary,
         "metrics": metrics,
         "failure_buckets": failure_buckets,
@@ -622,6 +625,43 @@ def _compare_report_accounting(
                     details={"section": "totals", "mismatches": totals_mismatches},
                 )
             )
+
+        # Optional Wave 2 cost_usd accounting sanity check (no false positives when absent or empty)
+        if "cost_usd" in actual_totals and actual_totals.get("cost_usd") is not None:
+            cost_val = actual_totals.get("cost_usd")
+            known_eids = set(expected.get("known_event_ids") or [])
+            cost_mismatches: Dict[str, Any] = {}
+            if isinstance(cost_val, dict):
+                if "total_usd" in cost_val and cost_val.get("total_usd") is not None:
+                    raw_total = cost_val.get("total_usd")
+                    if isinstance(raw_total, bool) or not isinstance(raw_total, (int, float)):
+                        cost_mismatches["total_usd"] = {"actual": raw_total, "reason": "non_numeric"}
+                    elif not math.isfinite(float(raw_total)) or float(raw_total) < -1e-9:
+                        cost_mismatches["total_usd"] = {"actual": raw_total, "reason": "negative_or_non_finite"}
+                if "source_event_ids" in cost_val and cost_val.get("source_event_ids") is not None:
+                    src_ids = cost_val.get("source_event_ids")
+                    if not isinstance(src_ids, list):
+                        cost_mismatches["source_event_ids"] = {"actual": src_ids, "reason": "not_a_list"}
+                    else:
+                        dangling = [str(eid) for eid in src_ids if str(eid) not in known_eids]
+                        if dangling:
+                            cost_mismatches["source_event_ids"] = {"dangling_event_ids": dangling}
+            elif isinstance(cost_val, (int, float)) and not isinstance(cost_val, bool):
+                if not math.isfinite(float(cost_val)) or float(cost_val) < -1e-9:
+                    cost_mismatches["cost_usd"] = {"actual": cost_val, "reason": "negative_or_non_finite"}
+            else:
+                cost_mismatches["cost_usd"] = {"actual": cost_val, "reason": "invalid_type"}
+
+            if cost_mismatches:
+                findings.append(
+                    AuditFinding(
+                        layer=LAYER_ACCOUNTING,
+                        severity="invalid",
+                        code="REPORT_ACCOUNTING_MISMATCH",
+                        message=f"report.json totals.cost_usd failed accounting validation ({', '.join(sorted(cost_mismatches))}).",
+                        details={"section": "totals.cost_usd", "mismatches": cost_mismatches},
+                    )
+                )
 
     if not isinstance(actual_summary, dict) and not isinstance(actual_totals, dict):
         findings.append(
@@ -1242,6 +1282,247 @@ def _hint_appears_in_prompt(formatted_hint: str, prompt_text: str) -> bool:
     return False
 
 
+def _is_budget_halted(
+    manifest: Dict[str, Any],
+    report_data: Optional[Dict[str, Any]],
+) -> bool:
+    """Detect whether a run stopped early via BudgetTracker hard circuit-breaker."""
+    if bool(manifest.get("budget_halted")):
+        return True
+    for key in ("budget", "budget_summary"):
+        b_obj = manifest.get(key)
+        if isinstance(b_obj, dict) and bool(b_obj.get("halted") or b_obj.get("budget_halted")):
+            return True
+    if isinstance(report_data, dict):
+        if bool(report_data.get("budget_halted")):
+            return True
+        ms = report_data.get("manifest_summary")
+        if isinstance(ms, dict) and bool(ms.get("budget_halted")):
+            return True
+        tot = report_data.get("totals")
+        if isinstance(tot, dict):
+            if bool(tot.get("budget_halted")):
+                return True
+            cost = tot.get("cost_usd")
+            if isinstance(cost, dict) and bool(cost.get("budget_halted") or cost.get("halted")):
+                return True
+    return False
+
+
+def _validate_container_isolation_proof(
+    proof: Any,
+    *,
+    source_label: str,
+    findings: List[AuditFinding],
+    event_id: Optional[str] = None,
+    scenario_id: Optional[str] = None,
+) -> None:
+    """Verify container_isolation_proof enforces ephemeral read-only zero-host-mount boundaries."""
+    if not isinstance(proof, dict) or not proof:
+        findings.append(
+            AuditFinding(
+                layer=LAYER_ISOLATION_CLOCK,
+                severity="invalid",
+                code="CONTAINER_ISOLATION_BREACH",
+                message=f"{source_label} is missing a valid 'container_isolation_proof' attestation for docker_agy.",
+                event_id=event_id,
+                scenario_id=scenario_id,
+                details={"source": source_label},
+            )
+        )
+        return
+
+    required_true_flags = (
+        "ephemeral_rm",
+        "read_only_rootfs",
+        "zero_host_gemini_mount",
+        "zero_host_memory_mount",
+    )
+    failed_flags: Dict[str, Any] = {}
+    for flag in required_true_flags:
+        if proof.get(flag) is not True:
+            failed_flags[flag] = proof.get(flag)
+
+    if failed_flags:
+        findings.append(
+            AuditFinding(
+                layer=LAYER_ISOLATION_CLOCK,
+                severity="invalid",
+                code="CONTAINER_ISOLATION_BREACH",
+                message=(
+                    f"{source_label} failed required container isolation flags: "
+                    f"{', '.join(f'{k}={v!r}' for k, v in sorted(failed_flags.items()))}."
+                ),
+                event_id=event_id,
+                scenario_id=scenario_id,
+                details={"source": source_label, "failed_flags": failed_flags},
+            )
+        )
+
+    fmd = proof.get("forbidden_mounts_detected")
+    if not isinstance(fmd, list) or len(fmd) > 0:
+        findings.append(
+            AuditFinding(
+                layer=LAYER_ISOLATION_CLOCK,
+                severity="invalid",
+                code="CONTAINER_ISOLATION_BREACH",
+                message=(
+                    f"{source_label} reported non-empty or invalid forbidden_mounts_detected={fmd!r}."
+                ),
+                event_id=event_id,
+                scenario_id=scenario_id,
+                details={"source": source_label, "forbidden_mounts_detected": fmd},
+            )
+        )
+
+    if "mounts" in proof and proof.get("mounts") is not None:
+        raw_mounts = proof.get("mounts")
+        if not isinstance(raw_mounts, (list, tuple)):
+            findings.append(
+                AuditFinding(
+                    layer=LAYER_ISOLATION_CLOCK,
+                    severity="invalid",
+                    code="CONTAINER_ISOLATION_BREACH",
+                    message=f"{source_label} has malformed non-list 'mounts' field.",
+                    event_id=event_id,
+                    scenario_id=scenario_id,
+                    details={"source": source_label, "mounts": raw_mounts},
+                )
+            )
+        else:
+            revalidated = validate_mounts_isolated([str(m) for m in raw_mounts])
+            if revalidated:
+                findings.append(
+                    AuditFinding(
+                        layer=LAYER_ISOLATION_CLOCK,
+                        severity="invalid",
+                        code="CONTAINER_ISOLATION_BREACH",
+                        message=(
+                            f"{source_label} contains forbidden host mount(s): {revalidated}."
+                        ),
+                        event_id=event_id,
+                        scenario_id=scenario_id,
+                        details={
+                            "source": source_label,
+                            "mounts": list(raw_mounts),
+                            "forbidden_mounts": revalidated,
+                        },
+                    )
+                )
+
+    # Also guard against forbidden host paths smuggled inside container_home/workdir or docker_command args
+    for path_key in ("container_home", "container_workdir"):
+        val = proof.get(path_key)
+        if isinstance(val, str) and val.strip():
+            bad_path = validate_mounts_isolated([val])
+            if bad_path:
+                findings.append(
+                    AuditFinding(
+                        layer=LAYER_ISOLATION_CLOCK,
+                        severity="invalid",
+                        code="CONTAINER_ISOLATION_BREACH",
+                        message=f"{source_label}.{path_key} references forbidden host path '{val}'.",
+                        event_id=event_id,
+                        scenario_id=scenario_id,
+                        details={"source": source_label, "field": path_key, "value": val},
+                    )
+                )
+
+    docker_cmd = proof.get("docker_command")
+    if isinstance(docker_cmd, list):
+        smuggled_mounts: List[str] = []
+        idx = 0
+        while idx < len(docker_cmd):
+            tok = str(docker_cmd[idx] or "").strip()
+            if tok in ("-v", "--volume", "--mount") and idx + 1 < len(docker_cmd):
+                smuggled_mounts.append(str(docker_cmd[idx + 1] or ""))
+                idx += 2
+                continue
+            if tok.startswith(("-v=", "--volume=", "--mount=")):
+                smuggled_mounts.append(tok.split("=", 1)[1])
+            idx += 1
+        if smuggled_mounts:
+            bad_cmd_mounts = validate_mounts_isolated(smuggled_mounts)
+            if bad_cmd_mounts:
+                findings.append(
+                    AuditFinding(
+                        layer=LAYER_ISOLATION_CLOCK,
+                        severity="invalid",
+                        code="CONTAINER_ISOLATION_BREACH",
+                        message=(
+                            f"{source_label}.docker_command contains forbidden host mount(s): {bad_cmd_mounts}."
+                        ),
+                        event_id=event_id,
+                        scenario_id=scenario_id,
+                        details={"source": source_label, "forbidden_mounts": bad_cmd_mounts},
+                    )
+                )
+
+
+def _audit_layer2_isolation_clock(
+    safe_manifest: Dict[str, Any],
+    iso: Any,
+    events: List[Dict[str, Any]],
+    findings: List[AuditFinding],
+) -> bool:
+    """Audit Layer 2 container_isolation_proof whenever docker_agy or container proof is present."""
+    model_profile = (
+        safe_manifest.get("model_profile")
+        if isinstance(safe_manifest.get("model_profile"), dict)
+        else {}
+    )
+    uses_docker_agy = False
+    for slot_name in ("consumer", "dream_triage", "dream_consolidate", "judge"):
+        slot = model_profile.get(slot_name)
+        if isinstance(slot, dict) and str(slot.get("provider") or "").strip().lower() == "docker_agy":
+            uses_docker_agy = True
+            break
+
+    event_container_proofs: List[Tuple[Optional[str], Optional[str], Any]] = []
+    for ev in events:
+        if ev.get("event_type") != "E5_CONSUMER":
+            continue
+        payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+        if str(payload.get("provider") or "").strip().lower() == "docker_agy":
+            uses_docker_agy = True
+        if "container_isolation_proof" in payload and payload.get("container_isolation_proof") is not None:
+            event_container_proofs.append(
+                (
+                    str(ev.get("event_id") or "") or None,
+                    str(ev.get("scenario_id") or "") or None,
+                    payload.get("container_isolation_proof"),
+                )
+            )
+
+    has_manifest_container_proof = (
+        isinstance(iso, dict)
+        and "container_isolation_proof" in iso
+        and iso.get("container_isolation_proof") is not None
+    )
+
+    checked = False
+    if uses_docker_agy or has_manifest_container_proof:
+        checked = True
+        manifest_cproof = iso.get("container_isolation_proof") if isinstance(iso, dict) else None
+        _validate_container_isolation_proof(
+            manifest_cproof,
+            source_label="manifest.isolation_proof.container_isolation_proof",
+            findings=findings,
+        )
+
+    for eid, sid, ev_cproof in event_container_proofs:
+        checked = True
+        _validate_container_isolation_proof(
+            ev_cproof,
+            source_label=f"E5_CONSUMER({eid or 'unknown'}).container_isolation_proof",
+            findings=findings,
+            event_id=eid,
+            scenario_id=sid,
+        )
+
+    return checked
+
+
 def _layer_status(findings: List[AuditFinding], layer: str) -> str:
     layer_findings = [f for f in findings if f.layer == layer]
     if any(f.severity == "invalid" for f in layer_findings):
@@ -1561,6 +1842,7 @@ def audit_run(
     # Layer 2: L2_ISOLATION_CLOCK (isolation, zero git remotes, virtual clock, comparability)
     # ------------------------------------------------------------------
     safe_manifest = manifest if isinstance(manifest, dict) else {}
+    budget_halted = _is_budget_halted(safe_manifest, report_data)
     run_mode = str(safe_manifest.get("mode") or "run").strip().lower()
     engine_profile = (
         safe_manifest.get("engine_profile")
@@ -1721,6 +2003,9 @@ def audit_run(
                     )
                 )
 
+    # Audit Docker container isolation proof whenever docker_agy is used or proof is present
+    container_isolation_checked = _audit_layer2_isolation_clock(safe_manifest, iso, events, findings)
+
     # Verify every discovered sandbox git repo has ZERO configured git remotes
     checked_repos = _discover_sandbox_git_repos(run_path, safe_manifest, source_run_path)
     for repo_dir in checked_repos:
@@ -1830,7 +2115,7 @@ def audit_run(
                 f"clock events span {len(sc_clock_vdates)} virtual_dates ({sorted(sc_clock_vdates)}) "
                 f"but all as_of_date values collapsed to {sorted(sc_clock_as_of)}"
             )
-        elif len(yaml_dates) >= 2 and len(sc_clock_as_of) <= 1:
+        elif (not budget_halted) and len(yaml_dates) >= 2 and len(sc_clock_as_of) <= 1:
             frozen_reason = (
                 f"scenario YAML defines {len(yaml_dates)} clock dates ({sorted(yaml_dates)}) "
                 f"but trace as_of_date values collapsed to {sorted(sc_clock_as_of)}"
@@ -2414,6 +2699,7 @@ def audit_run(
         "verdict": verdict,
         "summary": {
             "verdict": verdict,
+            "budget_halted": budget_halted,
             "total_findings": len(findings),
             "invalid_count": invalid_count,
             "contested_count": contested_count,
@@ -2439,6 +2725,7 @@ def audit_run(
                 "finding_count": sum(1 for f in findings if f.layer == LAYER_ISOLATION_CLOCK),
                 "checked_repos": [str(r) for r in checked_repos],
                 "checked_clock_events": len(clock_events),
+                "container_isolation_checked": container_isolation_checked,
                 "comparability": comparability_info,
                 "findings": [f for f in findings_dicts if f["layer"] == LAYER_ISOLATION_CLOCK],
             },
@@ -2515,6 +2802,7 @@ def render_audit_markdown(audit: Dict[str, Any]) -> str:
         "| Metric | Value |",
         "|---|---|",
         f"| Verdict | `{verdict}` |",
+        *(["| Budget Halted (Partial Run) | `True` |"] if summary.get("budget_halted") else []),
         f"| Invalid Findings | {summary.get('invalid_count', 0)} |",
         f"| Contested Findings | {summary.get('contested_count', 0)} |",
         f"| Warning Findings | {summary.get('warning_count', 0)} |",
@@ -2533,7 +2821,8 @@ def render_audit_markdown(audit: Dict[str, Any]) -> str:
         ),
         (
             f"| `{LAYER_ISOLATION_CLOCK}` | `{l2.get('status', 'FAIL')}` | {l2.get('finding_count', 0)} | "
-            f"repos={len(l2.get('checked_repos') or [])}, clock_events={l2.get('checked_clock_events', 0)} |"
+            f"repos={len(l2.get('checked_repos') or [])}, clock_events={l2.get('checked_clock_events', 0)}"
+            f"{', container_isolation=checked' if l2.get('container_isolation_checked') else ''} |"
         ),
         (
             f"| `{LAYER_CAUSAL_TRACE}` | `{l3.get('status', 'FAIL')}` | {l3.get('finding_count', 0)} | "

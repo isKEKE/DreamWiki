@@ -43,6 +43,16 @@ def _parse_bool_env(name: str, default: bool) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _parse_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        return default
+
+
 def _parse_hours(raw: str, default: List[int]) -> List[int]:
     out: List[int] = []
     for part in (raw or "").split(","):
@@ -202,6 +212,7 @@ class DreamWorker:
             "auto_min_items": int(os.environ.get("DREAM_AUTO_MIN_ITEMS", "20")),
             "cooldown_minutes": int(os.environ.get("DREAM_COOLDOWN_MINUTES", "180")),
             "max_batch_items": int(os.environ.get("DREAM_MAX_BATCH_ITEMS", "30")),
+            "batch_char_budget": _parse_int_env("DREAM_BATCH_CHAR_BUDGET", 26000),
             "output_language": os.environ.get("DREAM_OUTPUT_LANGUAGE", "English").strip(),
             "owner_name": os.environ.get("MEMORY_OWNER_NAME", "user").strip(),
             "archive_raw_to_git": _parse_bool_env("ARCHIVE_RAW_TO_GIT", True),
@@ -226,6 +237,10 @@ class DreamWorker:
                     cfg["consolidate_model"] = str(cfg["model"]).strip()
         if not bool(cfg.get("enable_quarantine", True)):
             cfg["quarantine_core_index"] = False
+        try:
+            cfg["batch_char_budget"] = max(2000, int(cfg.get("batch_char_budget", 26000)))
+        except (TypeError, ValueError):
+            cfg["batch_char_budget"] = 26000
         return cfg
 
     def load_state(self) -> Dict[str, Any]:
@@ -276,6 +291,7 @@ class DreamWorker:
                 "archive_raw_to_git": cfg["archive_raw_to_git"],
                 "quarantine_core_index": cfg["quarantine_core_index"],
                 "index_auto_pass_max_ratio": cfg["index_auto_pass_max_ratio"],
+                "batch_char_budget": cfg["batch_char_budget"],
             },
             "window": {
                 "local_time": now.isoformat(timespec="seconds"),
@@ -490,7 +506,11 @@ class DreamWorker:
                 "error": str(e),
             }
 
-    def _collect_pending_batch(self, max_items: int) -> Tuple[List[Path], List[Dict[str, Any]], str]:
+    def _collect_pending_batch(
+        self,
+        max_items: int,
+        char_budget: Optional[int] = None,
+    ) -> Tuple[List[Path], List[Dict[str, Any]], str]:
         files = sorted(self.pending_dir.glob("*.json"))[:max_items]
         items: List[Dict[str, Any]] = []
         for f in files:
@@ -512,7 +532,7 @@ class DreamWorker:
             grouped.setdefault(key, []).append(it)
 
         parts: List[str] = []
-        budget = 26000
+        budget = max(2000, int(char_budget)) if char_budget is not None else 26000
         used = 0
         included_files: List[Path] = []
         included_items: List[Dict[str, Any]] = []
@@ -658,7 +678,10 @@ class DreamWorker:
         today = resolved_date.isoformat() if resolved_date else _today_str()
         has_llm_caller = callable(self.cfg_overrides.get("llm_caller")) if self.cfg_overrides else False
         try:
-            files, items, transcript_text = self._collect_pending_batch(batch_limit)
+            files, items, transcript_text = self._collect_pending_batch(
+                batch_limit,
+                char_budget=cfg["batch_char_budget"],
+            )
             if not files:
                 return {
                     "status": "idle",

@@ -1,0 +1,266 @@
+# DreamWiki v3.1 Wave 2 — Scheme B Five-Family Evaluation Matrix
+# Hard caps: total <= $6.00 USD, Gemini <= $1.50 USD (< 4% of $40 monthly credit).
+# Safety invariant: Gemini NEVER runs LongMemEval-S write-side consolidation (Frozen Brain Replay only).
+# All credentials and optional gateway endpoints are resolved strictly from environment variables at runtime.
+
+name: wave2_budget6_scheme_b
+description: >-
+  Five-family causal evaluation matrix (Gemini 4, DeepSeek V4.1 Flash, Qwen4-Max, GPT-4.1, Claude 5.5)
+  combining full 7-scenario L2 suites with Scheme B 30-question LongMemEval-S dual write-side (v2 vs v3)
+  and zero-Dream Frozen Brain Replays under a unified gpt-4.1-mini judge.
+
+pricing_tier: off_peak
+max_total_budget_usd: 6.00
+
+per_account_limits_usd:
+  gemini: 1.50
+  deepseek: 3.40
+  qwen: 0.70
+  openai: 0.80
+  claude: 0.95
+
+longmemeval:
+  limit: 30
+  seed: 42
+  batch_char_budget: 38000
+  max_batches: 12
+  cache_dir: eval/datasets_cache
+  filename: longmemeval_s_cleaned.json
+  include_abstention: true
+  scope: global
+
+# Unified judge injected into all LongMemEval-S jobs (billed to openai account)
+judge_override:
+  provider: openai_compat
+  model: gpt-4.1-mini
+  api_base: https://api.openai.com/v1
+  api_base_env: EVAL_OPENAI_API_BASE|OPENAI_API_BASE
+  api_key_env: OPENAI_API_KEY|EVAL_OPENAI_KEY
+  api_proxy_env: EVAL_OPENAI_PROXY|HTTPS_PROXY|HTTP_PROXY
+  model_env: EVAL_JUDGE_MODEL
+  account_key: openai
+  temperature: 0.0
+  max_tokens: 1024
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Part A: Full 7-Scenario L2 Causal Timeline Suite (6 jobs across 5 families)
+  # ---------------------------------------------------------------------------
+  - id: l2_gemini4_v3
+    suite: l2
+    kind: run
+    family: gemini
+    account_key: gemini
+    engine: v3_full
+    model:
+      extends: gemini4_low_effort
+      name: gemini4_low_effort
+      api_base_env: EVAL_GOOGLE_API_BASE|GEMINI_API_BASE
+      api_key_env: EVAL_GOOGLE_KEY|GEMINI_API_KEY
+      api_proxy_env: EVAL_GOOGLE_PROXY|HTTPS_PROXY|HTTP_PROXY
+    use_judge: false
+    description: "L2 full 7-scenario suite on DreamWiki v3_full with Gemini 4 (low reasoning effort)."
+
+  - id: l2_deepseek_v2
+    suite: l2
+    kind: run
+    family: deepseek
+    account_key: deepseek
+    engine: v2_no_gov
+    model:
+      extends: deepseek_v41_flash
+      name: deepseek_v41_flash
+      api_base_env: EVAL_DEEPSEEK_API_BASE|DEEPSEEK_API_BASE
+      api_key_env: EVAL_DEEPSEEK_KEY|DEEPSEEK_API_KEY
+      api_proxy_env: EVAL_DEEPSEEK_PROXY
+      model_env: EVAL_DEEPSEEK_MODEL
+    use_judge: false
+    description: "L2 full 7-scenario ablation baseline on DreamWiki v2_no_gov with DeepSeek V4.1 Flash."
+
+  - id: l2_deepseek_v3
+    suite: l2
+    kind: run
+    family: deepseek
+    account_key: deepseek
+    engine: v3_full
+    model:
+      extends: deepseek_v41_flash
+      name: deepseek_v41_flash
+      api_base_env: EVAL_DEEPSEEK_API_BASE|DEEPSEEK_API_BASE
+      api_key_env: EVAL_DEEPSEEK_KEY|DEEPSEEK_API_KEY
+      api_proxy_env: EVAL_DEEPSEEK_PROXY
+      model_env: EVAL_DEEPSEEK_MODEL
+    use_judge: false
+    description: "L2 full 7-scenario suite on DreamWiki v3_full with DeepSeek V4.1 Flash."
+
+  - id: l2_qwen4max_v3
+    suite: l2
+    kind: run
+    family: qwen
+    account_key: qwen
+    engine: v3_full
+    model:
+      extends: qwen4_max
+      name: qwen4_max_all_slots
+      model: qwen4-max
+      api_base: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api_base_env: EVAL_QWEN_API_BASE|QWEN_API_BASE
+      api_key_env: EVAL_QWEN_KEY|QWEN_API_KEY|DASHSCOPE_API_KEY
+      api_proxy_env: EVAL_QWEN_PROXY
+      model_env: EVAL_QWEN_MODEL
+    use_judge: false
+    description: "L2 full 7-scenario suite on DreamWiki v3_full with Qwen4-Max across all slots."
+
+  - id: l2_gpt41_v3
+    suite: l2
+    kind: run
+    family: openai
+    account_key: openai
+    engine: v3_full
+    model:
+      extends: gpt_consumer_judge
+      name: gpt_consumer_judge
+      api_base_env: EVAL_OPENAI_API_BASE|OPENAI_API_BASE
+      api_key_env: OPENAI_API_KEY|EVAL_OPENAI_KEY
+      api_proxy_env: EVAL_OPENAI_PROXY|HTTPS_PROXY|HTTP_PROXY
+    use_judge: false
+    description: "L2 full 7-scenario suite on DreamWiki v3_full with GPT-4.1 / GPT-4.1-mini."
+
+  - id: l2_claude55_v3
+    suite: l2
+    kind: run
+    family: claude
+    account_key: claude
+    engine: v3_full
+    model:
+      extends: claude55_oaipro
+      name: claude55_oaipro
+      api_base_env: EVAL_OAIPRO_API_BASE|OAIPRO_API_BASE
+      api_key_env: EVAL_OAIPRO_KEY|OAIPRO_API_KEY
+      api_proxy_env: EVAL_OAIPRO_PROXY|HTTPS_PROXY|HTTP_PROXY
+    use_judge: false
+    description: "L2 full 7-scenario suite on DreamWiki v3_full with Claude 5.5 via oaipro proxy."
+
+  # ---------------------------------------------------------------------------
+  # Part B: LongMemEval-S 30-Question Scheme B (B0 + dual write-side + 4 replays)
+  # ---------------------------------------------------------------------------
+  - id: lme_b0_naive_rag
+    suite: longmemeval
+    kind: run
+    family: deepseek
+    account_key: deepseek
+    engine: naive_rag
+    model:
+      extends: deepseek_v41_flash
+      name: deepseek_v41_flash
+      api_base_env: EVAL_DEEPSEEK_API_BASE|DEEPSEEK_API_BASE
+      api_key_env: EVAL_DEEPSEEK_KEY|DEEPSEEK_API_KEY
+      api_proxy_env: EVAL_DEEPSEEK_PROXY
+      model_env: EVAL_DEEPSEEK_MODEL
+    use_judge: true
+    description: "LongMemEval-S B0 flat Naive RAG baseline (0 Dream calls) with DeepSeek consumer + unified gpt-4.1-mini judge."
+
+  - id: lme_b1_deepseek_v2
+    suite: longmemeval
+    kind: run
+    family: deepseek
+    account_key: deepseek
+    engine:
+      extends: v2_no_gov
+      name: v2_no_gov_38k
+      dream_batch_char_budget: 38000
+    model:
+      extends: deepseek_v41_flash
+      name: deepseek_v41_flash
+      api_base_env: EVAL_DEEPSEEK_API_BASE|DEEPSEEK_API_BASE
+      api_key_env: EVAL_DEEPSEEK_KEY|DEEPSEEK_API_KEY
+      api_proxy_env: EVAL_DEEPSEEK_PROXY
+      model_env: EVAL_DEEPSEEK_MODEL
+    use_judge: true
+    description: "LongMemEval-S B1 write-side consolidation on DreamWiki v2_no_gov (38K batch budget) + unified gpt-4.1-mini judge."
+
+  - id: lme_b2_deepseek_v3
+    suite: longmemeval
+    kind: run
+    family: deepseek
+    account_key: deepseek
+    engine:
+      extends: v3_full
+      name: v3_full_38k
+      dream_batch_char_budget: 38000
+    model:
+      extends: deepseek_v41_flash
+      name: deepseek_v41_flash
+      api_base_env: EVAL_DEEPSEEK_API_BASE|DEEPSEEK_API_BASE
+      api_key_env: EVAL_DEEPSEEK_KEY|DEEPSEEK_API_KEY
+      api_proxy_env: EVAL_DEEPSEEK_PROXY
+      model_env: EVAL_DEEPSEEK_MODEL
+    use_judge: true
+    description: "LongMemEval-S B2 write-side consolidation on DreamWiki v3_full (38K batch budget) + unified gpt-4.1-mini judge."
+
+  - id: lme_replay_gemini4
+    suite: longmemeval
+    kind: replay
+    source_job: lme_b2_deepseek_v3
+    family: gemini
+    account_key: gemini
+    engine: v3_full
+    model:
+      extends: gemini4_low_effort
+      name: gemini4_low_effort
+      api_base_env: EVAL_GOOGLE_API_BASE|GEMINI_API_BASE
+      api_key_env: EVAL_GOOGLE_KEY|GEMINI_API_KEY
+      api_proxy_env: EVAL_GOOGLE_PROXY|HTTPS_PROXY|HTTP_PROXY
+    use_judge: true
+    description: "Zero-Dream Frozen Brain Replay of lme_b2_deepseek_v3 with Gemini 4 consumer + unified gpt-4.1-mini judge."
+
+  - id: lme_replay_qwen4max
+    suite: longmemeval
+    kind: replay
+    source_job: lme_b2_deepseek_v3
+    family: qwen
+    account_key: qwen
+    engine: v3_full
+    model:
+      extends: qwen4_max
+      name: qwen4_max_all_slots
+      model: qwen4-max
+      api_base: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api_base_env: EVAL_QWEN_API_BASE|QWEN_API_BASE
+      api_key_env: EVAL_QWEN_KEY|QWEN_API_KEY|DASHSCOPE_API_KEY
+      api_proxy_env: EVAL_QWEN_PROXY
+      model_env: EVAL_QWEN_MODEL
+    use_judge: true
+    description: "Zero-Dream Frozen Brain Replay of lme_b2_deepseek_v3 with Qwen4-Max consumer + unified gpt-4.1-mini judge."
+
+  - id: lme_replay_gpt41mini
+    suite: longmemeval
+    kind: replay
+    source_job: lme_b2_deepseek_v3
+    family: openai
+    account_key: openai
+    engine: v3_full
+    model:
+      extends: gpt_consumer_judge
+      name: gpt_consumer_judge
+      api_base_env: EVAL_OPENAI_API_BASE|OPENAI_API_BASE
+      api_key_env: OPENAI_API_KEY|EVAL_OPENAI_KEY
+      api_proxy_env: EVAL_OPENAI_PROXY|HTTPS_PROXY|HTTP_PROXY
+    use_judge: true
+    description: "Zero-Dream Frozen Brain Replay of lme_b2_deepseek_v3 with GPT-4.1-mini consumer + unified gpt-4.1-mini judge."
+
+  - id: lme_replay_claude55
+    suite: longmemeval
+    kind: replay
+    source_job: lme_b2_deepseek_v3
+    family: claude
+    account_key: claude
+    engine: v3_full
+    model:
+      extends: claude55_oaipro
+      name: claude55_oaipro
+      api_base_env: EVAL_OAIPRO_API_BASE|OAIPRO_API_BASE
+      api_key_env: EVAL_OAIPRO_KEY|OAIPRO_API_KEY
+      api_proxy_env: EVAL_OAIPRO_PROXY|HTTPS_PROXY|HTTP_PROXY
+    use_judge: true
+    description: "Zero-Dream Frozen Brain Replay of lme_b2_deepseek_v3 with Claude 5.5 consumer + unified gpt-4.1-mini judge."

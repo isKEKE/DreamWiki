@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -39,6 +40,12 @@ from .assertions import (  # noqa: E402
     evaluate_probe_whitebox,
     scan_wiki_entropy,
 )
+from .budget import (  # noqa: E402
+    BudgetExceededError,
+    BudgetTracker,
+    infer_account_key,
+    normalize_pricing_tier,
+)
 from .profiles import (  # noqa: E402
     EngineProfile,
     ModelProfile,
@@ -46,6 +53,7 @@ from .profiles import (  # noqa: E402
     load_model_profile,
 )
 from .providers import (  # noqa: E402
+    LLMCallResult,
     ModelProvider,
     ScriptedMockProvider,
     build_provider,
@@ -66,9 +74,11 @@ from .trace import (  # noqa: E402
     BlobStore,
     CausalTraceWriter,
     RunManifest,
+    compute_bytes_sha256,
     compute_dataset_manifest,
     compute_file_sha256,
     load_trace_events,
+    sanitize_payload,
 )
 
 DEFAULT_SCENARIOS_DIR = Path(__file__).resolve().parent / "scenarios"
@@ -144,6 +154,247 @@ def _dedupe_ids(ids: List[Optional[str]]) -> List[str]:
         if s and s not in out:
             out.append(s)
     return out
+
+
+def _check_budget_trackers(trackers: List[BudgetTracker], account_key: str = "") -> None:
+    for tracker in trackers:
+        tracker.check_budget(account_key)
+
+
+class _BudgetGuardedProvider(ModelProvider):
+    """Transparent ModelProvider proxy enforcing BudgetTracker pre-checks and post-call accounting."""
+
+    def __init__(
+        self,
+        inner: ModelProvider,
+        trackers: List[BudgetTracker],
+        stage: str,
+        account_key: str,
+        halt_state: Dict[str, Optional[BudgetExceededError]],
+    ) -> None:
+        super().__init__(inner.slot)
+        self._inner = inner
+        self._trackers = trackers
+        self._stage = stage
+        self._account_key = account_key
+        self._halt_state = halt_state
+
+    def _pre_check(self) -> None:
+        try:
+            _check_budget_trackers(self._trackers, self._account_key)
+        except BudgetExceededError as exc:
+            self._halt_state["error"] = exc
+            raise
+
+    def _record(self, res: LLMCallResult) -> LLMCallResult:
+        model_name = str(res.model or self.slot.model or "")
+        for tracker in self._trackers:
+            tracker.record_call(
+                model=model_name,
+                usage=res.usage,
+                stage=self._stage,
+                account_key=self._account_key,
+            )
+        return res
+
+    def complete_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> LLMCallResult:
+        self._pre_check()
+        res = self._inner.complete_text(
+            system_prompt,
+            user_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+        return self._record(res)
+
+    def complete_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> LLMCallResult:
+        self._pre_check()
+        res = self._inner.complete_json(
+            system_prompt,
+            user_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+        return self._record(res)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _BudgetGuardedMockProvider(ScriptedMockProvider):
+    """ScriptedMockProvider proxy preserving isinstance(..., ScriptedMockProvider) for IsolatedSandbox."""
+
+    def __init__(
+        self,
+        inner: ScriptedMockProvider,
+        trackers: List[BudgetTracker],
+        stage: str,
+        account_key: str,
+        halt_state: Dict[str, Optional[BudgetExceededError]],
+    ) -> None:
+        super().__init__(inner.slot)
+        self._inner = inner
+        self._trackers = trackers
+        self._stage = stage
+        self._account_key = account_key
+        self._halt_state = halt_state
+
+    def set_step_hint(self, hint_dict: Optional[Dict[str, Any]]) -> None:
+        self._inner.set_step_hint(hint_dict)
+
+    def enqueue_step_hint(self, hint_dict: Dict[str, Any]) -> None:
+        self._inner.enqueue_step_hint(hint_dict)
+
+    def clear_step_hint(self) -> None:
+        self._inner.clear_step_hint()
+
+    def _pre_check(self) -> None:
+        try:
+            _check_budget_trackers(self._trackers, self._account_key)
+        except BudgetExceededError as exc:
+            self._halt_state["error"] = exc
+            raise
+
+    def _record(self, res: LLMCallResult) -> LLMCallResult:
+        model_name = str(res.model or self.slot.model or "")
+        for tracker in self._trackers:
+            tracker.record_call(
+                model=model_name,
+                usage=res.usage,
+                stage=self._stage,
+                account_key=self._account_key,
+            )
+        return res
+
+    def complete_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> LLMCallResult:
+        self._pre_check()
+        res = self._inner.complete_text(
+            system_prompt,
+            user_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+        return self._record(res)
+
+    def complete_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> LLMCallResult:
+        self._pre_check()
+        res = self._inner.complete_json(
+            system_prompt,
+            user_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+        return self._record(res)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _wrap_provider_with_budget(
+    provider: ModelProvider,
+    trackers: List[BudgetTracker],
+    stage: str,
+    account_key: str,
+    halt_state: Dict[str, Optional[BudgetExceededError]],
+) -> ModelProvider:
+    if isinstance(provider, ScriptedMockProvider):
+        return _BudgetGuardedMockProvider(provider, trackers, stage, account_key, halt_state)
+    return _BudgetGuardedProvider(provider, trackers, stage, account_key, halt_state)
+
+
+def _normalize_scenarios_override(scenarios_override: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not isinstance(scenarios_override, list) or not scenarios_override:
+        raise ValueError("scenarios_override must be a non-empty list of scenario dictionaries.")
+    normalized: List[Dict[str, Any]] = []
+    for idx, raw in enumerate(scenarios_override):
+        if not isinstance(raw, dict):
+            raise ValueError(f"scenarios_override[{idx}] must be a dictionary.")
+        steps = raw.get("steps")
+        if not isinstance(steps, list):
+            raise ValueError(f"scenarios_override[{idx}] is missing a valid 'steps' list.")
+        sc = dict(raw)
+        sc["id"] = str(sc.get("id") or f"scenario_{idx + 1}").strip() or f"scenario_{idx + 1}"
+        sc["title"] = str(sc.get("title") or sc["id"]).strip()
+        normalized.append(sc)
+    return normalized
+
+
+def _normalize_dataset_manifest_override(override: Dict[str, Any]) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for k, v in (override or {}).items():
+        key_s = str(k)
+        if isinstance(v, (dict, list)):
+            val_s = json.dumps(v, sort_keys=True, ensure_ascii=False)
+        else:
+            val_s = str(v)
+        out[key_s] = val_s
+    return dict(sorted(out.items()))
+
+
+def _build_dataset_manifest(
+    scenarios: List[Dict[str, Any]],
+    repo_root: Path,
+    dataset_manifest_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    if dataset_manifest_override is not None:
+        return _normalize_dataset_manifest_override(dataset_manifest_override)
+
+    disk_paths: List[Path] = []
+    all_on_disk = True
+    for sc in scenarios:
+        raw_p = sc.get("_path")
+        if raw_p and Path(str(raw_p)).is_file():
+            disk_paths.append(Path(str(raw_p)))
+        else:
+            all_on_disk = False
+            break
+    if all_on_disk and disk_paths:
+        return compute_dataset_manifest(disk_paths, root=repo_root)
+
+    manifest: Dict[str, str] = {}
+    for idx, sc in enumerate(scenarios):
+        raw_p = sc.get("_path")
+        if raw_p and Path(str(raw_p)).is_file():
+            single = compute_dataset_manifest([Path(str(raw_p))], root=repo_root)
+            manifest.update(single)
+            continue
+        sid = str(sc.get("id") or f"scenario_{idx + 1}")
+        key = str(sc.get("_manifest_key") or f"memory://{sid}")
+        if sc.get("_sha256"):
+            manifest[key] = str(sc["_sha256"])
+        else:
+            clean_sc = {k: v for k, v in sc.items() if not str(k).startswith("_")}
+            raw_bytes = (json.dumps(clean_sc, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+            manifest[key] = compute_bytes_sha256(raw_bytes)
+    return dict(sorted(manifest.items()))
 
 
 def load_scenarios(
@@ -890,24 +1141,29 @@ class EvalRunner:
                 "latency_ms": float(call_res.latency_ms or 0.0),
             }
         )
+        consumer_payload: Dict[str, Any] = {
+            "query": query,
+            "model": call_res.model,
+            "provider": call_res.provider,
+            "answer_text": call_res.text,
+            "answer_chars": len(call_res.text or ""),
+            "usage": dict(call_res.usage or {}),
+            "latency_ms": float(call_res.latency_ms or 0.0),
+            "consumer_blob": consumer_blob,
+            "recall_event_id": recall_ev_id,
+            "repo_commit_sha": repo_commit_sha,
+        }
+        iso_fn = getattr(consumer_provider, "isolation_proof", None)
+        if callable(iso_fn):
+            consumer_payload["container_isolation_proof"] = iso_fn()
+
         consumer_ev_id = trace.emit(
             "E5_CONSUMER",
             scenario_id,
             f"{step_id}:consumer",
             virtual_date,
             [recall_ev_id],
-            {
-                "query": query,
-                "model": call_res.model,
-                "provider": call_res.provider,
-                "answer_text": call_res.text,
-                "answer_chars": len(call_res.text or ""),
-                "usage": dict(call_res.usage or {}),
-                "latency_ms": float(call_res.latency_ms or 0.0),
-                "consumer_blob": consumer_blob,
-                "recall_event_id": recall_ev_id,
-                "repo_commit_sha": repo_commit_sha,
-            },
+            consumer_payload,
             blob_refs={"consumer_blob": consumer_blob},
         )
         return consumer_ev_id, call_res.text
@@ -920,6 +1176,13 @@ class EvalRunner:
         scenario_paths: Optional[List[str]] = None,
         run_id: Optional[str] = None,
         use_judge: bool = False,
+        scenarios_override: Optional[List[Dict[str, Any]]] = None,
+        max_budget_usd: Optional[float] = None,
+        pricing_tier: str = "off_peak",
+        budget_tracker: Optional[BudgetTracker] = None,
+        budget_account_key: str = "",
+        dataset_manifest_override: Optional[Dict[str, Any]] = None,
+        max_workers: int = 1,
     ) -> Dict[str, Any]:
         """Run one or more L2 timeline scenarios end-to-end inside per-scenario isolated sandboxes."""
         eng_prof = _resolve_engine_profile(engine_profile)
@@ -929,27 +1192,97 @@ class EvalRunner:
         run_dir = (self.runs_dir / resolved_run_id).resolve()
         run_dir.mkdir(parents=True, exist_ok=True)
 
-        scenarios = load_scenarios(scenario_paths=scenario_paths)
-        dataset_manifest = compute_dataset_manifest(
-            [Path(sc["_path"]) for sc in scenarios],
-            root=self.repo_root,
+        if scenarios_override is not None:
+            scenarios = _normalize_scenarios_override(scenarios_override)
+            snapshot_dir = run_dir / "_runtime"
+            snapshot_dir.mkdir(parents=True, exist_ok=True)
+            clean_snapshot = [
+                sanitize_payload({k: v for k, v in sc.items() if not str(k).startswith("_")})
+                for sc in scenarios
+            ]
+            (snapshot_dir / "scenarios_override.json").write_text(
+                json.dumps(clean_snapshot, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        else:
+            scenarios = load_scenarios(scenario_paths=scenario_paths)
+
+        dataset_manifest = _build_dataset_manifest(
+            scenarios,
+            self.repo_root,
+            dataset_manifest_override=dataset_manifest_override,
         )
 
         trace = CausalTraceWriter(run_dir / "trace.jsonl")
         blobs = BlobStore(run_dir / "blobs")
 
-        triage_provider = build_provider(mod_prof.dream_triage)
-        consolidate_provider = build_provider(mod_prof.dream_consolidate)
-        consumer_provider = build_provider(mod_prof.consumer)
+        effective_tier = normalize_pricing_tier(
+            budget_tracker.pricing_tier
+            if (budget_tracker is not None and pricing_tier == "off_peak")
+            else pricing_tier
+        )
+        run_tracker = BudgetTracker(max_budget_usd=max_budget_usd, pricing_tier=effective_tier)
+        active_trackers: List[BudgetTracker] = [run_tracker]
+        if budget_tracker is not None:
+            active_trackers.append(budget_tracker)
+        halt_state: Dict[str, Optional[BudgetExceededError]] = {"error": None}
+
+        triage_acct = infer_account_key(mod_prof.dream_triage.model, budget_account_key)
+        consolidate_acct = infer_account_key(mod_prof.dream_consolidate.model, budget_account_key)
+        consumer_acct = infer_account_key(mod_prof.consumer.model, budget_account_key)
+        judge_acct = (
+            infer_account_key(mod_prof.judge.model, budget_account_key)
+            if mod_prof.judge is not None
+            else ""
+        )
+
+        triage_provider = _wrap_provider_with_budget(
+            build_provider(mod_prof.dream_triage),
+            active_trackers,
+            "dream_triage",
+            triage_acct,
+            halt_state,
+        )
+        consolidate_provider = _wrap_provider_with_budget(
+            build_provider(mod_prof.dream_consolidate),
+            active_trackers,
+            "dream_consolidate",
+            consolidate_acct,
+            halt_state,
+        )
+        consumer_provider = _wrap_provider_with_budget(
+            build_provider(mod_prof.consumer),
+            active_trackers,
+            "consumer",
+            consumer_acct,
+            halt_state,
+        )
         judge_provider = (
-            build_provider(mod_prof.judge) if (use_judge and mod_prof.judge is not None) else None
+            _wrap_provider_with_budget(
+                build_provider(mod_prof.judge),
+                active_trackers,
+                "judge",
+                judge_acct,
+                halt_state,
+            )
+            if (use_judge and mod_prof.judge is not None)
+            else None
         )
 
         sandbox_repos: Dict[str, Dict[str, str]] = {}
         per_scenario_proofs: Dict[str, Dict[str, Any]] = {}
         first_init_commit = ""
+        budget_halted = False
+        budget_halt_reason = ""
+        meta_lock = threading.Lock()
 
-        for sc in scenarios:
+        def _execute_scenario(sc: Dict[str, Any]) -> None:
+            nonlocal first_init_commit
+            if halt_state.get("error") is not None:
+                raise halt_state["error"]
+            _check_budget_trackers(active_trackers, budget_account_key)
+
             scenario_id = str(sc["id"])
             scenario_sandbox_dir = run_dir / "sandboxes" / scenario_id
             sandbox_repo_rel = f"sandboxes/{scenario_id}/sandbox_wiki"
@@ -973,14 +1306,15 @@ class EvalRunner:
                     use_real_embeddings=self.use_real_embeddings,
                 )
 
-            if not first_init_commit:
-                first_init_commit = sandbox.init_commit
-
-            sandbox_repos[scenario_id] = {
-                "repo_rel": sandbox_repo_rel,
-                "init_commit": sandbox.init_commit,
-            }
-            per_scenario_proofs[scenario_id] = sandbox.isolation_proof()
+            proof_entry = sandbox.isolation_proof()
+            with meta_lock:
+                if not first_init_commit:
+                    first_init_commit = sandbox.init_commit
+                sandbox_repos[scenario_id] = {
+                    "repo_rel": sandbox_repo_rel,
+                    "init_commit": sandbox.init_commit,
+                }
+                per_scenario_proofs[scenario_id] = proof_entry
 
             pending_ingest_ids: List[str] = []
             latest_state_ids: List[str] = []
@@ -989,6 +1323,8 @@ class EvalRunner:
             current_date = "2026-01-01"
 
             for step_idx, raw_step in enumerate(sc.get("steps") or []):
+                if halt_state.get("error") is not None:
+                    raise halt_state["error"]
                 if not isinstance(raw_step, dict):
                     continue
                 step = raw_step
@@ -1041,6 +1377,9 @@ class EvalRunner:
                     if eng_prof.mode == "naive_rag":
                         continue
 
+                    _check_budget_trackers(active_trackers, triage_acct)
+                    _check_budget_trackers(active_trackers, consolidate_acct)
+
                     mock_hint: Optional[Dict[str, Any]] = None
                     raw_mock_plan = step.get("mock_plan")
                     if isinstance(raw_mock_plan, dict) and (
@@ -1074,7 +1413,14 @@ class EvalRunner:
                             break
                     latest_state_ids = [idx_ev_id] if idx_ev_id else [dream_ev_id]
 
+                    if halt_state.get("error") is not None:
+                        raise halt_state["error"]
+                    _check_budget_trackers(active_trackers, triage_acct)
+                    _check_budget_trackers(active_trackers, consolidate_acct)
+
                 elif action == "probe":
+                    _check_budget_trackers(active_trackers, consumer_acct)
+
                     probe_id = str(step.get("probe_id") or f"{scenario_id}:{step_id}")
                     query = str(step.get("query") or "")
                     scope_filter = step.get("scope_filter")
@@ -1107,6 +1453,10 @@ class EvalRunner:
                         blobs=blobs,
                         repo_commit_sha=commit_sha,
                     )
+
+                    if judge_provider is not None:
+                        _check_budget_trackers(active_trackers, consumer_acct)
+                        _check_budget_trackers(active_trackers, judge_acct)
 
                     probe_ctx = {**step, "scenario_id": scenario_id, "probe_id": probe_id}
                     wb_res = evaluate_probe_whitebox(probe_ctx, recall_res, sandbox, virtual_date)
@@ -1162,6 +1512,7 @@ class EvalRunner:
                             "metrics": combined_metrics,
                             "whitebox": wb_res,
                             "consumer": cons_res,
+                            "judge_model": judge_provider.slot.model if judge_provider is not None else None,
                             "judge_usage": cons_res.get("judge_usage") or {},
                             "causal_pointers": {
                                 "consumer_event_id": consumer_ev_id,
@@ -1173,6 +1524,12 @@ class EvalRunner:
                         },
                         blob_refs=verdict_blobs,
                     )
+
+                    if halt_state.get("error") is not None:
+                        raise halt_state["error"]
+                    _check_budget_trackers(active_trackers, consumer_acct)
+                    if judge_provider is not None:
+                        _check_budget_trackers(active_trackers, judge_acct)
 
                 elif action == "entropy_scan":
                     probe_id = str(step.get("probe_id") or f"{scenario_id}:{step_id}")
@@ -1228,6 +1585,27 @@ class EvalRunner:
                         f"Unsupported scenario step action {action!r} in scenario={scenario_id!r}, step={step_id!r}"
                     )
 
+        has_mock = any(
+            isinstance(p, ScriptedMockProvider)
+            for p in (triage_provider, consolidate_provider, consumer_provider, judge_provider)
+            if p is not None
+        )
+        eff_workers = 1 if has_mock else max(1, min(int(max_workers or 1), len(scenarios) or 1))
+
+        try:
+            _check_budget_trackers(active_trackers, budget_account_key)
+            if eff_workers <= 1:
+                for sc in scenarios:
+                    _execute_scenario(sc)
+            else:
+                with ThreadPoolExecutor(max_workers=eff_workers) as pool:
+                    futures = [pool.submit(_execute_scenario, sc) for sc in scenarios]
+                    for fut in as_completed(futures):
+                        fut.result()
+        except BudgetExceededError as exc:
+            budget_halted = True
+            budget_halt_reason = str(exc)
+
         first_proof = next(iter(per_scenario_proofs.values())) if per_scenario_proofs else {}
         combined_isolation_proof: Dict[str, Any] = {
             "sandbox_repo_dir": str((run_dir / "sandboxes").resolve()),
@@ -1246,6 +1624,9 @@ class EvalRunner:
             "scenario_count": len(sandbox_repos),
             "per_scenario": per_scenario_proofs,
         }
+        consumer_iso_fn = getattr(consumer_provider, "isolation_proof", None)
+        if callable(consumer_iso_fn):
+            combined_isolation_proof["container_isolation_proof"] = consumer_iso_fn()
 
         manifest = RunManifest.create(
             run_id=resolved_run_id,
@@ -1259,6 +1640,19 @@ class EvalRunner:
             mode="run",
         )
         manifest["sandbox_repos"] = sandbox_repos
+        manifest["pricing_tier"] = effective_tier
+        manifest["max_budget_usd"] = (
+            round(float(max_budget_usd), 6)
+            if max_budget_usd is not None
+            else (
+                round(float(budget_tracker.max_budget_usd), 6)
+                if (budget_tracker is not None and budget_tracker.max_budget_usd is not None)
+                else None
+            )
+        )
+        manifest["budget_halted"] = budget_halted
+        manifest["budget_halt_reason"] = budget_halt_reason
+        manifest["budget_summary"] = run_tracker.summary()
         RunManifest.write(run_dir / "manifest.json", manifest)
 
         report = aggregate_run_report(run_dir)
@@ -1267,6 +1661,8 @@ class EvalRunner:
             "run_dir": str(run_dir),
             "manifest": manifest,
             "report": report,
+            "budget_halted": budget_halted,
+            "budget_halt_reason": budget_halt_reason,
         }
 
     def _load_scenarios_from_manifest(self, src_manifest: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
@@ -1342,6 +1738,13 @@ class EvalRunner:
         run_id: Optional[str] = None,
         scenario_ids: Optional[List[str]] = None,
         use_judge: bool = False,
+        scenarios_override: Optional[List[Dict[str, Any]]] = None,
+        max_budget_usd: Optional[float] = None,
+        pricing_tier: str = "off_peak",
+        budget_tracker: Optional[BudgetTracker] = None,
+        budget_account_key: str = "",
+        dataset_manifest_override: Optional[Dict[str, Any]] = None,
+        max_workers: int = 1,
     ) -> Dict[str, Any]:
         """Execute zero-Dream Frozen Brain Replay (E4 -> E5 -> E6) on recorded source commits."""
         src_dir = Path(source_run_dir).resolve()
@@ -1365,15 +1768,65 @@ class EvalRunner:
         run_dir = (self.runs_dir / resolved_run_id).resolve()
         run_dir.mkdir(parents=True, exist_ok=True)
 
-        scenarios_by_id = self._load_scenarios_from_manifest(src_manifest)
+        if scenarios_override is not None:
+            normalized_override = _normalize_scenarios_override(scenarios_override)
+            scenarios_by_id = {str(sc["id"]): sc for sc in normalized_override}
+        else:
+            src_snapshot_path = src_dir / "_runtime" / "scenarios_override.json"
+            if src_snapshot_path.is_file():
+                try:
+                    loaded_snap = json.loads(src_snapshot_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded_snap, list) and loaded_snap:
+                        scenarios_by_id = {
+                            str(sc["id"]): sc for sc in _normalize_scenarios_override(loaded_snap)
+                        }
+                    else:
+                        scenarios_by_id = self._load_scenarios_from_manifest(src_manifest)
+                except Exception:
+                    scenarios_by_id = self._load_scenarios_from_manifest(src_manifest)
+            else:
+                scenarios_by_id = self._load_scenarios_from_manifest(src_manifest)
+
         allowed_sids = {str(s).strip() for s in scenario_ids if str(s).strip()} if scenario_ids else None
 
         trace = CausalTraceWriter(run_dir / "trace.jsonl")
         blobs = BlobStore(run_dir / "blobs")
 
-        consumer_provider = build_provider(mod_prof.consumer)
+        effective_tier = normalize_pricing_tier(
+            budget_tracker.pricing_tier
+            if (budget_tracker is not None and pricing_tier == "off_peak")
+            else pricing_tier
+        )
+        run_tracker = BudgetTracker(max_budget_usd=max_budget_usd, pricing_tier=effective_tier)
+        active_trackers: List[BudgetTracker] = [run_tracker]
+        if budget_tracker is not None:
+            active_trackers.append(budget_tracker)
+        halt_state: Dict[str, Optional[BudgetExceededError]] = {"error": None}
+
+        consumer_acct = infer_account_key(mod_prof.consumer.model, budget_account_key)
+        judge_acct = (
+            infer_account_key(mod_prof.judge.model, budget_account_key)
+            if mod_prof.judge is not None
+            else ""
+        )
+
+        consumer_provider = _wrap_provider_with_budget(
+            build_provider(mod_prof.consumer),
+            active_trackers,
+            "consumer",
+            consumer_acct,
+            halt_state,
+        )
         judge_provider = (
-            build_provider(mod_prof.judge) if (use_judge and mod_prof.judge is not None) else None
+            _wrap_provider_with_budget(
+                build_provider(mod_prof.judge),
+                active_trackers,
+                "judge",
+                judge_acct,
+                halt_state,
+            )
+            if (use_judge and mod_prof.judge is not None)
+            else None
         )
 
         src_events_by_id = {str(ev.get("event_id") or ""): ev for ev in src_events}
@@ -1384,88 +1837,233 @@ class EvalRunner:
         replayed_commits: Dict[str, str] = {}
         primary_commit_sha = ""
         used_scenario_ids: List[str] = []
+        budget_halted = False
+        budget_halt_reason = ""
 
-        for v_ev in src_verdicts:
-            sid = str(v_ev.get("scenario_id") or "")
-            if allowed_sids is not None and sid not in allowed_sids:
-                continue
-            step_id = str(v_ev.get("step_id") or "")
-            virtual_date = str(v_ev.get("virtual_date") or "")
-            v_payload = v_ev.get("payload") if isinstance(v_ev.get("payload"), dict) else {}
-            probe_id = str(v_payload.get("probe_id") or f"{sid}:{step_id}")
-            probe_kind = str(
-                v_payload.get("probe_kind")
-                or ("entropy_scan" if isinstance(v_payload.get("entropy"), dict) else "probe")
-            )
-
-            # Resolve exact historical commit SHA recorded at this probe
-            ptrs = (
-                v_payload.get("causal_pointers")
-                if isinstance(v_payload.get("causal_pointers"), dict)
-                else {}
-            )
-            commit_sha = str(
-                v_payload.get("repo_commit_sha")
-                or ptrs.get("repo_commit_sha")
-                or ""
-            ).strip()
-            if not commit_sha:
-                rec_id = ptrs.get("recall_event_id")
-                rec_ev = src_events_by_id.get(str(rec_id or ""))
-                if rec_ev and isinstance(rec_ev.get("payload"), dict):
-                    commit_sha = str(rec_ev["payload"].get("repo_commit_sha") or "").strip()
-            if not commit_sha:
-                s_repos = src_manifest.get("sandbox_repos")
-                if isinstance(s_repos, dict) and isinstance(s_repos.get(sid), dict):
-                    commit_sha = str(s_repos[sid].get("init_commit") or "").strip()
-            if not commit_sha:
-                commit_sha = str(src_manifest.get("sandbox_init_commit") or "").strip()
-            if not commit_sha:
-                raise ValueError(f"Cannot resolve repo_commit_sha for probe {probe_id!r} in {src_dir}")
-
-            source_repo_dir, repo_rel = self._resolve_source_repo_dir(src_dir, src_manifest, sid, v_payload)
-            cache_key = (str(source_repo_dir), commit_sha)
-            adapter = view_cache.get(cache_key)
-            if adapter is None:
-                work_subdir = run_dir / "frozen_views" / f"{_safe_slug(sid)}_{commit_sha[:10]}"
-                frozen_view = FrozenBrainView(
-                    source_repo_dir=source_repo_dir,
-                    commit_sha=commit_sha,
-                    work_dir=work_subdir,
-                    engine_profile=eng_prof,
-                    models_dir=self.models_dir,
-                    use_real_embeddings=self.use_real_embeddings,
+        try:
+            _check_budget_trackers(active_trackers, budget_account_key)
+            for v_ev in src_verdicts:
+                sid = str(v_ev.get("scenario_id") or "")
+                if allowed_sids is not None and sid not in allowed_sids:
+                    continue
+                step_id = str(v_ev.get("step_id") or "")
+                virtual_date = str(v_ev.get("virtual_date") or "")
+                v_payload = v_ev.get("payload") if isinstance(v_ev.get("payload"), dict) else {}
+                probe_id = str(v_payload.get("probe_id") or f"{sid}:{step_id}")
+                probe_kind = str(
+                    v_payload.get("probe_kind")
+                    or ("entropy_scan" if isinstance(v_payload.get("entropy"), dict) else "probe")
                 )
-                src_q_dir = source_repo_dir.parent / "_runtime" / "index" / "quarantine"
-                adapter = _FrozenReplayAdapter(
-                    frozen_view,
-                    source_quarantine_dir=src_q_dir if src_q_dir.is_dir() else None,
+
+                if probe_kind != "entropy_scan":
+                    _check_budget_trackers(active_trackers, consumer_acct)
+
+                # Resolve exact historical commit SHA recorded at this probe
+                ptrs = (
+                    v_payload.get("causal_pointers")
+                    if isinstance(v_payload.get("causal_pointers"), dict)
+                    else {}
                 )
-                view_cache[cache_key] = adapter
+                commit_sha = str(
+                    v_payload.get("repo_commit_sha")
+                    or ptrs.get("repo_commit_sha")
+                    or ""
+                ).strip()
+                if not commit_sha:
+                    rec_id = ptrs.get("recall_event_id")
+                    rec_ev = src_events_by_id.get(str(rec_id or ""))
+                    if rec_ev and isinstance(rec_ev.get("payload"), dict):
+                        commit_sha = str(rec_ev["payload"].get("repo_commit_sha") or "").strip()
+                if not commit_sha:
+                    s_repos = src_manifest.get("sandbox_repos")
+                    if isinstance(s_repos, dict) and isinstance(s_repos.get(sid), dict):
+                        commit_sha = str(s_repos[sid].get("init_commit") or "").strip()
+                if not commit_sha:
+                    commit_sha = str(src_manifest.get("sandbox_init_commit") or "").strip()
+                if not commit_sha:
+                    raise ValueError(f"Cannot resolve repo_commit_sha for probe {probe_id!r} in {src_dir}")
 
-            if not primary_commit_sha:
-                primary_commit_sha = adapter.commit_sha
-            replayed_commits[probe_id] = adapter.commit_sha
-            if sid not in used_scenario_ids:
-                used_scenario_ids.append(sid)
+                source_repo_dir, repo_rel = self._resolve_source_repo_dir(src_dir, src_manifest, sid, v_payload)
+                cache_key = (str(source_repo_dir), commit_sha)
+                adapter = view_cache.get(cache_key)
+                if adapter is None:
+                    work_subdir = run_dir / "frozen_views" / f"{_safe_slug(sid)}_{commit_sha[:10]}"
+                    frozen_view = FrozenBrainView(
+                        source_repo_dir=source_repo_dir,
+                        commit_sha=commit_sha,
+                        work_dir=work_subdir,
+                        engine_profile=eng_prof,
+                        models_dir=self.models_dir,
+                        use_real_embeddings=self.use_real_embeddings,
+                    )
+                    src_q_dir = source_repo_dir.parent / "_runtime" / "index" / "quarantine"
+                    adapter = _FrozenReplayAdapter(
+                        frozen_view,
+                        source_quarantine_dir=src_q_dir if src_q_dir.is_dir() else None,
+                    )
+                    view_cache[cache_key] = adapter
 
-            scenario_obj = scenarios_by_id.get(sid)
-            step_spec = self._find_step_spec(scenario_obj, step_id, probe_id) or {}
+                if not primary_commit_sha:
+                    primary_commit_sha = adapter.commit_sha
+                replayed_commits[probe_id] = adapter.commit_sha
+                if sid not in used_scenario_ids:
+                    used_scenario_ids.append(sid)
 
-            if probe_kind == "entropy_scan":
-                ent_res = scan_wiki_entropy(adapter.repo_dir, adapter.index, step_spec)
-                passed = bool(ent_res["passed"])
-                failure_bucket = classify_failure_bucket(None, None, ent_res, None, [])
-                reason = _summarize_failures(list(ent_res.get("failures") or []))
-                trace.emit(
-                    "E6_VERDICT",
+                scenario_obj = scenarios_by_id.get(sid)
+                step_spec = self._find_step_spec(scenario_obj, step_id, probe_id) or {}
+
+                if probe_kind == "entropy_scan":
+                    ent_res = scan_wiki_entropy(adapter.repo_dir, adapter.index, step_spec)
+                    passed = bool(ent_res["passed"])
+                    failure_bucket = classify_failure_bucket(None, None, ent_res, None, [])
+                    reason = _summarize_failures(list(ent_res.get("failures") or []))
+                    trace.emit(
+                        "E6_VERDICT",
+                        sid,
+                        step_id,
+                        virtual_date,
+                        [],
+                        {
+                            "probe_id": probe_id,
+                            "probe_kind": "entropy_scan",
+                            "passed": passed,
+                            "verdict": "PASS" if passed else "FAIL",
+                            "failure_bucket": failure_bucket,
+                            "reason": reason,
+                            "sandbox_repo_rel": repo_rel,
+                            "repo_commit_sha": adapter.commit_sha,
+                            "replayed_from_run_id": src_run_id,
+                            "source_verdict_event_id": str(v_ev.get("event_id") or ""),
+                            "entropy_passed": bool(ent_res["entropy_passed"]),
+                            "entropy": ent_res["entropy"],
+                            "metrics": ent_res["metrics"],
+                            "details": ent_res["details"],
+                            "failures": ent_res["failures"],
+                            "causal_pointers": {
+                                "consumer_event_id": None,
+                                "recall_event_id": None,
+                                "dream_event_ids": [],
+                                "repo_commit_sha": adapter.commit_sha,
+                                "sandbox_repo_rel": repo_rel,
+                            },
+                        },
+                    )
+                    continue
+
+                # Standard probe replay: E4_RECALL -> E5_CONSUMER -> E6_VERDICT (0 Dream calls!)
+                query = str(step_spec.get("query") or "")
+                if not query:
+                    rec_id = ptrs.get("recall_event_id")
+                    rec_ev = src_events_by_id.get(str(rec_id or ""))
+                    if rec_ev and isinstance(rec_ev.get("payload"), dict):
+                        query = str(rec_ev["payload"].get("query") or "")
+
+                scope_filter = step_spec.get("scope_filter")
+                top_k = step_spec.get("top_k")
+                min_score = step_spec.get("min_score")
+
+                recall_res = adapter.recall(
+                    query=query,
+                    virtual_date=virtual_date,
+                    top_k=top_k,
+                    min_score=min_score,
+                    scope_filter=scope_filter,
+                    force=True,
+                )
+                formatted_hint = str(recall_res.get("formatted_hint") or "")
+                items = list(recall_res.get("items") or [])
+                hint_blob = blobs.put_json(
+                    {
+                        "query": query,
+                        "as_of_date": recall_res.get("as_of_date") or virtual_date,
+                        "repo_commit_sha": adapter.commit_sha,
+                        "formatted_hint": formatted_hint,
+                        "items": items,
+                        "graph_trace": recall_res.get("graph_trace") or {},
+                    }
+                )
+                recall_ev_id = trace.emit(
+                    "E4_RECALL",
                     sid,
                     step_id,
                     virtual_date,
                     [],
                     {
+                        "query": query,
+                        "as_of_date": str(recall_res.get("as_of_date") or virtual_date),
+                        "repo_commit_sha": adapter.commit_sha,
+                        "replayed_from_run_id": src_run_id,
+                        "skipped": bool(recall_res.get("skipped", False)),
+                        "skip_reason": str(recall_res.get("skip_reason") or ""),
+                        "items": items,
+                        "item_slugs": [str(it.get("slug") or "") for it in items],
+                        "diagnostics": recall_res.get("diagnostics") or {},
+                        "graph_trace": recall_res.get("graph_trace") or {},
+                        "latency_ms": float(recall_res.get("latency_ms") or 0.0),
+                        "formatted_hint_blob": hint_blob,
+                        "has_jit_caution": ("STALE VOLATILE" in formatted_hint) or ("JIT 核验提示" in formatted_hint),
+                        "has_untrusted_warning": "EXTERNAL UNTRUSTED" in formatted_hint,
+                    },
+                    blob_refs={"formatted_hint_blob": hint_blob},
+                )
+                recall_res["formatted_hint_blob"] = hint_blob
+                recall_res["recall_event_id"] = recall_ev_id
+
+                consumer_ev_id, answer_text = self._run_consumer_step(
+                    scenario_id=sid,
+                    step_id=step_id,
+                    virtual_date=virtual_date,
+                    query=query,
+                    recall_ev_id=recall_ev_id,
+                    recall_res=recall_res,
+                    consumer_provider=consumer_provider,
+                    trace=trace,
+                    blobs=blobs,
+                    repo_commit_sha=adapter.commit_sha,
+                )
+
+                if judge_provider is not None:
+                    _check_budget_trackers(active_trackers, consumer_acct)
+                    _check_budget_trackers(active_trackers, judge_acct)
+
+                probe_ctx = {**step_spec, "scenario_id": sid, "probe_id": probe_id}
+                wb_res = evaluate_probe_whitebox(probe_ctx, recall_res, adapter, virtual_date)
+                expected_cfg = step_spec.get("expected") if isinstance(step_spec.get("expected"), dict) else {}
+                answer_checks = (
+                    expected_cfg.get("answer_checks")
+                    if isinstance(expected_cfg.get("answer_checks"), dict)
+                    else {}
+                )
+                cons_res = evaluate_consumer_answer(
+                    answer_text,
+                    answer_checks,
+                    judge_provider=judge_provider,
+                    query=query,
+                    recall_hint=formatted_hint,
+                    blob_store=blobs,
+                )
+                failure_bucket = classify_failure_bucket(wb_res, cons_res, None, recall_res, [])
+                passed = bool(wb_res["passed"] and cons_res["passed"])
+                all_failures = list(wb_res.get("failures") or []) + list(cons_res.get("failures") or [])
+                reason = _summarize_failures(all_failures)
+
+                combined_metrics = {
+                    **(wb_res.get("metrics") or {}),
+                    "consumer_passed": cons_res["consumer_passed"],
+                }
+                verdict_blobs: Dict[str, str] = {}
+                if cons_res.get("judge_blob_sha256"):
+                    verdict_blobs["judge_blob"] = str(cons_res["judge_blob_sha256"])
+
+                trace.emit(
+                    "E6_VERDICT",
+                    sid,
+                    step_id,
+                    virtual_date,
+                    [recall_ev_id, consumer_ev_id],
+                    {
                         "probe_id": probe_id,
-                        "probe_kind": "entropy_scan",
+                        "probe_kind": "probe",
                         "passed": passed,
                         "verdict": "PASS" if passed else "FAIL",
                         "failure_bucket": failure_bucket,
@@ -1474,157 +2072,35 @@ class EvalRunner:
                         "repo_commit_sha": adapter.commit_sha,
                         "replayed_from_run_id": src_run_id,
                         "source_verdict_event_id": str(v_ev.get("event_id") or ""),
-                        "entropy_passed": bool(ent_res["entropy_passed"]),
-                        "entropy": ent_res["entropy"],
-                        "metrics": ent_res["metrics"],
-                        "details": ent_res["details"],
-                        "failures": ent_res["failures"],
+                        "metrics": combined_metrics,
+                        "whitebox": wb_res,
+                        "consumer": cons_res,
+                        "judge_model": judge_provider.slot.model if judge_provider is not None else None,
+                        "judge_usage": cons_res.get("judge_usage") or {},
                         "causal_pointers": {
-                            "consumer_event_id": None,
-                            "recall_event_id": None,
+                            "consumer_event_id": consumer_ev_id,
+                            "recall_event_id": recall_ev_id,
                             "dream_event_ids": [],
                             "repo_commit_sha": adapter.commit_sha,
                             "sandbox_repo_rel": repo_rel,
                         },
                     },
+                    blob_refs=verdict_blobs,
                 )
-                continue
 
-            # Standard probe replay: E4_RECALL -> E5_CONSUMER -> E6_VERDICT (0 Dream calls!)
-            query = str(step_spec.get("query") or "")
-            if not query:
-                rec_id = ptrs.get("recall_event_id")
-                rec_ev = src_events_by_id.get(str(rec_id or ""))
-                if rec_ev and isinstance(rec_ev.get("payload"), dict):
-                    query = str(rec_ev["payload"].get("query") or "")
-
-            scope_filter = step_spec.get("scope_filter")
-            top_k = step_spec.get("top_k")
-            min_score = step_spec.get("min_score")
-
-            recall_res = adapter.recall(
-                query=query,
-                virtual_date=virtual_date,
-                top_k=top_k,
-                min_score=min_score,
-                scope_filter=scope_filter,
-                force=True,
-            )
-            formatted_hint = str(recall_res.get("formatted_hint") or "")
-            items = list(recall_res.get("items") or [])
-            hint_blob = blobs.put_json(
-                {
-                    "query": query,
-                    "as_of_date": recall_res.get("as_of_date") or virtual_date,
-                    "repo_commit_sha": adapter.commit_sha,
-                    "formatted_hint": formatted_hint,
-                    "items": items,
-                    "graph_trace": recall_res.get("graph_trace") or {},
-                }
-            )
-            recall_ev_id = trace.emit(
-                "E4_RECALL",
-                sid,
-                step_id,
-                virtual_date,
-                [],
-                {
-                    "query": query,
-                    "as_of_date": str(recall_res.get("as_of_date") or virtual_date),
-                    "repo_commit_sha": adapter.commit_sha,
-                    "replayed_from_run_id": src_run_id,
-                    "skipped": bool(recall_res.get("skipped", False)),
-                    "skip_reason": str(recall_res.get("skip_reason") or ""),
-                    "items": items,
-                    "item_slugs": [str(it.get("slug") or "") for it in items],
-                    "diagnostics": recall_res.get("diagnostics") or {},
-                    "graph_trace": recall_res.get("graph_trace") or {},
-                    "latency_ms": float(recall_res.get("latency_ms") or 0.0),
-                    "formatted_hint_blob": hint_blob,
-                    "has_jit_caution": ("STALE VOLATILE" in formatted_hint) or ("JIT 核验提示" in formatted_hint),
-                    "has_untrusted_warning": "EXTERNAL UNTRUSTED" in formatted_hint,
-                },
-                blob_refs={"formatted_hint_blob": hint_blob},
-            )
-            recall_res["formatted_hint_blob"] = hint_blob
-            recall_res["recall_event_id"] = recall_ev_id
-
-            consumer_ev_id, answer_text = self._run_consumer_step(
-                scenario_id=sid,
-                step_id=step_id,
-                virtual_date=virtual_date,
-                query=query,
-                recall_ev_id=recall_ev_id,
-                recall_res=recall_res,
-                consumer_provider=consumer_provider,
-                trace=trace,
-                blobs=blobs,
-                repo_commit_sha=adapter.commit_sha,
-            )
-
-            probe_ctx = {**step_spec, "scenario_id": sid, "probe_id": probe_id}
-            wb_res = evaluate_probe_whitebox(probe_ctx, recall_res, adapter, virtual_date)
-            expected_cfg = step_spec.get("expected") if isinstance(step_spec.get("expected"), dict) else {}
-            answer_checks = (
-                expected_cfg.get("answer_checks")
-                if isinstance(expected_cfg.get("answer_checks"), dict)
-                else {}
-            )
-            cons_res = evaluate_consumer_answer(
-                answer_text,
-                answer_checks,
-                judge_provider=judge_provider,
-                query=query,
-                recall_hint=formatted_hint,
-                blob_store=blobs,
-            )
-            failure_bucket = classify_failure_bucket(wb_res, cons_res, None, recall_res, [])
-            passed = bool(wb_res["passed"] and cons_res["passed"])
-            all_failures = list(wb_res.get("failures") or []) + list(cons_res.get("failures") or [])
-            reason = _summarize_failures(all_failures)
-
-            combined_metrics = {
-                **(wb_res.get("metrics") or {}),
-                "consumer_passed": cons_res["consumer_passed"],
-            }
-            verdict_blobs: Dict[str, str] = {}
-            if cons_res.get("judge_blob_sha256"):
-                verdict_blobs["judge_blob"] = str(cons_res["judge_blob_sha256"])
-
-            trace.emit(
-                "E6_VERDICT",
-                sid,
-                step_id,
-                virtual_date,
-                [recall_ev_id, consumer_ev_id],
-                {
-                    "probe_id": probe_id,
-                    "probe_kind": "probe",
-                    "passed": passed,
-                    "verdict": "PASS" if passed else "FAIL",
-                    "failure_bucket": failure_bucket,
-                    "reason": reason,
-                    "sandbox_repo_rel": repo_rel,
-                    "repo_commit_sha": adapter.commit_sha,
-                    "replayed_from_run_id": src_run_id,
-                    "source_verdict_event_id": str(v_ev.get("event_id") or ""),
-                    "metrics": combined_metrics,
-                    "whitebox": wb_res,
-                    "consumer": cons_res,
-                    "judge_usage": cons_res.get("judge_usage") or {},
-                    "causal_pointers": {
-                        "consumer_event_id": consumer_ev_id,
-                        "recall_event_id": recall_ev_id,
-                        "dream_event_ids": [],
-                        "repo_commit_sha": adapter.commit_sha,
-                        "sandbox_repo_rel": repo_rel,
-                    },
-                },
-                blob_refs=verdict_blobs,
-            )
+                if halt_state.get("error") is not None:
+                    raise halt_state["error"]
+                _check_budget_trackers(active_trackers, consumer_acct)
+                if judge_provider is not None:
+                    _check_budget_trackers(active_trackers, judge_acct)
+        except BudgetExceededError as exc:
+            budget_halted = True
+            budget_halt_reason = str(exc)
 
         # Preserve dataset manifest (filtered when scenario_ids subset was requested)
-        if allowed_sids is not None:
+        if dataset_manifest_override is not None:
+            dataset_manifest = _normalize_dataset_manifest_override(dataset_manifest_override)
+        elif allowed_sids is not None:
             used_paths = [
                 Path(scenarios_by_id[sid]["_path"])
                 for sid in used_scenario_ids
@@ -1653,6 +2129,9 @@ class EvalRunner:
             "uses_host_gemini_config": False,
             "embedder_mode": "fastembed" if self.use_real_embeddings else "deterministic_offline",
         }
+        consumer_iso_fn = getattr(consumer_provider, "isolation_proof", None)
+        if callable(consumer_iso_fn):
+            isolation_proof["container_isolation_proof"] = consumer_iso_fn()
 
         manifest = RunManifest.create(
             run_id=resolved_run_id,
@@ -1671,6 +2150,19 @@ class EvalRunner:
         manifest["replayed_commits"] = replayed_commits
         if isinstance(src_manifest.get("sandbox_repos"), dict):
             manifest["sandbox_repos"] = dict(src_manifest["sandbox_repos"])
+        manifest["pricing_tier"] = effective_tier
+        manifest["max_budget_usd"] = (
+            round(float(max_budget_usd), 6)
+            if max_budget_usd is not None
+            else (
+                round(float(budget_tracker.max_budget_usd), 6)
+                if (budget_tracker is not None and budget_tracker.max_budget_usd is not None)
+                else None
+            )
+        )
+        manifest["budget_halted"] = budget_halted
+        manifest["budget_halt_reason"] = budget_halt_reason
+        manifest["budget_summary"] = run_tracker.summary()
         RunManifest.write(run_dir / "manifest.json", manifest)
 
         report = aggregate_run_report(run_dir)
@@ -1679,6 +2171,8 @@ class EvalRunner:
             "run_dir": str(run_dir),
             "manifest": manifest,
             "report": report,
+            "budget_halted": budget_halted,
+            "budget_halt_reason": budget_halt_reason,
         }
 
 

@@ -1,0 +1,49 @@
+# DreamWiki Causal Eval Harness — Ephemeral Isolated `agy -p` Probe Image
+#
+# Isolation contract (Wave 2 R13 / CD-04):
+#   - Non-root user (`probe`) with ephemeral `/tmp/agy_home` and `/tmp/agy_work`.
+#   - Intended to be launched by `eval/docker_probe.py` with:
+#       --rm --read-only --cap-drop=ALL --security-opt no-new-privileges
+#       --tmpfs /tmp:rw,noexec,nosuid,size=64m
+#       -e HOME=/tmp/agy_home --workdir /tmp/agy_work
+#   - ZERO host CLI config directories, SSH/AWS credentials, or personal memory
+#     repositories are ever copied into this image or mounted at runtime.
+#
+# G2 Live Build & Verification Guide (Linux or Windows via `wsl docker`):
+#   1. Build skeleton image (zero host secrets copied):
+#        wsl docker build -f eval/docker/Dockerfile.agy-probe -t dreamwiki-agy-probe:latest .
+#   2. Optional: install a Linux `agy` CLI package at build time when available:
+#        wsl docker build -f eval/docker/Dockerfile.agy-probe \
+#          --build-arg AGY_INSTALL_CMD="<your Linux agy CLI install command>" \
+#          -t dreamwiki-agy-probe:latest .
+#   3. Smoke-check isolated execution (read-only rootfs, ephemeral tmpfs):
+#        wsl docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+#          -e HOME=/tmp/agy_home --workdir /tmp/agy_work \
+#          dreamwiki-agy-probe:latest agy --version
+#   4. One-time isolated authentication (never bind-mount host CLI config dirs):
+#      Use an ephemeral dedicated account/token scoped exclusively to evaluation
+#      or an isolated container volume that contains no personal memory or hooks.
+
+FROM node:22-slim
+
+ARG AGY_INSTALL_CMD=""
+
+RUN set -eux; \
+    groupadd --system probe; \
+    useradd --system --gid probe --home-dir /tmp/agy_home --shell /bin/sh probe; \
+    mkdir -p /tmp/agy_work /tmp/agy_home/.config /tmp/agy_home/.cache; \
+    chown -R probe:probe /tmp/agy_work /tmp/agy_home; \
+    if [ -n "$AGY_INSTALL_CMD" ]; then \
+        sh -c "$AGY_INSTALL_CMD"; \
+    fi
+
+ENV HOME=/tmp/agy_home \
+    XDG_CONFIG_HOME=/tmp/agy_home/.config \
+    XDG_CACHE_HOME=/tmp/agy_home/.cache \
+    AGY_DISABLE_HOST_HOOKS=1 \
+    NO_COLOR=1
+
+USER probe
+WORKDIR /tmp/agy_work
+
+CMD ["agy", "--version"]

@@ -57,7 +57,7 @@ flowchart LR
 To avoid brittle runtime monkeypatching while preserving 100% backwards compatibility on production routes and existing tests:
 
 - **`server/indexer.py`**: `MemoryIndex.recall`, `get_card`, `get_stale_cards`, and `get_graph` accept an optional `as_of_date` plus read-side ablation flags (`apply_freshness_decay`, `filter_superseded`, `include_jit_hints`), all defaulting to production v3.0 behavior (`as_of_date=None`, governance enabled).
-- **`server/dream_worker.py`**: `DreamWorker` accepts instance-scoped `cfg_overrides` (never mutating global `os.environ`), a read-only `llm_observer` callback capturing raw stage prompts/responses/usage/latency, and `run_dream(as_of_date=...)` returning structured `gate_decisions`.
+- **`server/dream_worker.py`**: `DreamWorker` accepts instance-scoped `cfg_overrides` (never mutating global `os.environ`)—including an optional `batch_char_budget` override defaulting to the unchanged production value `26000`—a read-only `llm_observer` callback capturing raw stage prompts/responses/usage/latency, and `run_dream(as_of_date=...)` returning structured `gate_decisions`.
 
 ### 2.2 Physical Isolation (`IsolatedSandbox`)
 
@@ -84,21 +84,24 @@ Architecture governance and LLM backends are decoupled along two orthogonal axes
 | `v2_no_gov` | `B1` | `dreamwiki` | DreamWiki + PPR enabled; conflict retrieval, `superseded_by` filter, `volatile` decay, JIT hints, Quarantine, anti-echo-chamber, and `verified_at` auto-refresh all disabled |
 | `v3_full` | `B2` | `dreamwiki` | Full v3.0 self-healing epistemic governance (`VOLATILE_STALE_DAYS=60`, `VOLATILE_HALF_LIFE_DAYS=90`, `VOLATILE_DECAY_FLOOR=0.75`, `INDEX_AUTO_PASS_MAX_CHANGE_RATIO=0.20`, PPR enabled) |
 
-Custom YAML/JSON engine profiles can inherit any built-in via `extends: v3_full` and flip a single flag for clean single-variable ablations.
+Custom YAML/JSON engine profiles can inherit any built-in via `extends: v3_full` and flip a single flag for clean single-variable ablations, or set an optional `dream_batch_char_budget` override (default `null`, leaving production's `26000`-character batch cap untouched).
 
 #### Model Axis (`ModelProfile`)
 
-Every `ModelProfile` defines four independent slots (`dream_triage`, `dream_consolidate`, `consumer`, and optional `judge`). Raw `api_key` literals are rejected by validation; slots reference credentials solely via environment variable names (`api_key_env`):
+Every `ModelProfile` defines four independent slots (`dream_triage`, `dream_consolidate`, `consumer`, and optional `judge`) backed by `mock`, `openai_compat`, or `docker_agy` providers. Raw `api_key` literals are rejected by validation; slots reference credentials and optional per-slot proxies solely via environment variable names (`api_key_env`, `api_proxy_env`):
 
-| Built-In Profile | Provider | Triage / Consumer | Consolidate | Judge | API Key Env Var |
+| Built-In Profile | Provider | Triage / Consumer | Consolidate | Judge | API Key / Proxy Env Vars |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `offline_mock` | `mock` | `mock-triage-v1` / `mock-consumer-v1` | `mock-consolidate-v1` | `mock-judge-v1` | None (offline, zero cost) |
 | `gemini_ultra_credit` | `openai_compat` | `gemini-2.5-flash` | `gemini-2.5-pro` | Optional (`null`) | `GEMINI_API_KEY` (fallback: `DREAM_API_KEY`) |
+| `gemini4_low_effort` | `openai_compat` | `gemini-4-hydrogen` | `gemini-4-neon` (`reasoning_effort=low`) | Optional (`null`) | `EVAL_GOOGLE_KEY\|GEMINI_API_KEY` |
 | `deepseek_flash` | `openai_compat` | `deepseek-chat` | `deepseek-chat` | Optional (`null`) | `DEEPSEEK_API_KEY` |
+| `deepseek_v41_flash` | `openai_compat` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | Optional (`null`) | `DEEPSEEK_API_KEY\|EVAL_DEEPSEEK_KEY` |
 | `qwen4_max` | `openai_compat` | `qwen-plus` | `qwen-max` | Optional (`null`) | `QWEN_API_KEY` |
 | `gpt_consumer_judge` | `openai_compat` | `gpt-4.1-mini` | `gpt-4.1` | `gpt-4.1` | `OPENAI_API_KEY` |
+| `claude55_oaipro` | `openai_compat` | `claude-haiku-5-5` / `claude-sonnet-5-5` | `claude-sonnet-5-5` | Optional (`null`) | Key: `EVAL_OAIPRO_KEY\|OAIPRO_API_KEY`; Proxy: `EVAL_OAIPRO_PROXY\|HTTPS_PROXY\|HTTP_PROXY` |
 
-`OpenAICompatProvider` (`eval/providers.py`) uses pure `httpx` HTTP calls, supports per-slot proxy configuration, and automatically retries without optional parameters (such as `reasoning_effort`) if an OpenAI-compatible upstream rejects them.
+`OpenAICompatProvider` (`eval/providers.py`) uses pure `httpx` HTTP calls, supports per-slot proxy resolution (`api_proxy` or `api_proxy_env`), and automatically retries without optional parameters (such as `reasoning_effort`) if an OpenAI-compatible upstream rejects them. For headless coding-agent consumption inside an ephemeral container, slots can also select `provider: docker_agy` (see [Section 7.4](#74-docker-isolated-agy--p-consumer-probe)).
 
 ### 2.5 Frozen Brain Replay (`FrozenBrainView`)
 
@@ -177,7 +180,7 @@ Before writing any JSON payload to `blobs/<sha256>.json` (or `manifest.json`), `
 
 ### 4.3 Zero-Floating-Number Reports & Regression Diffs
 
-- **Deterministic Aggregation (`eval/report.py`)**: `report.json` and `report.md` are mechanically computed from `manifest.json` + `trace.jsonl`. Every metric (`overall_pass_rate`, `whitebox_pass_rate`, `consumer_pass_rate`, `old_card_pollution_rate`, `false_supersede_rate`, `jit_trigger_rate`, `vacation_retention_rate`, `poisoning_block_rate`, `ppr_multihop_survival_rate`, `entropy_health_rate`) binds explicit `numerator`, `denominator`, `numerator_event_ids`, and `denominator_event_ids`. Every probe row links directly to its `verdict_event_id`, `consumer_event_id`, `recall_event_id`, `dream_event_ids`, `index_event_ids`, and `repo_commit_sha`.
+- **Deterministic Aggregation (`eval/report.py`)**: `report.json` and `report.md` are mechanically computed from `manifest.json` + `trace.jsonl`. Every metric (`overall_pass_rate`, `whitebox_pass_rate`, `consumer_pass_rate`, `old_card_pollution_rate`, `false_supersede_rate`, `jit_trigger_rate`, `vacation_retention_rate`, `poisoning_block_rate`, `ppr_multihop_survival_rate`, `entropy_health_rate`) binds explicit `numerator`, `denominator`, `numerator_event_ids`, and `denominator_event_ids`, and `totals.cost_usd` binds estimated USD spend (`by_model`, `by_stage`, `pricing_tier`, `budget_halted`) to explicit `source_event_ids`. Every probe row links directly to its `verdict_event_id`, `consumer_event_id`, `recall_event_id`, `dream_event_ids`, `index_event_ids`, and `repo_commit_sha`.
 - **Version Regression Diff (`eval/diff.py`)**: `compare_runs(baseline_dir, candidate_dir)` verifies comparability (`same_dataset_manifest`, `same_model_profile`, `same_code_commit`), highlights comparability warnings if multiple variables drifted, and surfaces metric deltas, newly passed / newly regressed probes with event coordinates, failure bucket shifts, and latency/token deltas.
 
 ---
@@ -190,8 +193,8 @@ The core design question behind this harness is: **"How can a fresh Agent or hum
 
 | Layer | Name | What It Independently Verifies |
 | :--- | :--- | :--- |
-| **Layer 1** | `L1_ACCOUNTING` | Recomputes `trace.jsonl` SHA-256 and mechanically recalculates every metric numerator/denominator, pass count, failure bucket, and total from raw `trace.jsonl` against `report.json`; validates monotonic `event_id`s, zero dangling `parent_ids`, exact byte SHA-256 + JSON validity of every referenced `blobs/<sha256>.json`, and zero unredacted secret leaks across `manifest.json`, `trace.jsonl`, and `blobs/`. |
-| **Layer 2** | `L2_ISOLATION_CLOCK` | Inspects `isolation_proof` and `sandbox_wiki/` Git remotes directly (confirming local-only zero-remote isolation and zero host memory access); checks that virtual dates actually advance across timeline events (catching frozen clocks or wall-clock leakage); validates single-variable and Frozen Brain Replay invariants (e.g., zero `E2_DREAM` events in replay mode). |
+| **Layer 1** | `L1_ACCOUNTING` | Recomputes `trace.jsonl` SHA-256 and mechanically recalculates every metric numerator/denominator, pass count, failure bucket, and total (including `totals.cost_usd` numeric sanity and `source_event_ids`) from raw `trace.jsonl` against `report.json`; validates monotonic `event_id`s, zero dangling `parent_ids`, exact byte SHA-256 + JSON validity of every referenced `blobs/<sha256>.json`, and zero unredacted secret leaks across `manifest.json`, `trace.jsonl`, and `blobs/`. |
+| **Layer 2** | `L2_ISOLATION_CLOCK` | Inspects `isolation_proof` and `sandbox_wiki/` Git remotes directly (confirming local-only zero-remote isolation and zero host memory access); checks that virtual dates actually advance across timeline events (catching frozen clocks or wall-clock leakage); validates single-variable and Frozen Brain Replay invariants (e.g., zero `E2_DREAM` events in replay mode); and enforces `CONTAINER_ISOLATION_BREACH` verification whenever `docker_agy` is present. |
 | **Layer 3** | `L3_CAUSAL_TRACE` | Reconstructs **100% of `FAIL` verdicts** plus a **fixed-seed random sample of `PASS` verdicts** backward (`E6_VERDICT` -> `E5_CONSUMER` -> `E4_RECALL` -> `E3_INDEX` -> `E2_DREAM` -> `E1_*`), cross-checking claimed outcomes directly against `sandbox_wiki/` `git diff <before>..<after>`, actual Markdown cards at `repo_commit_sha`, and raw sanitized payloads in `blobs/`. |
 | **Layer 4** | `L4_VERDICT` | Emits structured `AuditFinding` records (`layer`, `severity`, `event_id`, `reason`) and a final audit verdict (`VERIFIED`, `CONTESTED`, or `INVALID`) in both JSON and Markdown dossier formats. |
 
@@ -211,9 +214,9 @@ To audit an existing run with zero prior session context:
 
 ---
 
-## 6. CLI Quickstart & Wave 2 Roadmap
+## 6. CLI Quickstart
 
-All workflows share one entrypoint: `python -m eval.cli` with four subcommands (`run`, `replay`, `diff`, `audit`). Run `--help` on any subcommand to inspect its exact options:
+All workflows share one entrypoint: `python -m eval.cli` with six subcommands (`run`, `replay`, `diff`, `audit`, `longmemeval`, `matrix`). Run `--help` on any subcommand to inspect its exact options:
 
 ```bash
 python -m eval.cli --help
@@ -221,6 +224,8 @@ python -m eval.cli run --help
 python -m eval.cli replay --help
 python -m eval.cli diff --help
 python -m eval.cli audit --help
+python -m eval.cli longmemeval --help
+python -m eval.cli matrix --help
 ```
 
 ### 6.1 Zero-Cost Offline Ablation, Diff & Reverse Audit
@@ -247,10 +252,11 @@ python -m eval.cli replay --source-run eval/runs/b2-v3-offline --engine v2_no_go
 Built-in live profiles read credentials exclusively from environment variables—never pass or commit raw API keys in files or commands:
 
 ```bash
-# Example: Gemini OpenAI-compatible profile (uses GEMINI_API_KEY, fallback DREAM_API_KEY)
+# Example: Gemini OpenAI-compatible profile with a hard budget cap (uses GEMINI_API_KEY, fallback DREAM_API_KEY)
 export GEMINI_API_KEY="<your-gemini-api-key>"
 python -m eval.cli run --engine v3_full --model gemini_ultra_credit \
   --scenarios eval/scenarios/01_explicit_supersede.yaml \
+  --max-budget-usd 0.50 --pricing-tier off_peak \
   --run-id live-smoke-01
 
 # Audit the live run evidence pack (also confirms zero API key leakage in blobs/ and manifest.json)
@@ -259,10 +265,112 @@ python -m eval.cli audit --run-dir eval/runs/live-smoke-01
 
 On Windows PowerShell, set the environment variable for the current session only (for example `$env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"` for `--model deepseek_flash`, `$env:QWEN_API_KEY` for `--model qwen4_max`, or `$env:OPENAI_API_KEY` for `--model gpt_consumer_judge`).
 
-### 6.3 Wave 2 Roadmap
+---
 
-The Wave 1 harness establishes the core sandbox, virtual clock, orthogonal profiles, 7 open L2 scenarios, causal evidence pack, and 4-layer reverse auditor. Planned Wave 2 extensions build cleanly on these interfaces without refactoring:
+## 7. Wave 2 Extensions
 
-- **LongMemEval-S Curated Slice Adapter**: Benchmark DreamWiki against an external multi-session memory benchmark slice cached under `eval/datasets_cache/`.
-- **5-Family Live Model Matrix**: Side-by-side Dream consolidation and consumer comparisons across Gemini, Qwen, DeepSeek, GPT, and Claude profiles using Frozen Brain Replay to isolate write-side vs. read-side capability.
-- **Docker-Isolated Consumer Probe (`agy -p`)**: End-to-end headless coding-agent consumption tests inside a disposable container with zero host harness configuration mount.
+Wave 2 extends the Wave 1 sandbox, trace DAG, and 4-layer reverse-audit foundation with four zero-new-dependency capabilities: real-time cost circuit-breaking, a curated LongMemEval-S external benchmark adapter, a 5-family live model matrix with `VERIFIED`-only baseline archival, and a Docker-isolated `agy -p` consumer probe.
+
+### 7.1 Real-Time Token Billing, Hard Budget Circuit-Breaker & Batch Budget Override
+
+[`eval/budget.py`](../eval/budget.py) provides thread-safe real-time LLM spend tracking (`BudgetTracker`), structured hard-stop exceptions (`BudgetExceededError`), and built-in 5-family rate tables (`MODEL_PRICING_USD_PER_1M`) wired directly into `EvalRunner` (`run` and `replay`) and `eval/report.py`:
+
+- **Hard Budget Circuit-Breaker (`--max-budget-usd`)**: Every live LLM call passes through `_BudgetGuardedProvider`, which checks global and per-account USD limits before execution and records real token usage immediately afterward. When a cap is reached, `BudgetExceededError` halts all subsequent LLM calls gracefully—no silent overrun—while still finalizing `manifest.json`, `trace.jsonl`, and `report.json` (`budget_halted: true`, `budget_halt_reason`) so partial runs remain fully auditable (`VERIFIED`).
+- **Peak vs. Off-Peak Pricing Tiers (`--pricing-tier off_peak|peak`)**: Defaults to `off_peak` to reflect off-peak provider discounts (such as DeepSeek's 50% off-peak pricing tier) and can be switched to `peak` for daytime cost estimation.
+- **Gemini Thinking-Token Billing Accuracy**: Reasoning/thinking models (such as Gemini 4 Neon/Hydrogen) bill hidden thinking tokens inside `total_tokens` even when they do not appear in visible `completion_tokens`. `estimate_call_cost_usd` enforces:
+
+  ```text
+  billable_output_tokens = max(completion_tokens, max(0, total_tokens - prompt_tokens))
+  ```
+
+  and prices those hidden `thinking_tokens` at the model's output rate so live spend reports never under-count thinking overhead.
+- **Causal-Bound Cost Reports**: `eval/report.py` aggregates `totals.cost_usd` (`total_usd`, `pricing_tier`, `budget_halted`, `by_model`, `by_stage`, `source_event_ids`) mechanically from trace events and blobs, and `eval/auditor.py` Layer 1 checks numeric validity and event ID provenance.
+- **Optional `dream_batch_char_budget` Override (Production Default Unchanged)**: `server/dream_worker.py` adds an optional `batch_char_budget` configuration parameter (`DREAM_BATCH_CHAR_BUDGET`, defaulting to `26000` so **production behavior is 100% unchanged**). Evaluation profiles can override `dream_batch_char_budget` (for example `38000` during multi-session LongMemEval-S ingestion) via `EngineProfile.to_dream_overrides()` to reduce redundant Dream rounds without touching production settings.
+
+### 7.2 LongMemEval-S Curated 30-Question Stratified Slice Adapter
+
+[`eval/datasets/longmemeval.py`](../eval/datasets/longmemeval.py) adapts the external public **LongMemEval-S** multi-session memory benchmark (`longmemeval_s_cleaned.json`) into standard DreamWiki L2 timeline scenarios compatible with `naive_rag` (`B0`), `v2_no_gov` (`B1`), `v3_full` (`B2`), Frozen Brain Replay, and the 4-layer reverse auditor:
+
+- **Stratified 30-Question Slice**: `select_stratified_slice(..., limit=30, seed=42)` deterministically balances selection across all six LongMemEval-S `LONGMEMEVAL_QUESTION_TYPES` (`single-session-user`, `single-session-assistant`, `single-session-preference`, `temporal-reasoning`, `knowledge-update`, `multi-session`) plus ~10% abstention (`_abs`) unanswerable probes, interleaved by category so small smoke prefixes (e.g., `--limit 2`) stay representative.
+- **Chronological Batch Packing (~10 Dream Cycles/Question)**: `convert_instance_to_scenario` normalizes heterogeneous `haystack_dates` strings into monotonic ISO virtual dates (`YYYY-MM-DD`) and greedily packs ~40 raw haystack sessions per question into ~10 chronological Dream consolidation batches (capped by `max_batches`, default `12`, paired with `dream_batch_char_budget=38000`), avoiding wasteful 40-cycle re-ingestion overhead while respecting DreamWorker turn limits.
+- **Gitignored Local Dataset Cache (`eval/datasets_cache/`)**: Raw benchmark files are stored under `eval/datasets_cache/` (excluded via `.gitignore`, never committed to Git). `load_longmemeval_dataset` reads from local cache or performs a proxy-aware atomic download (`HTTPS_PROXY` / `HTTP_PROXY` or explicit proxy) when enabled.
+- **Zero-Network `--synthetic` Mode**: `build_synthetic_longmemeval_sample` synthesizes schema-identical multi-month LongMemEval-S instances (covering all 6 categories plus `_abs` abstentions) completely offline for CI and regression tests:
+
+```bash
+# Zero-network synthetic smoke run + independent 4-layer reverse audit
+python -m eval.cli longmemeval --synthetic --limit 6 \
+  --engine v3_full --model offline_mock --audit
+
+# Curated 30-question slice from cached longmemeval_s_cleaned.json with hard budget cap
+python -m eval.cli longmemeval --limit 30 --seed 42 \
+  --engine v3_full --model deepseek_v41_flash \
+  --max-budget-usd 2.00 --pricing-tier off_peak --audit
+```
+
+### 7.3 5-Family Live Model Matrix & Sanitized `VERIFIED`-Only Baseline Archival
+
+`eval/matrix.py` (`MatrixSpec`, `MatrixRunner`, `summarize_verified_matrix`) and the declarative Scheme B specification `eval/matrices/wave2_budget6_matrix.yaml` orchestrate cross-family capability evaluation across **Gemini 4** (`gemini4_low_effort`), **DeepSeek** (`deepseek_v41_flash`), **Qwen** (`qwen4_max`), **GPT-4.1** (`gpt_consumer_judge`), and **Claude 5.5** (`claude55_oaipro`):
+
+- **Scheme B Architecture & Cost Guardrails**:
+  - Evaluates all **7 open L2 scenarios** across all 5 model families.
+  - Runs **LongMemEval-S 30-question dual write-side ablation** (`v2_no_gov` vs. `v3_full`, `dream_batch_char_budget=38000`) on a cost-efficient off-peak write-side backend (DeepSeek), then executes **zero-Dream Frozen Brain Replay** across all 5 model families with an independent Judge slot.
+  - Enforces a cross-run global USD cap (`--max-total-budget-usd 6.00`) alongside per-account hard caps—explicitly capping **Gemini at `$1.50`** and prohibiting Gemini from running LongMemEval-S write-side brain building.
+- **Per-Slot Proxy & Sanitized Credential Injection**: All API keys and optional per-slot proxies (such as `claude55_oaipro` via `EVAL_OAIPRO_PROXY`) are read strictly from environment variables at call time:
+
+```bash
+# Configure only the credentials needed for your live matrix session (never commit raw keys)
+export EVAL_GOOGLE_KEY="<your-gemini-api-key>"
+export DEEPSEEK_API_KEY="<your-deepseek-api-key>"
+export EVAL_QWEN_KEY="<your-qwen-api-key>"
+export OPENAI_API_KEY="<your-openai-api-key>"
+export EVAL_OAIPRO_KEY="<your-oaipro-api-key>"
+export EVAL_OAIPRO_PROXY="http://127.0.0.1:7890"
+```
+
+- **Two-Stage Live Execution Workflow**:
+
+```bash
+# 0. Inspect matrix tasks, budget guardrails, and cost estimates without API calls
+python -m eval.cli matrix --spec eval/matrices/wave2_budget6_matrix.yaml --dry-run
+
+# 1. Stage 1: 2-question live smoke & bill verification gate (<= $0.60)
+python -m eval.cli matrix --spec eval/matrices/wave2_budget6_matrix.yaml \
+  --limit 2 --max-total-budget-usd 0.60
+
+# 2. Stage 2: 30-question Scheme B full 5-family matrix + VERIFIED-only baseline export (<= $6.00)
+python -m eval.cli matrix --spec eval/matrices/wave2_budget6_matrix.yaml \
+  --limit 30 --max-total-budget-usd 6.00 \
+  --export-baseline eval/baselines/v3.1-wave2-summary
+```
+
+- **Sanitized `VERIFIED`-Only Baseline Archival (`eval/baselines/`)**:
+  - Raw run evidence bundles (`eval/runs/`) and dataset caches (`eval/datasets_cache/`) stay permanently gitignored.
+  - `summarize_verified_matrix` requires every matrix bundle to pass the independent 4-layer reverse auditor (`VERIFIED`); any `INVALID` or `CONTESTED` bundle is rejected from baseline export.
+  - Once all runs verify cleanly, aggregate-only, zero-payload, zero-credential milestone summaries are written to `eval/baselines/v3.1-wave2-summary.md` and `eval/baselines/v3.1-wave2-summary.json` for cross-version tracking.
+
+### 7.4 Docker-Isolated `agy -p` Consumer Probe
+
+[`eval/docker_probe.py`](../eval/docker_probe.py) (`DockerAgyProvider`, `detect_docker_command`, `build_docker_agy_command`, `validate_mounts_isolated`) and [`eval/docker/Dockerfile.agy-probe`](../eval/docker/Dockerfile.agy-probe) enable end-to-end headless coding-agent (`agy -p --output-format json`) evaluation in `E5_CONSUMER` without ever touching host harness configs or personal memory:
+
+- **Automatic `docker` / `wsl docker` Detection**: `detect_docker_command()` probes native `docker` first and transparently falls back to `wsl docker` on Windows workstations where Docker runs inside WSL2 (or honors an explicit `docker_cmd`).
+- **Ephemeral Read-Only & Zero-Host-Config Mount Invariant**:
+  - Launches containers strictly with `--rm --read-only --cap-drop=ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=64m`, isolated `HOME=/tmp/agy_home`, `XDG_CONFIG_HOME=/tmp/agy_home/.config`, `XDG_CACHE_HOME=/tmp/agy_home/.cache`, and `--workdir /tmp/agy_work`.
+  - `validate_mounts_isolated()` blocks any mount or path touching host CLI configs, personal repositories, or credentials (`.gemini/config`, `.gemini`, `.pi`, `.codex`, `.antigravity`, `personal-memory`, `.ssh`, `.aws`, `.gnupg`, `.kube`, `docker.sock`, or broad host roots such as `~`, `/home`, `/users`, `/etc`), and blocks raw secrets or `HOME`/`XDG_*` overrides in container env vars.
+  - Emits a structured `container_isolation_proof` recorded inside `manifest.json` (`isolation_proof.container_isolation_proof`) and each `E5_CONSUMER` trace event.
+- **Layer 2 Reverse-Audit Enforcement (`CONTAINER_ISOLATION_BREACH`)**: Whenever `docker_agy` is configured or observed, `eval/auditor.py` Layer 2 independently verifies `ephemeral_rm=true`, `read_only_rootfs=true`, `zero_host_gemini_mount=true`, `zero_host_memory_mount=true`, empty `forbidden_mounts_detected`, and re-scans every mount and command argument—failing any breach with code `CONTAINER_ISOLATION_BREACH` (`INVALID`).
+- **Verification Tiers (G1 Offline Contract vs. G2 Live Container Auth)**:
+  - **G1 (Mandatory Offline Gate)**: `eval/tests/test_wave2_harness.py` deterministically verifies `docker` / `wsl docker` detection, `--rm --read-only` command construction, forbidden host mount/env rejection, JSON/NDJSON stdout parsing and timeout handling, and `auditor.py` L2 `CONTAINER_ISOLATION_BREACH` tamper detection with zero host Docker or auth dependencies.
+  - **G2 (Conditional Live Container Probe)**: Running a live containerized `agy -p` probe requires building `eval/docker/Dockerfile.agy-probe` with a Linux `agy` CLI (`--build-arg AGY_INSTALL_CMD=...`) and provisioning ephemeral isolated evaluation auth (never bind-mounting host `~/.gemini/config/`):
+
+```bash
+# Build the non-root ephemeral probe image (use `wsl docker` on Windows with WSL2 Docker)
+docker build -f eval/docker/Dockerfile.agy-probe \
+  --build-arg AGY_INSTALL_CMD="<your-linux-agy-cli-install-command>" \
+  -t dreamwiki-agy-probe:latest .
+
+# Verify read-only ephemeral execution with zero host config mounts
+docker run --rm --read-only --cap-drop=ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  -e HOME=/tmp/agy_home --workdir /tmp/agy_work \
+  dreamwiki-agy-probe:latest agy --version
+```

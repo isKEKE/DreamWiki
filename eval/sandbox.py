@@ -44,6 +44,10 @@ WIKI_CATEGORIES = ("profile", "ideas", "concepts", "projects", "decisions")
 _ASCII_WORD_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ENV_OVERRIDE_LOCK = threading.RLock()
+_ENV_OVERRIDE_COND = threading.Condition(_ENV_OVERRIDE_LOCK)
+_ACTIVE_ENV_OVERRIDES: Optional[Dict[str, str]] = None
+_ACTIVE_ENV_PREVIOUS: Optional[Dict[str, Optional[str]]] = None
+_ACTIVE_ENV_REFCOUNT: int = 0
 
 _STARTER_INDEX_LINES = [
     "# Memory Worldview Index (L0)",
@@ -84,25 +88,42 @@ def _parse_virtual_date(virtual_date: Optional[str]) -> Optional[datetime.date]:
 
 @contextlib.contextmanager
 def _epistemic_env_override(engine_profile: EngineProfile) -> Iterator[None]:
-    """Temporarily align server epistemic decay env vars with EngineProfile without leaking state."""
+    """Temporarily align server epistemic decay env vars with EngineProfile without leaking state.
+
+    Threads sharing an identical override dictionary run concurrently without holding the lock
+    across network I/O, while threads with different overrides serialize safely.
+    """
+    global _ACTIVE_ENV_OVERRIDES, _ACTIVE_ENV_PREVIOUS, _ACTIVE_ENV_REFCOUNT
     overrides = {
         "VOLATILE_STALE_DAYS": str(int(engine_profile.volatile_stale_days)),
         "VOLATILE_HALF_LIFE_DAYS": str(float(engine_profile.volatile_half_life_days)),
         "VOLATILE_DECAY_FLOOR": str(float(engine_profile.volatile_decay_floor)),
         "INDEX_AUTO_PASS_MAX_CHANGE_RATIO": str(float(engine_profile.index_auto_pass_max_ratio)),
     }
-    with _ENV_OVERRIDE_LOCK:
-        previous = {k: os.environ.get(k) for k in overrides}
-        try:
+    with _ENV_OVERRIDE_COND:
+        while _ACTIVE_ENV_REFCOUNT > 0 and _ACTIVE_ENV_OVERRIDES != overrides:
+            _ENV_OVERRIDE_COND.wait()
+        if _ACTIVE_ENV_REFCOUNT == 0:
+            _ACTIVE_ENV_PREVIOUS = {k: os.environ.get(k) for k in overrides}
+            _ACTIVE_ENV_OVERRIDES = dict(overrides)
             for k, v in overrides.items():
                 os.environ[k] = v
-            yield
-        finally:
-            for k, prev_val in previous.items():
-                if prev_val is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = prev_val
+        _ACTIVE_ENV_REFCOUNT += 1
+    try:
+        yield
+    finally:
+        with _ENV_OVERRIDE_COND:
+            _ACTIVE_ENV_REFCOUNT = max(0, _ACTIVE_ENV_REFCOUNT - 1)
+            if _ACTIVE_ENV_REFCOUNT == 0:
+                prev = _ACTIVE_ENV_PREVIOUS or {}
+                for k, prev_val in prev.items():
+                    if prev_val is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = prev_val
+                _ACTIVE_ENV_OVERRIDES = None
+                _ACTIVE_ENV_PREVIOUS = None
+                _ENV_OVERRIDE_COND.notify_all()
 
 
 def _run_git(
