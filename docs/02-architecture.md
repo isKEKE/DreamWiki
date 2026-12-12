@@ -27,14 +27,14 @@ flowchart TB
         GW["HTTPS Reverse Proxy + Private DNS / Tailscale<br/>Private LAN/Tailnet Zero-Friction or Optional Bearer Auth"]
     end
 
-    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v3.1)"]
+    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v4.0)"]
         direction TB
-        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (Constellation UI) · /health · /l0-index · /recall · /ingest<br/>/cards · /graph · /quarantine/* · /audit/stale · /connectors/* · /mcp"]
-        RET["Hybrid + PPR Recall Engine (indexer.py)<br/>Bilingual FTS5 + sha256 Incremental ONNX<br/>7-Predicate numpy PPR + Smooth volatile Decay & JIT Hints"]
+        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (Constellation UI) · /health · /l0-index · /recall · /raw/search · /ingest<br/>/cards · /graph · /quarantine/* · /audit/stale · /connectors/* · /mcp"]
+        RET["Dual-Tier Sovereign Recall Engine (indexer.py + embeddings.py)<br/>L1 Section Recall + L3 Pending/Raw Cold-Tier + float16 SQLite Vectors<br/>7-Predicate numpy PPR + Anti-Drift Calibration + Smooth volatile Decay"]
         QUAR["Quarantine & Tiered Gate (quarantine.py)<br/>/data/index/quarantine/ · Injection Detector<br/>4-Gate index.md Auto-Pass Evaluator"]
         CONN["Connectors (connectors.py)<br/>Gitea Incremental Sync · SSRF-Guarded Quick-Clip (2MB Cap)"]
         INBOX["Redacted Inbox Queue<br/>inbox/pending/*.json -> inbox/archive/"]
-        DREAM["Dream Worker + Scheduler (dream_worker.py)<br/>Tiered Models · Conflict Retrieval (supersedes)<br/>Substantive verified_at Auto-Refresh"]
+        DREAM["Dream Worker + Scheduler (dream_worker.py)<br/>Tiered Models · Conflict Retrieval · Write-Time [[wikilink]] Pruning"]
         REPO["Local Git Clone<br/>index.md · wiki/ · episodes/ · raw/ · SCHEMA.md"]
 
         HTTP <--> RET
@@ -58,8 +58,8 @@ flowchart TB
 
     HOOK -- "HTTP JSON (<800ms timeout)" --> GW
     PI -- "HTTP JSON + MCP" --> GW
-    AGY -. "Streamable HTTP MCP (/mcp, 10 tools)" .-> GW
-    CDX -. "Streamable HTTP MCP (/mcp, 10 tools)" .-> GW
+    AGY -. "Streamable HTTP MCP (/mcp, 11 tools)" .-> GW
+    CDX -. "Streamable HTTP MCP (/mcp, 11 tools)" .-> GW
     GW --> HTTP
     REPO <-- "SSH Push/Pull" --> GIT
     DREAM -- "2-Stage JSON Consolidation" --> LLM
@@ -94,9 +94,9 @@ sequenceDiagram
     S-->>A: Top-K Soft Hints (formatted_hint + JIT caution if aged V2 / T1)
     A-->>H: Inject hidden systemMessage / append systemPrompt
 
-    opt Agent wants full card, graph, clip, Quarantine review, or explicit write (Pull Channel)
-        H->>S: POST /mcp (10 Streamable HTTP MCP tools)
-        S-->>H: Full Markdown card / typed 2-hop graph / Quarantine action / Git commit
+    opt Agent wants full card, L3 raw transcript, graph, clip, Quarantine review, or explicit write (Pull Channel)
+        H->>S: POST /mcp (11 Streamable HTTP MCP tools incl. memory_search_raw)
+        S-->>H: Full Markdown card / L3 raw turns / typed 2-hop graph / Quarantine action / Git commit
     end
 
     H-->>U: Personalized response anchored in user's own concepts

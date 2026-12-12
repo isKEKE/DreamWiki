@@ -462,7 +462,7 @@
   <div class="brand">
     <div class="brand-orb">D</div>
     <div>
-      <div class="brand-title">DreamWiki <span style="font-family:var(--mono);font-size:10.5px;color:#22d3ee;font-weight:500">v3.1</span></div>
+      <div class="brand-title">DreamWiki <span style="font-family:var(--mono);font-size:10.5px;color:#22d3ee;font-weight:500">v4.0</span></div>
       <div class="brand-sub" id="hudSub">
         <span class="dot-live" id="statusDot"></span>
         <span id="hudStats">Loading constellation…</span>
@@ -2038,8 +2038,12 @@
       const dot = document.getElementById('statusDot');
       dot.classList.toggle('dot-warn', h.embed_status !== 'ready');
       const staleHud = (h.stale_count || 0) > 0 ? ` · ${h.stale_count} Aged V2` : '';
+      const l3Hud = (h.l3_raw_chunks || 0) > 0 ? ` · L3 ${h.l3_raw_chunks}` : '';
+      const epHud = h.embed_active_endpoint && !h.embed_active_endpoint.startsWith('local://')
+        ? ` (${h.embed_active_endpoint.replace(/^https?:\/\//, '').replace(/\/v1\/embeddings$/, '')})`
+        : '';
       document.getElementById('hudStats').textContent =
-        `${h.doc_count} Nodes · ${h.typed_edge_count}/${h.edge_count} Typed Edges${staleHud} · HEAD ${h.repo_head} · ${h.embed_status}`;
+        `${h.doc_count} Nodes · ${h.typed_edge_count}/${h.edge_count} Typed Edges${staleHud}${l3Hud} · HEAD ${h.repo_head} · ${h.embed_status}${epHud}`;
       const pb = document.getElementById('pendingBadge');
       if (pb) pb.textContent = d.pending_items || 0;
       updateReviewCapsule(h.pending_quarantine || 0);

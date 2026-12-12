@@ -6,11 +6,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 interface ClientConfig {
   urls: string[];
   minScore: number;
+  token: string;
 }
 
 function loadConfig(): ClientConfig {
   let urls: string[] = [];
   let minScore = 0.52;
+  let token = "";
 
   const cfgPath = join(homedir(), ".memory-hub.json");
   if (existsSync(cfgPath)) {
@@ -18,6 +20,7 @@ function loadConfig(): ClientConfig {
       const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as {
         urls?: unknown;
         min_score?: unknown;
+        token?: unknown;
       };
       if (Array.isArray(parsed.urls)) {
         urls = parsed.urls
@@ -26,6 +29,9 @@ function loadConfig(): ClientConfig {
       }
       if (typeof parsed.min_score === "number") {
         minScore = parsed.min_score;
+      }
+      if (typeof parsed.token === "string" && parsed.token.trim()) {
+        token = parsed.token.trim();
       }
     } catch {
       // Fall through to env/defaults
@@ -41,10 +47,13 @@ function loadConfig(): ClientConfig {
     const n = Number(process.env.MEMORY_HUB_MIN_SCORE);
     if (!Number.isNaN(n)) minScore = n;
   }
+  if (process.env.MEMORY_API_TOKEN && process.env.MEMORY_API_TOKEN.trim()) {
+    token = process.env.MEMORY_API_TOKEN.trim();
+  }
   if (urls.length === 0) {
     urls = ["http://127.0.0.1:8788"];
   }
-  return { urls, minScore };
+  return { urls, minScore, token };
 }
 
 const CLIENT_CFG = loadConfig();
@@ -59,11 +68,15 @@ async function hubFetch<T>(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      const headers: Record<string, string> = body
+        ? { "Content-Type": "application/json", Accept: "application/json" }
+        : { Accept: "application/json" };
+      if (CLIENT_CFG.token) {
+        headers.Authorization = `Bearer ${CLIENT_CFG.token}`;
+      }
       const res = await fetch(`${base}${path}`, {
         method,
-        headers: body
-          ? { "Content-Type": "application/json", Accept: "application/json" }
-          : { Accept: "application/json" },
+        headers,
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });

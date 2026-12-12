@@ -37,7 +37,7 @@ from indexer import (
 )
 from quarantine import QuarantineStore, get_index_auto_pass_max_ratio
 
-VERSION = "3.1.0"
+VERSION = "4.0.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -126,7 +126,7 @@ def git_head() -> str:
 
 
 quarantine = QuarantineStore(INDEX_DIR)
-index = MemoryIndex(REPO_DIR, INDEX_DIR, MODELS_DIR, EMBED_MODEL)
+index = MemoryIndex(REPO_DIR, INDEX_DIR, MODELS_DIR, EMBED_MODEL, inbox_dir=INBOX_DIR)
 connectors = ConnectorManager(INBOX_DIR, INDEX_DIR, quarantine=quarantine)
 dream_worker = DreamWorker(
     REPO_DIR,
@@ -158,6 +158,7 @@ def _route_requires_auth(method: str, path: str) -> bool:
         "/cards",
         "/l0-index",
         "/graph",
+        "/raw",
     )
     return any(path == p or path.startswith(p + "/") for p in protected_prefixes)
 
@@ -192,10 +193,21 @@ class RecallRequest(BaseModel):
     include_archived: bool = False
     force: bool = False
     use_ppr: bool = True
+    include_raw: str = Field(default="auto", pattern="^(auto|always|never)$")
     scope: Optional[str] = None
     harness: Optional[str] = None
     workspace: Optional[str] = None
     device: Optional[str] = ""
+
+
+class RawSearchRequest(BaseModel):
+    query: str
+    top_k: int = Field(default=8, ge=1, le=20)
+    min_score: float = Field(default=0.28, ge=0.0, le=1.0)
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+    workspace: Optional[str] = None
+    tier: Optional[str] = Field(default=None, pattern="^(raw_pending|raw_archive)$")
 
 
 class IngestRequest(BaseModel):
@@ -521,6 +533,8 @@ def dashboard():
 def health():
     ds = dream_worker.status()
     g_stats = index.get_graph().get("stats", {})
+    emb_st = index.get_embed_status()
+    l3_st = index.get_l3_stats()
     return {
         "status": "ok",
         "version": VERSION,
@@ -540,6 +554,15 @@ def health():
         "embed_model": EMBED_MODEL,
         "embed_status": index.embed_status,
         "embed_error": index.embed_error,
+        "embed_provider": emb_st.get("provider", ""),
+        "embed_active_endpoint": emb_st.get("active_endpoint", ""),
+        "embed_endpoints": emb_st.get("endpoints", []),
+        "embed_profile": emb_st.get("profile", {}),
+        "l3_raw_enabled": l3_st.get("enabled", True),
+        "l3_raw_chunks": l3_st.get("raw_chunks_total", 0),
+        "l3_raw_pending": l3_st.get("raw_pending_chunks", 0),
+        "l3_raw_archive": l3_st.get("raw_archive_chunks", 0),
+        "l3_raw_vectors": l3_st.get("raw_vectors_ready", 0),
         "pending_inbox": ds["pending_items"],
         "pending_quarantine": quarantine.pending_count(),
         "dream": ds["config"],
@@ -582,6 +605,20 @@ def recall(req: RecallRequest):
         force=req.force,
         scope_filter=req.scope,
         use_ppr=req.use_ppr,
+        include_raw=req.include_raw,
+    )
+
+
+@app.post("/raw/search")
+def search_raw_http(req: RawSearchRequest):
+    return index.search_raw(
+        query=req.query,
+        top_k=req.top_k,
+        min_score=req.min_score,
+        date_from=req.date_from,
+        date_to=req.date_to,
+        workspace=req.workspace,
+        tier=req.tier,
     )
 
 
@@ -624,7 +661,16 @@ def ingest(req: IngestRequest):
     }
     out_file = INBOX_DIR / "pending" / f"{item_id}.json"
     out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"queued": True, "id": item_id}
+    try:
+        l3_info = index.index_raw_turn(
+            payload,
+            source_tier="raw_pending",
+            source_ref=f"inbox/pending/{item_id}.json",
+            with_embeddings=True,
+        )
+    except Exception as exc:
+        l3_info = {"indexed": 0, "embedded": 0, "error": str(exc)[:200]}
+    return {"queued": True, "id": item_id, "l3": l3_info}
 
 
 @app.post("/reindex")
@@ -761,7 +807,7 @@ MCP_TOOLS = [
     },
     {
         "name": "memory_search",
-        "description": "Hybrid semantic + keyword + weighted directed PPR multi-hop search over the user's personal local-first memory wiki with epistemic trust/volatility/staleness hints.",
+        "description": "Hybrid semantic + keyword + weighted directed PPR multi-hop search over the user's personal local-first memory wiki with section-level excerpts, epistemic trust/volatility/staleness hints, and sovereign L3 raw fallback.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -769,6 +815,23 @@ MCP_TOOLS = [
                 "top_k": {"type": "integer", "default": 5, "minimum": 1, "maximum": 12},
                 "include_archived": {"type": "boolean", "default": False},
                 "use_ppr": {"type": "boolean", "default": True},
+                "include_raw": {"type": "string", "enum": ["auto", "always", "never"], "default": "auto"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "memory_search_raw",
+        "description": "Explicitly search the L3 lossless raw cold-tier archive (today's unconsolidated pending turns and historical raw conversation transcripts) with optional date, workspace, and tier filters. Use when distilled cards compress away exact commands, logs, rejected options, or verbatim details.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords, error code, command, or semantic question to search in raw transcripts."},
+                "top_k": {"type": "integer", "default": 8, "minimum": 1, "maximum": 20},
+                "date_from": {"type": "string", "description": "Optional inclusive lower date bound (YYYY-MM-DD)."},
+                "date_to": {"type": "string", "description": "Optional inclusive upper date bound (YYYY-MM-DD)."},
+                "workspace": {"type": "string", "description": "Optional workspace path substring filter."},
+                "tier": {"type": "string", "enum": ["raw_pending", "raw_archive"], "description": "Optional L3 tier filter."},
             },
             "required": ["query"],
         },
@@ -908,6 +971,17 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             include_archived=bool(args.get("include_archived", False)),
             force=True,
             use_ppr=bool(args.get("use_ppr", True)),
+            include_raw=str(args.get("include_raw", "auto")),
+        )
+        return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
+    if name == "memory_search_raw":
+        res = index.search_raw(
+            query=str(args.get("query", "")),
+            top_k=int(args.get("top_k", 8)),
+            date_from=args.get("date_from"),
+            date_to=args.get("date_to"),
+            workspace=args.get("workspace"),
+            tier=args.get("tier"),
         )
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     if name == "memory_read":
@@ -1036,7 +1110,7 @@ async def mcp_post(request: Request):
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "personal-memory-hub", "version": VERSION},
-                    "instructions": "Local-first personal memory wiki with micro-ontology typed edges, numpy PPR multi-hop recall, smooth volatile time-decay, JIT verification hints, and self-healing Dream metabolism.",
+                    "instructions": "DreamWiki v4.0 local-first dual-tier sovereign memory: governed L1/L2 wiki cards with section-level recall, micro-ontology PPR, smooth volatile decay & JIT verification hints, plus lossless L3 raw cold-tier drill-down via memory_search_raw.",
                 },
             }
         if method == "ping":

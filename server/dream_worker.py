@@ -30,6 +30,35 @@ ALLOWED_CATEGORIES = {"profile", "ideas", "concepts", "projects", "decisions"}
 ALLOWED_STATUSES = {"idea", "exploring", "validated", "spun-off", "active", "abandoned"}
 JSON_BLOCK_RE = re.compile(r"\{[\s\S]*\}")
 DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-+")
+_CODE_OR_FENCE_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_FULL_WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]")
+
+
+def _prune_broken_wikilinks(content: str, valid_slugs: set, self_slug: str = "") -> Tuple[str, List[str]]:
+    """Strip dangling [[wikilink]] targets from prose while preserving code spans and valid links."""
+    if not content or "[[" not in content:
+        return content, []
+    pruned: List[str] = []
+
+    def _replace_match(m: re.Match) -> str:
+        raw_target = (m.group(1) or "").strip()
+        alias = (m.group(2) or "").strip()
+        target_slug = _safe_slug(Path(raw_target).stem)
+        if target_slug and target_slug != self_slug and target_slug in valid_slugs:
+            return m.group(0)
+        if target_slug and target_slug not in pruned:
+            pruned.append(target_slug)
+        return alias or raw_target
+
+    segments = _CODE_OR_FENCE_RE.split(content)
+    out_parts: List[str] = []
+    for idx, seg in enumerate(segments):
+        if idx % 2 == 1:
+            # Fenced code block or inline code span — keep verbatim
+            out_parts.append(seg)
+        else:
+            out_parts.append(_FULL_WIKILINK_RE.sub(_replace_match, seg))
+    return "".join(out_parts), pruned
 
 
 def _now_local() -> datetime.datetime:
@@ -910,6 +939,31 @@ class DreamWorker:
             summary = str(plan.get("summary") or f"Consolidated {len(files)} turns").strip()
 
             with self.git_lock:
+                # Pre-collect valid target slugs (existing index + valid cards/episodes created in this batch)
+                # so Stage 4 deterministically prunes hallucinated/dangling [[wikilink]] and relation targets.
+                valid_target_slugs: set = set(self.index.docs.keys())
+                for preview_op in (plan.get("card_operations") or [])[:10]:
+                    if not isinstance(preview_op, dict):
+                        continue
+                    p_cat = str(preview_op.get("category") or "").strip().lower()
+                    p_slug = _safe_slug(str(preview_op.get("slug") or ""))
+                    p_content = redact_text(str(preview_op.get("content") or "").strip())
+                    if p_cat not in ALLOWED_CATEGORIES or not p_slug or len(p_content) < 20:
+                        continue
+                    p_tags = {str(t).strip().lower() for t in (preview_op.get("tags") or [])}
+                    if bool(DATE_PREFIX_RE.match(p_slug)) or ("episode" in p_tags):
+                        ep_s = DATE_PREFIX_RE.sub("", p_slug) or p_slug
+                        valid_target_slugs.add(f"{today}-{ep_s}")
+                    else:
+                        valid_target_slugs.add(p_slug)
+                preview_ep = plan.get("episode") or {}
+                if isinstance(preview_ep, dict) and preview_ep.get("create"):
+                    p_ep_body = redact_text(str(preview_ep.get("content") or "").strip())
+                    if len(p_ep_body) >= 20:
+                        p_ep_raw = _safe_slug(str(preview_ep.get("slug") or "session-summary"))
+                        p_ep_slug = DATE_PREFIX_RE.sub("", p_ep_raw) or "session-summary"
+                        valid_target_slugs.add(f"{today}-{p_ep_slug}")
+
                 for op in (plan.get("card_operations") or [])[:10]:
                     if not isinstance(op, dict):
                         continue
@@ -926,7 +980,13 @@ class DreamWorker:
                     is_episode_card = bool(DATE_PREFIX_RE.match(slug)) or ("episode" in tags_raw_check)
                     if is_episode_card:
                         ep_slug = DATE_PREFIX_RE.sub("", slug) or slug
-                        ep_rel = f"episodes/{today}-{ep_slug}.md"
+                        ep_full_slug = f"{today}-{ep_slug}"
+                        content, pruned_ep_links = _prune_broken_wikilinks(
+                            content, valid_target_slugs, self_slug=ep_full_slug
+                        )
+                        for bad_tgt in pruned_ep_links:
+                            warnings.append(f"pruned_broken_wikilink:{ep_full_slug}->{bad_tgt}")
+                        ep_rel = f"episodes/{ep_full_slug}.md"
                         ep_target = self.repo_dir / ep_rel
                         ep_target.parent.mkdir(parents=True, exist_ok=True)
                         ep_trust = (
@@ -1023,18 +1083,41 @@ class DreamWorker:
                         verified_at = existing_meta["verified_at"] or today
 
                     tags = [str(t).strip() for t in (op.get("tags") or []) if str(t).strip()][:10]
-                    related = [_safe_slug(str(r).strip("[]")) for r in (op.get("related") or []) if _safe_slug(str(r).strip("[]"))][:12]
+                    raw_related = [_safe_slug(str(r).strip("[]")) for r in (op.get("related") or []) if _safe_slug(str(r).strip("[]"))][:12]
+                    related: List[str] = []
+                    for r_s in raw_related:
+                        if r_s == slug:
+                            continue
+                        if r_s in valid_target_slugs:
+                            related.append(r_s)
+                        else:
+                            warnings.append(f"pruned_broken_wikilink:{slug}->{r_s}")
 
-                    merged_rels: Dict[str, str] = dict(existing_meta["relations"])
+                    merged_rels: Dict[str, str] = {}
+                    for prev_to, prev_tp in existing_meta["relations"].items():
+                        if prev_to != slug and prev_to in valid_target_slugs:
+                            merged_rels[prev_to] = prev_tp
+                        elif prev_to != slug:
+                            warnings.append(f"pruned_broken_wikilink:{slug}->{prev_to}")
                     for r_item in (op.get("relations") or [])[:15]:
                         if isinstance(r_item, dict):
                             to_s = _safe_slug(str(r_item.get("to") or r_item.get("target") or "").strip("[]"))
                             tp = str(r_item.get("type") or r_item.get("predicate") or "relates_to").strip().lower()
-                            if to_s and to_s != slug:
+                            if not to_s or to_s == slug:
+                                continue
+                            if to_s in valid_target_slugs:
                                 merged_rels[to_s] = tp if tp in PREDICATES else "relates_to"
+                            else:
+                                warnings.append(f"pruned_broken_wikilink:{slug}->{to_s}")
                     for r_s in related:
                         if r_s != slug and r_s not in merged_rels:
                             merged_rels[r_s] = "relates_to"
+
+                    content, pruned_body_links = _prune_broken_wikilinks(
+                        content, valid_target_slugs, self_slug=slug
+                    )
+                    for bad_tgt in pruned_body_links:
+                        warnings.append(f"pruned_broken_wikilink:{slug}->{bad_tgt}")
 
                     all_related = list(dict.fromkeys(related + sorted(merged_rels.keys())))[:12]
 
@@ -1085,7 +1168,13 @@ class DreamWorker:
                     ep_title = str(ep.get("title") or ep_slug).strip()
                     ep_body = redact_text(str(ep.get("content") or "").strip())
                     if len(ep_body) >= 20:
-                        ep_rel = f"episodes/{today}-{ep_slug}.md"
+                        ep_full_slug = f"{today}-{ep_slug}"
+                        ep_body, pruned_ep_links = _prune_broken_wikilinks(
+                            ep_body, valid_target_slugs, self_slug=ep_full_slug
+                        )
+                        for bad_tgt in pruned_ep_links:
+                            warnings.append(f"pruned_broken_wikilink:{ep_full_slug}->{bad_tgt}")
+                        ep_rel = f"episodes/{ep_full_slug}.md"
                         ep_target = self.repo_dir / ep_rel
                         ep_target.parent.mkdir(parents=True, exist_ok=True)
                         ep_meta = {

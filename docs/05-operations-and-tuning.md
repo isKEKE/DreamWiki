@@ -1,6 +1,6 @@
 # 05 · Operations, Tuning & Production Lessons
 
-This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v3.1, plus day-to-day operational playbooks.
+This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v4.0, plus day-to-day operational playbooks.
 
 ---
 
@@ -52,6 +52,15 @@ This document captures real engineering lessons learned while building, hardenin
   2. Normalizing raw BM25 scores *before* filtering out `superseded_by` cards and `scope: global` L2 `episodes/` let retired cards or daily logs steal `max_rel` and crush active L1 cards below `min_score` (and a global episode wikilinking a project card could still leak back via 1-hop PPR).
 - **Fix (v3.1)**: `MemoryIndex.recall()` now computes `eligible_slugs` up front (excluding archived/superseded cards and requiring exact `scope` match for `category == "episodes"` under `scope_filter`), reuses `eligible_slugs` inside both `_fts_search_locked()` and the PPR expansion loop, and normalizes signed `-bm25()` relevance separately for L1 `wiki/` and L2 `episodes/`. Both invariants are locked by regression tests in `eval/tests/test_eval_harness.py` and verifiable via `python -m eval.cli`.
 
+### Lesson 11: Dual-Tier Sovereign Memory, Persistent `float16` Vectors & Single-Space Failover (v4.0)
+- **Symptom**: Wave 2 external benchmark diagnostics revealed three lower-layer bottlenecks: (1) `recall()` computed section-level similarity then discarded the winning section and returned only the top 340 chars of the card; (2) distilled cards intentionally dropped one-off details while `/ingest` turns remained unsearchable until nightly Dream; and (3) hardcoded MiniLM cosine scaling `(v - 0.30) / 0.45` breaks when upgrading to modern asymmetric embedding models (`Qwen3-Embedding`, `multilingual-e5`), while mixing vectors from two different models corrupts cosine space.
+- **Fix (v4.0)**:
+  - Persist all L1/L2/L3 vectors as L2-normalized `float16` BLOBs in SQLite `chunk_embeddings` keyed by `model_name` (zero recomputation on restart, auto-rebuild on model switch).
+  - Return the highest-matching `## Section` excerpt (`matched_section`) directly in `/recall` and fuse FTS5 with model-profiled cosine calibration + RRF rank consensus.
+  - Index `/ingest` turns immediately into L3 `raw_pending` (zero daytime amnesia) and deduplicate archived `raw/` + `inbox/archive/` via Turn-Pair contextual envelopes; enforce **L1 sovereignty** in default `include_raw="auto"` (suppressing historical `raw_archive` when an authoritative L1 card matches, tagging fallback items as unverified subordinate history) while exposing full filtered search via `POST /raw/search` and MCP `memory_search_raw`.
+  - Support ordered multi-endpoint `EMBED_ENDPOINTS` failover (300ms connect fast-fail + 30s cooldown) so a Windows GPU workstation (`client/embed-win/install_win_embed.ps1`) and a 24/7 NAS CPU sibling container (`qwen3-embed-nas`) share one identical `Qwen3-Embedding-0.6B-Q8_0.gguf` vector space (verified by `client/embed-win/verify_embed_parity.py` with `cosine > 0.999`).
+  - Prune phantom `[[wikilink]]` and `relations` targets deterministically in Dream Stage 4 (preserving code blocks/spans) and send `Authorization: Bearer` tokens from `client/pi/memory-hub.ts`.
+
 ---
 
 ## 2. Day-to-Day Operations
@@ -70,8 +79,13 @@ Every dream cycle commits to your private `personal-memory` Git repo:
 ```bash
 # If MEMORY_API_TOKEN is configured, append: -H "Authorization: Bearer <TOKEN>"
 
-# Service health, version (3.1.0), card count, pending queue/quarantine, and self-healing params
+# Service health, version (4.0.0), card count, L3 raw chunks, active embedding endpoint, and self-healing params
 curl -s https://memory.example.com/health
+
+# Explicitly search L3 raw cold-tier transcripts (supports date_from, date_to, workspace, tier)
+curl -s -X POST https://memory.example.com/raw/search \
+  -H "Content-Type: application/json" \
+  -d '{"query":"EXACT_ERROR_CODE","top_k":5}'
 
 # Inspect aged volatile cards (> VOLATILE_STALE_DAYS) with live freshness_factor
 curl -s https://memory.example.com/audit/stale

@@ -6,7 +6,7 @@ services:
       # Optional build arg for regional PyPI mirrors:
       # args:
       #   PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
-    image: personal-memory-hub:1.1
+    image: personal-memory-hub:4.0
     container_name: memory-hub
     restart: unless-stopped
     env_file:
@@ -30,6 +30,42 @@ services:
       - ./ssh:/mnt/ssh:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Optional v4.0 NAS 24/7 CPU fallback running the EXACT SAME Qwen3-Embedding-0.6B-Q8_0.gguf
+  # and `--pooling last` as your Windows GPU node (enable with: docker compose --profile qwen3-cpu up -d).
+  qwen3-embed-nas:
+    profiles: ["qwen3-cpu"]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: qwen3-embed-nas
+    restart: unless-stopped
+    command:
+      - --model
+      - /models/Qwen3-Embedding-0.6B-Q8_0.gguf
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8790"
+      - --embeddings
+      - --pooling
+      - last
+      - -c
+      - "4096"
+      - -b
+      - "2048"
+      - -ub
+      - "2048"
+      - -t
+      - "3"
+    volumes:
+      - ./models:/models:ro
+    ports:
+      # Optional LAN-only binding so Windows parity verifier can reach NAS fallback directly
+      - "192.168.1.100:8790:8790"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8790/health"]
       interval: 30s
       timeout: 5s
       retries: 3

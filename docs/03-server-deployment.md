@@ -1,6 +1,6 @@
 # 03 · Server Deployment Guide (NAS / VPS)
 
-This guide explains how to deploy **DreamWiki (Personal Memory Hub) v3.0** from scratch on any Linux NAS, homelab server, or VPS running Docker.
+This guide explains how to deploy **DreamWiki (Personal Memory Hub) v4.0** from scratch on any Linux NAS, homelab server, or VPS running Docker, plus optional dual-compute single-space `Qwen3-Embedding-0.6B-Q8_0` failover across a Windows GPU workstation and a 24/7 NAS CPU fallback.
 
 > **Resource Footprint**: Runs cleanly on a lightweight CPU-only box (e.g., 2–4 cores, >= 1 GB free RAM, ~500 MB disk including the ~220 MB multilingual ONNX embedding model). Zero external database or GPU is required on the server.
 
@@ -57,7 +57,7 @@ Copy **all** runtime server modules and the static Constellation UI into `/srv/m
 
 ```bash
 cp server/Dockerfile server/requirements.txt \
-   server/indexer.py server/quarantine.py server/connectors.py \
+   server/embeddings.py server/indexer.py server/quarantine.py server/connectors.py \
    server/dream_worker.py server/server.py \
    /srv/memory-hub/app/
 cp -r server/static /srv/memory-hub/app/static
@@ -89,10 +89,22 @@ VOLATILE_HALF_LIFE_DAYS=90            # Smooth decay half-life (volatile cards o
 VOLATILE_DECAY_FLOOR=0.75             # Gentle floor so dormant volatile cards never disappear
 ARCHIVE_RAW_TO_GIT=true               # Set false to keep raw transcripts local-only (/data/inbox/archive)
 
-# Multilingual ONNX embedding model (~220 MB, cached in /data/models)
+# Embedding Engine (v4.0)
+# Single-container default: leave EMBED_ENDPOINTS empty for local CPU fastembed (~220 MB in /data/models).
+# Dual-compute single-space failover (Windows GPU primary -> NAS CPU fallback, identical GGUF & --pooling last):
+# EMBED_ENDPOINTS=http://<WIN_LAN_OR_TAILSCALE_IP>:8790/v1,http://qwen3-embed-nas:8790/v1
+# EMBED_MODEL=Qwen3-Embedding-0.6B-Q8_0
 EMBED_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
-# Optional mirror if HuggingFace direct access is slow (e.g., https://hf-mirror.com)
+EMBED_ENDPOINTS=
+EMBED_CONNECT_TIMEOUT_MS=300
+EMBED_COOLDOWN_S=30
 HF_ENDPOINT=https://huggingface.co
+
+# L3 Lossless Cold-Tier Recall (v4.0)
+L3_RAW_ENABLED=true
+L3_AUTO_FALLBACK_MAX_ITEMS=2
+L3_PENDING_RECALL_MIN_SCORE=0.48
+L3_ARCHIVE_RECALL_MIN_SCORE=0.52
 
 # Dream Worker (OpenAI-compatible endpoint)
 DREAM_ENABLED=true
@@ -137,27 +149,32 @@ Wait ~10–30 seconds on the very first run while `paraphrase-multilingual-MiniL
 ```bash
 # If MEMORY_API_TOKEN is set, add: -H "Authorization: Bearer <YOUR_TOKEN>" to protected routes below
 
-# 1. Check health and confirm version == "3.1.0" and embed_status == "ready" (always open)
+# 1. Check health and confirm version == "4.0.0" and embed_status == "ready" (always open)
 curl -s http://<SERVER_LAN_IP>:8788/health | python3 -m json.tool
 
-# 2. Verify hybrid + PPR recall latency, freshness_factor, and JIT hints
+# 2. Verify hybrid + PPR recall latency, matched_section, freshness_factor, and L3 fallback
 curl -s -X POST http://<SERVER_LAN_IP>:8788/recall \
   -H "Content-Type: application/json" \
   -d '{"query": "Explain always-on agents"}' | python3 -m json.tool
 
-# 3. Inspect stale volatile cards & live freshness_factor
+# 3. Verify explicit L3 lossless cold-tier search
+curl -s -X POST http://<SERVER_LAN_IP>:8788/raw/search \
+  -H "Content-Type: application/json" \
+  -d '{"query": "port 7600", "top_k": 5}' | python3 -m json.tool
+
+# 4. Inspect stale volatile cards & live freshness_factor
 curl -s http://<SERVER_LAN_IP>:8788/audit/stale | python3 -m json.tool
 
-# 4. Verify Dream LLM connectivity
+# 5. Verify Dream LLM connectivity
 curl -s -X POST http://<SERVER_LAN_IP>:8788/dream/test-llm | python3 -m json.tool
 
-# 5. Verify Streamable HTTP MCP handshake (should list 10 tools)
+# 6. Verify Streamable HTTP MCP handshake (should list 11 tools including memory_search_raw)
 curl -s -X POST http://<SERVER_LAN_IP>:8788/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m json.tool
 ```
 
-Open `http://<SERVER_LAN_IP>:8788/` (or your HTTPS reverse-proxy URL) in a browser to inspect the **DreamWiki v3.1 Constellation UI**.
+Open `http://<SERVER_LAN_IP>:8788/` (or your HTTPS reverse-proxy URL) in a browser to inspect the **DreamWiki v4.0 Constellation UI**.
 
 ---
 
@@ -178,3 +195,38 @@ Additional built-in defenses:
 - **Nginx Reverse Proxy Settings**: Enable `proxy_buffering off;` and `proxy_read_timeout 300s;` so Streamable HTTP MCP and `/dream/trigger` requests never time out.
 - **SSRF Protection on `/connectors/clip`**: Strictly permits `http`/`https`, validates DNS-resolved IPs on every redirect hop (blocking loopback, RFC1918 private, link-local `169.254.0.0/16`, CGNAT `100.64.0.0/10`, multicast, and reserved ranges), and caps fetched payloads at 2 MB.
 - **Raw Archive Privacy (`ARCHIVE_RAW_TO_GIT`)**: Set `ARCHIVE_RAW_TO_GIT=false` if you prefer only distilled Wiki cards in your Git history (redacted raw batches still archive locally under `/data/inbox/archive/`).
+
+---
+
+## 6. Optional v4.0 Dual-Compute Single-Space `Qwen3-Embedding` Failover (Windows GPU + NAS CPU)
+
+For top-tier bilingual CJK+English semantic precision at **\$0 cloud cost** without forcing your Windows PC to stay on 24/7:
+
+1. **Use the exact same GGUF & pooling on both nodes**: Place identical SHA-256 `Qwen3-Embedding-0.6B-Q8_0.gguf` files on your Windows GPU workstation (`D:\tools\qwen3-embed\`) and your NAS (`/srv/memory-hub/models/`), running `llama-server --embeddings --pooling last` on both.
+2. **Windows zero-window auto-start**:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File client\embed-win\install_win_embed.ps1 -InstallDir D:\tools\qwen3-embed -StartNow
+   ```
+   Pause/resume anytime before heavy 3A gaming or ComfyUI runs via:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File client\embed-win\toggle_win_embed.ps1 -Action toggle
+   ```
+3. **NAS 24/7 CPU fallback**: Start the optional `qwen3-embed-nas` sibling service (`-t 3` leaves headroom for other NAS workloads):
+   ```bash
+   docker compose --profile qwen3-cpu up -d
+   ```
+4. **Verify vector-space parity (`cosine > 0.999`) before enabling**:
+   ```bash
+   python client/embed-win/verify_embed_parity.py \
+     --primary http://127.0.0.1:8790/v1 \
+     --fallback http://<NAS_LAN_IP>:8790/v1 \
+     --min-cosine 0.999
+   ```
+5. **Configure ordered failover in `/srv/memory-hub/.env`**:
+   ```env
+   EMBED_MODEL=Qwen3-Embedding-0.6B-Q8_0
+   EMBED_ENDPOINTS=http://<WIN_LAN_OR_TAILSCALE_IP>:8790/v1,http://qwen3-embed-nas:8790/v1
+   EMBED_CONNECT_TIMEOUT_MS=300
+   EMBED_COOLDOWN_S=30
+   ```
+   When Windows is online, DreamWiki hits the RTX GPU (~3–8 ms); when Windows powers off, the 300ms fast-fail circuit-breaker routes seamlessly to `qwen3-embed-nas` (~200 ms) in the exact same vector space with zero backfill drift.

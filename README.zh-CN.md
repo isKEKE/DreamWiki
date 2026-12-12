@@ -42,18 +42,22 @@
 ## 核心特性
 
 - **本地主权与轻量微本体**：所有记忆卡片均为兼容 Obsidian 的标准 Markdown，统一采用 `yaml.safe_dump` 安全序列化 Frontmatter，携带双时序字段（`valid_from`、`updated`、`superseded_by`）、**Trust × Volatility 认知治理字段**（`trust`、`volatility`、`verified_at`）、`[[wikilinks]]` 以及 **7 种动作语义有向谓词边**（`depends_on`、`implements`、`governs`、`evolves_from`、`supersedes`、`inspires`、`relates_to`）。
-- **零负担自愈认知治理引擎（v3.0）**：
+- **双层无损主权记忆与分布式单空间向量引擎（v4.0）**：
+  - **卡片命中段落直出（Section-Level Recall）**：保留每张卡片所有 `## Section` 原文，`/recall` 直接返回最命中的具体段落正文（`matched_section`），彻底告别只截卡片头 340 字的读端盲区。
+  - **L3 冷层零失忆检索与 L1 主权隔离**：`/ingest` 实时将当天未 Dream 对话写入 `raw_pending` 索引（消灭 ~18 小时白天失忆窗），并对 `raw/YYYY-MM/*.jsonl` 与 `inbox/archive/` 按带 `[日期 | harness | workspace]` 上下文信封的 Turn-Pair 滑窗切片（绝不截断长回复）。默认隐式召回（`include_raw="auto"`）严格遵循 L1 卡片最高主权：强 L1 命中时压制历史冷层避免旧决策反噬；仅在 L1 命中不足时补 1–2 条带“未经核验、冲突服从上层卡片”降权标签的 L3 原文，并提供 `POST /raw/search` 与第 11 个 MCP 工具 `memory_search_raw` 显式深挖。
+  - **同模型单空间双算力故障转移与向量持久化**：新增 `server/embeddings.py`，支持有序 `EMBED_ENDPOINTS`（例如本机 Windows RTX 4060Ti 300ms 熔断 / 30s 冷却恢复 → NAS 24/7 CPU 同模型 `qwen3-embed-nas` 兜底，统一 `Qwen3-Embedding-0.6B-Q8_0.gguf` + `--pooling last`）、SQLite `float16` 向量持久化增量表（容器重启零重算）、非对称 `Instruct/Query` 前缀、模型画像余弦校准 + RRF 抗漂移融合，以及 `fastembed` 开源单容器零配置默认回退；随仓提供 `client/embed-win/` Windows 无感自启、显存让渡切换与跨端余弦一致性校验脚本（`cosine > 0.999`）。
+- **零负担自愈认知治理引擎（v3.0 → v4.0）**：
   - **平滑时间衰减 + 按需 JIT 核验（消灭定期人工巡检）**：按 `Trust × Volatility` 区分卡片信任度（`T3`/`T2`/`T1`）与易变性（`V0`/`V1`/`V2`）。`timeless`/`evolving` 永久保持 `1.0x`（休假不失忆）；仅对 `volatile` 外部结论应用平滑指数衰减（半衰期 `VOLATILE_HALF_LIFE_DAYS=90`、温和下限 `VOLATILE_DECAY_FLOOR=0.75` 永不归零），超期卡在 `/recall` 输出 **按需 JIT 核验指引**，由当下主 Agent 按需查证文档或将其降级为待验证先验，无需人工定期巡检。
-  - **Dream 夜间自动新陈代谢**：合并阶段自动检索高相似冲突旧卡生成 `supersedes` / 演进记录；当本人对话产生实质性正文更新（或显式实测证据）时自动刷新 `verified_at`，而格式微调与纯外部来源绝不误洗白时间戳。
+  - **Dream 夜间自动新陈代谢与写时断链校验**：合并阶段自动检索高相似冲突旧卡生成 `supersedes` / 演进记录；本人实质更新自动刷新 `verified_at`；Stage 4 写卡前确定性校验并剪枝悬空 `[[wikilink]]` 与 `relations` 目标（保留代码块示例），消除长周期熵增断链。
   - **分级 Quarantine 隔离护栏**：外部剪藏（`T1`）与 `wiki/profile/*` 始终进入 `/data/index/quarantine/` 并附启发式注入风险标记；`index.md` 采用四重门禁分级放行——纯增量追加且无删卡行、改动占比 ≤ `INDEX_AUTO_PASS_MAX_CHANGE_RATIO`（默认 `0.20`）且零注入风险时自动落盘（长期不开星图 L0 底图也不会冻结），删卡/大改/高风险仍强制拦截进隔离审阅。
   - **可选快捷复核与时龄审计**：保留 `POST /cards/{slug}/verify` 作为低干扰可选捷径；`GET /audit/stale` 列出带实时 `freshness_factor` 的陈旧易变卡。
 - **纯 CPU ~10–20 ms 双语混合 + 增量向量 + `numpy` PPR 多跳联想**：融合中英双模 SQLite FTS5（含小语料负 IDF 防反转的有符号 BM25 归一化、`eligible_slugs` 预过滤与跨 FTS5/PPR 的项目级 `episodes/` 作用域隔离）、按卡片 `sha256` 指纹增量缓存的段落级 ONNX 向量（单卡写入仅重算变更卡片，较全量重建提速 >20x；`POST /reindex?full=true` 支持强制全量重建）、平滑时效加权与加权有向 **Personalized PageRank（PPR）** 多跳扩散（纯 `numpy` 仅 ~0.5 ms），无需图数据库或 GPU。
 - **因果能力回归验证台与独立四层反向审计（v3.1+）**：在 [`eval/`](eval/) 提供零新增第三方依赖的独立验证风洞（`python -m eval.cli run | replay | diff | audit | longmemeval | matrix`），支持物理隔离空脑沙盒（零 Git 远端、绝不碰个人记忆仓与宿主机配置）、虚拟时钟（`as_of_date`）跨月时间压缩、7 套全公开虚构角色 L2 正/负向剧本、LongMemEval-S 精选 30 题分层切片适配器、实时美元硬预算熔断（`--max-budget-usd`，含 thinking token 计费）、五大家族实弹矩阵编排与零 Dream `Frozen Brain Replay`、一次性只读 Docker `agy -p` 消费探针、内容寻址脱敏因果证据包（`E1`–`E6`）、无状态四层反向审计器（`VERIFIED` / `CONTESTED` / `INVALID`）以及 `eval/baselines/` 仅收录 `VERIFIED` 运行的脱敏聚合基线。
-- **暗色光学玻璃交互式知识星图 UI（v3.1）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、客观的陈旧 `V2` 观测时龄环与衰减标尺（`freshness_factor`）、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）以及左下角 `◷ 外部时龄观测` 快捷过滤。
+- **暗色光学玻璃交互式知识星图 UI（v4.0）**：内置零外部 CDN 的 60fps Canvas 知识星图（`/`，支持 `UI_LOCALE=en|zh-CN` 自动双语），支持实时 PPR 光点粒子脉冲、活跃 Embedding 端点与 L3 冷层计数状态栏、客观的陈旧 `V2` 观测时龄环与衰减标尺（`freshness_factor`）、`T1` 外部空心微光环、顶栏按需出现的 `⚠ 待审 N` 胶囊与光学玻璃审阅弹窗（为 0 时自动隐藏）以及左下角 `◷ 外部时龄观测` 快捷过滤。
 - **工程与安全加固**：统一 Git `RLock` 互斥锁消除 `.git/index.lock` 并发冲突；可选 `MEMORY_API_TOKEN` Bearer 鉴权中间件（留空保持私网免鉴权直连，非空时保护写接口、`/dream/*`、`/connectors/*`、`/quarantine/*`、`/reindex` 与 `/mcp`，`GET /health` 保持可探活）；`/connectors/clip` SSRF 防护（仅允许 `http/https`、含重定向复检拦截内网/回环/链路本地/CGNAT IP、响应体硬上限 2MB）；跨目录同名 slug 冲突保护（409）；`ARCHIVE_RAW_TO_GIT` 原始对话入库开关。
 - **Push + Pull 双通道接入**：
   - **Push 隐式通道（Hooks / Extension）**：会话启动注入精炼的 L0 认知底图；提问前经静音门控与分数阈值过滤后静默注入带认知降级提示的软线索；回合结束异步脱敏采集入队。
-  - **Pull 主动通道（Streamable HTTP MCP）**：原生 `/mcp` 端点提供 10 个工具，覆盖深读全文、图谱遍历、即时写入、隔离审阅、老化审计、卡片复核与按需整理。
+  - **Pull 主动通道（Streamable HTTP MCP）**：原生 `/mcp` 端点提供 11 个工具（新增 `memory_search_raw` 支持 L3 冷层原文按日期/项目精准溯源），覆盖深读全文、原文深挖、图谱遍历、即时写入、隔离审阅、老化审计、卡片复核与按需整理；Pi 扩展同步支持 `Bearer Token` 鉴权透传。
 - **四阶段离线“梦游”整理（Dream Worker）**：支持峰谷半价/周末高频定时及手动触发，兼容任意 OpenAI-Compatible 模型接口（支持 `DREAM_TRIAGE_MODEL` / `DREAM_CONSOLIDATE_MODEL` 分层路由、`DREAM_REASONING_EFFORT` 与 `DREAM_API_PROXY`）。内置防回音室与防注入护栏，禁止将 Assistant 未经用户核实的推测自动标为 `user_verified`/`validated`。
 - **多端即插即用**：服务端只需部署一个轻量 Docker 容器（NAS / 家庭服务器 / VPS 均可）；任意 Windows、macOS、Linux 或 WSL 终端运行一条安装脚本即可接入同一颗大脑。
 
