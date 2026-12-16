@@ -1,0 +1,405 @@
+"""Unit tests for client/mem_hook.py post-compaction L0 recovery and recall merging."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import pytest
+
+HOOK_PATH = Path(__file__).resolve().parents[1] / "mem_hook.py"
+
+
+def _load_mem_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    spec = importlib.util.spec_from_file_location("mem_hook_under_test", HOOK_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "memory-hub-hook-state.json")
+    return mod
+
+
+def _write_transcript(path: Path, entries: List[Dict[str, Any]]) -> str:
+    lines = [json.dumps(item, ensure_ascii=False) for item in entries]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def test_preinvocation_zero_checkpoint_skips_l0_and_preserves_recall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 1: 0-checkpoint transcript makes 0 /l0-index calls and preserves normal /recall."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "transcript.jsonl",
+        [
+            {"type": "SYSTEM_MESSAGE", "step_index": 0, "content": "<personal_memory_l0_index>\nL0\n</personal_memory_l0_index>"},
+            {"type": "USER_INPUT", "step_index": 1, "content": "Explain SDD"},
+        ],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        if path == "/recall":
+            return {"formatted_hint": "[Soft Hint] SDD card"}
+        raise AssertionError(f"Unexpected HTTP call: {method} {path}")
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    out = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {
+            "conversationId": "conv-1",
+            "lastUserInput": "Explain SDD",
+            "transcriptPath": transcript,
+        },
+    )
+
+    assert calls == [("POST", "/recall")]
+    assert out == {"injectSteps": [{"systemMessage": {"systemMessage": "[Soft Hint] SDD card"}}]}
+
+
+def test_mid_turn_compaction_injects_l0_once_and_dedupes_second_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 2: Mid-turn compaction (lastUserInput already recalled) injects L0 once; second call is a 0-HTTP no-op."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "transcript.jsonl",
+        [
+            {"type": "USER_INPUT", "step_index": 1, "content": "Refactor hook"},
+            {"type": "CHECKPOINT", "step_index": 414, "summary": "compacted"},
+            {"type": "PLANNER_RESPONSE", "step_index": 415, "content": "Continuing tool loop"},
+        ],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        if path == "/l0-index":
+            return {"content": "# L0 Map\n- [[local-memory-hub]]"}
+        if path == "/recall":
+            return {"formatted_hint": "[Soft Hint] should not trigger"}
+        return None
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    # Pre-populate recall_bucket as if invocationNum=0 already recalled this user input
+    digest = mod.hashlib.sha1(b"Refactor hook").hexdigest()[:16]
+    mod._save_state({"recall": {"agy:conv-2": digest}, "ingest": {}, "l0_ckpt": {}})
+
+    payload = {
+        "conversationId": "conv-2",
+        "lastUserInput": "Refactor hook",
+        "transcriptPath": transcript,
+    }
+
+    first = mod._do_recall("agy", "PreInvocation", payload)
+    assert calls == [("GET", "/l0-index")]
+    assert len(first["injectSteps"]) == 1
+    injected = first["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "<personal_memory_l0_index>" in injected
+    assert "# L0 Map" in injected
+
+    calls.clear()
+    second = mod._do_recall("agy", "PreInvocation", payload)
+    assert second == {}
+    assert calls == []
+
+
+def test_turn_start_compaction_with_new_user_input_merges_l0_and_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 3: Turn-start compaction + brand-new lastUserInput returns 2 injectSteps (L0 first, soft-hint second)."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "transcript.jsonl",
+        [
+            {"type": "SYSTEM_MESSAGE", "step_index": 413, "content": "prev hint"},
+            {"type": "CHECKPOINT", "step_index": 414, "summary": "compacted"},
+            {"type": "USER_INPUT", "step_index": 415, "content": "New turn question"},
+        ],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        if path == "/l0-index":
+            return {"content": "# L0 Index Body"}
+        if path == "/recall":
+            return {"formatted_hint": "[Personal Memory Recall · Soft Hints]\n- [[sdd-methodology]]"}
+        return None
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    out = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {
+            "conversationId": "conv-3",
+            "lastUserInput": "New turn question",
+            "transcriptPath": transcript,
+        },
+    )
+
+    assert calls == [("GET", "/l0-index"), ("POST", "/recall")]
+    steps = out["injectSteps"]
+    assert len(steps) == 2
+    assert "<personal_memory_l0_index>" in steps[0]["systemMessage"]["systemMessage"]
+    assert "[Personal Memory Recall · Soft Hints]" in steps[1]["systemMessage"]["systemMessage"]
+
+
+def test_prose_mention_in_user_input_after_checkpoint_does_not_suppress_l0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 4: Mentioning <personal_memory_l0_index> in USER_INPUT after CHECKPOINT must not suppress recovery."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "transcript.jsonl",
+        [
+            {"type": "CHECKPOINT", "step_index": 120, "summary": "compacted"},
+            {
+                "type": "USER_INPUT",
+                "step_index": 121,
+                "content": "Please restore <personal_memory_l0_index> after compaction",
+            },
+        ],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        if path == "/l0-index":
+            return {"content": "# Restored L0"}
+        if path == "/recall":
+            return {}
+        return None
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    out = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {
+            "conversationId": "conv-4",
+            "lastUserInput": "",
+            "transcriptPath": transcript,
+        },
+    )
+
+    assert calls == [("GET", "/l0-index")]
+    assert len(out["injectSteps"]) == 1
+    assert "<personal_memory_l0_index>" in out["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+
+def test_existing_system_message_l0_after_checkpoint_suppresses_even_with_empty_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 5: Existing SYSTEM_MESSAGE with L0 tag after CHECKPOINT suppresses recovery even with empty state."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "transcript.jsonl",
+        [
+            {"type": "CHECKPOINT", "step_index": 200, "summary": "compacted"},
+            {
+                "type": "SYSTEM_MESSAGE",
+                "step_index": 201,
+                "content": "<personal_memory_l0_index>\nAlready recovered\n</personal_memory_l0_index>",
+            },
+        ],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        return None
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    assert not mod.STATE_FILE.exists()
+    out = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {
+            "conversationId": "conv-5",
+            "lastUserInput": "",
+            "transcriptPath": transcript,
+        },
+    )
+
+    assert out == {}
+    assert calls == []
+
+
+def test_second_checkpoint_at_higher_step_triggers_l0_recovery_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 6: A second CHECKPOINT at a higher step_index triggers L0 recovery once again."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    t_path = tmp_path / "transcript.jsonl"
+    _write_transcript(
+        t_path,
+        [
+            {"type": "CHECKPOINT", "step_index": 100, "summary": "first compaction"},
+            {"type": "PLANNER_RESPONSE", "step_index": 101, "content": "working"},
+        ],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        if path == "/l0-index":
+            return {"content": "# L0 Fresh"}
+        return {}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    payload = {
+        "conversationId": "conv-6",
+        "lastUserInput": "",
+        "transcriptPath": str(t_path),
+    }
+
+    first = mod._do_recall("agy", "PreInvocation", payload)
+    assert len(first["injectSteps"]) == 1
+    assert calls == [("GET", "/l0-index")]
+
+    # Simulate L0 injection recorded after first checkpoint, followed by a second compaction
+    _write_transcript(
+        t_path,
+        [
+            {"type": "CHECKPOINT", "step_index": 100, "summary": "first compaction"},
+            {
+                "type": "SYSTEM_MESSAGE",
+                "step_index": 102,
+                "content": "<personal_memory_l0_index>\n# L0 Fresh\n</personal_memory_l0_index>",
+            },
+            {"type": "CHECKPOINT", "step_index": 520, "summary": "second compaction"},
+            {"type": "PLANNER_RESPONSE", "step_index": 521, "content": "still working"},
+        ],
+    )
+
+    calls.clear()
+    second = mod._do_recall("agy", "PreInvocation", payload)
+    assert calls == [("GET", "/l0-index")]
+    assert len(second["injectSteps"]) == 1
+    assert "# L0 Fresh" in second["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+    # Immediate repeat at step 520 is suppressed by state
+    calls.clear()
+    third = mod._do_recall("agy", "PreInvocation", payload)
+    assert third == {}
+    assert calls == []
+
+
+def test_transient_l0_failure_does_not_advance_state_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 7: Transient /l0-index failure (None / empty) does not advance l0_ckpt and retries next invocation."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "transcript.jsonl",
+        [
+            {"type": "CHECKPOINT", "step_index": 305, "summary": "compacted"},
+        ],
+    )
+
+    responses: List[Optional[Dict[str, Any]]] = [None, {"content": "   "}, {"content": "# Recovered L0"}]
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        if path == "/l0-index":
+            return responses.pop(0)
+        return {}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    payload = {
+        "conversationId": "conv-7",
+        "lastUserInput": "",
+        "transcriptPath": transcript,
+    }
+
+    # Attempt 1: network timeout -> None
+    assert mod._do_recall("agy", "PreInvocation", payload) == {}
+    assert mod._load_state().get("l0_ckpt", {}).get("agy:conv-7") is None
+
+    # Attempt 2: empty content -> still does not advance state
+    assert mod._do_recall("agy", "PreInvocation", payload) == {}
+    assert mod._load_state().get("l0_ckpt", {}).get("agy:conv-7") is None
+
+    # Attempt 3: server healthy -> injects L0 and persists step 305
+    third = mod._do_recall("agy", "PreInvocation", payload)
+    assert len(third["injectSteps"]) == 1
+    assert "# Recovered L0" in third["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert mod._load_state()["l0_ckpt"]["agy:conv-7"] == 305
+    assert calls == [("GET", "/l0-index"), ("GET", "/l0-index"), ("GET", "/l0-index")]
+
+
+def test_codex_user_prompt_submit_unchanged_and_skips_l0_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex UserPromptSubmit never triggers AGY CHECKPOINT L0 recovery and keeps hookSpecificOutput."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "transcript.jsonl",
+        [{"type": "CHECKPOINT", "step_index": 99}],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        if path == "/recall":
+            return {"formatted_hint": "[Soft Hint] codex hint"}
+        raise AssertionError(f"Unexpected call for codex: {method} {path}")
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    out = mod._do_recall(
+        "codex",
+        "UserPromptSubmit",
+        {
+            "session_id": "codex-1",
+            "prompt": "Check deploy pipeline",
+            "transcript_path": transcript,
+        },
+    )
+
+    assert calls == [("POST", "/recall")]
+    assert out == {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": "[Soft Hint] codex hint",
+        }
+    }
+
+
+def test_l0_ckpt_state_bucket_pruned_to_80_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """l0_ckpt state bucket is bounded to the most recent 80 keys alongside recall and ingest."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    state = {
+        "recall": {f"r-{i}": f"h-{i}" for i in range(95)},
+        "ingest": {f"i-{i}": {"hash": f"h-{i}", "ts": i} for i in range(95)},
+        "l0_ckpt": {f"agy:c-{i}": i for i in range(95)},
+    }
+    mod._save_state(state)
+    loaded = mod._load_state()
+    assert len(loaded["recall"]) == 80
+    assert len(loaded["ingest"]) == 80
+    assert len(loaded["l0_ckpt"]) == 80
+    assert "agy:c-0" not in loaded["l0_ckpt"]
+    assert loaded["l0_ckpt"]["agy:c-94"] == 94

@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 USER_CONFIG_FILE = Path.home() / ".memory-hub.json"
 STATE_FILE = Path(tempfile.gettempdir()) / "memory-hub-hook-state.json"
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+L0_TAG = "<personal_memory_l0_index>"
 
 
 def _load_client_config() -> Tuple[List[str], float, str]:
@@ -92,15 +93,18 @@ def _load_state() -> Dict[str, Any]:
         if STATE_FILE.exists():
             data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                data.setdefault("recall", {})
+                data.setdefault("ingest", {})
+                data.setdefault("l0_ckpt", {})
                 return data
     except Exception:
         pass
-    return {"recall": {}, "ingest": {}}
+    return {"recall": {}, "ingest": {}, "l0_ckpt": {}}
 
 
 def _save_state(state: Dict[str, Any]) -> None:
     try:
-        for bucket in ("recall", "ingest"):
+        for bucket in ("recall", "ingest", "l0_ckpt"):
             b = state.get(bucket)
             if isinstance(b, dict) and len(b) > 80:
                 keys = list(b.keys())[-80:]
@@ -200,7 +204,121 @@ def _do_session_start(harness: str) -> Dict[str, Any]:
     }
 
 
+def _find_unrecovered_checkpoint(transcript_path: str) -> Optional[int]:
+    """Return latest CHECKPOINT step_index if L0 index is missing after it, else None.
+
+    Uses a fast raw-byte pre-check so normal sessions without compactions return
+    immediately in <1 ms with zero JSON parsing or HTTP calls.
+    """
+    if not transcript_path:
+        return None
+    p = Path(transcript_path)
+    if not p.is_file():
+        return None
+
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return None
+
+    if b'"CHECKPOINT"' not in raw:
+        return None
+
+    lines = raw.splitlines()
+    last_ckpt_idx: Optional[int] = None
+    last_ckpt_step: Optional[int] = None
+
+    for idx in range(len(lines) - 1, -1, -1):
+        ln = lines[idx]
+        if b'"CHECKPOINT"' not in ln:
+            continue
+        try:
+            obj = json.loads(ln.decode("utf-8", errors="replace"))
+        except Exception:
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "CHECKPOINT":
+            last_ckpt_idx = idx
+            step_val = obj.get("step_index")
+            last_ckpt_step = (
+                step_val
+                if isinstance(step_val, int) and not isinstance(step_val, bool)
+                else idx
+            )
+            break
+
+    if last_ckpt_idx is None or last_ckpt_step is None:
+        return None
+
+    for ln in lines[last_ckpt_idx + 1 :]:
+        if b'"SYSTEM_MESSAGE"' not in ln:
+            continue
+        try:
+            obj = json.loads(ln.decode("utf-8", errors="replace"))
+        except Exception:
+            continue
+        if (
+            isinstance(obj, dict)
+            and obj.get("type") == "SYSTEM_MESSAGE"
+            and L0_TAG in str(obj.get("content") or "")
+        ):
+            return None
+
+    return last_ckpt_step
+
+
+def _maybe_recover_l0(
+    harness: str,
+    event_name: str,
+    data: Dict[str, Any],
+    key: str,
+    state: Dict[str, Any],
+) -> Tuple[str, bool]:
+    """Re-fetch L0 index once per AGY CHECKPOINT compaction step."""
+    if harness != "agy" or event_name != "PreInvocation":
+        return "", False
+
+    transcript_path = str(data.get("transcriptPath") or data.get("transcript_path") or "")
+    ckpt_step = _find_unrecovered_checkpoint(transcript_path)
+    if ckpt_step is None:
+        return "", False
+
+    l0_bucket = state.setdefault("l0_ckpt", {})
+    prev_step = l0_bucket.get(key)
+    if (
+        isinstance(prev_step, int)
+        and not isinstance(prev_step, bool)
+        and prev_step >= ckpt_step
+    ):
+        return "", False
+
+    res = _http_json("GET", "/l0-index", timeout=0.6)
+    content = str((res or {}).get("content") or "").strip()
+    if not content:
+        return "", False
+
+    l0_bucket[key] = ckpt_step
+    return _format_l0_block(content), True
+
+
 def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    conv_id = str(
+        data.get("conversationId")
+        or data.get("session_id")
+        or data.get("sessionId")
+        or f"{harness}-default"
+    )
+    key = f"{harness}:{conv_id}"
+    state = _load_state()
+    state_dirty = False
+    inject_steps: List[Dict[str, Any]] = []
+
+    l0_block, l0_dirty = _maybe_recover_l0(harness, event_name, data, key, state)
+    if l0_block:
+        inject_steps.append({"systemMessage": {"systemMessage": l0_block}})
+    if l0_dirty:
+        state_dirty = True
+
+    hint = ""
     user_input = str(
         data.get("lastUserInput")
         or data.get("prompt")
@@ -208,44 +326,40 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
         or data.get("userPrompt")
         or ""
     ).strip()
-    if not user_input:
-        return {}
+    if user_input:
+        digest = hashlib.sha1(user_input.encode("utf-8", errors="replace")).hexdigest()[:16]
+        recall_bucket = state.setdefault("recall", {})
+        if recall_bucket.get(key) != digest:
+            recall_bucket[key] = digest
+            _save_state(state)
+            state_dirty = False
 
-    conv_id = str(
-        data.get("conversationId")
-        or data.get("session_id")
-        or data.get("sessionId")
-        or f"{harness}-default"
-    )
-    digest = hashlib.sha1(user_input.encode("utf-8", errors="replace")).hexdigest()[:16]
-    state = _load_state()
-    recall_bucket = state.setdefault("recall", {})
-    key = f"{harness}:{conv_id}"
-    if recall_bucket.get(key) == digest:
-        return {}
-    recall_bucket[key] = digest
-    _save_state(state)
+            ws_list = data.get("workspacePaths") or []
+            workspace = str(ws_list[0]) if ws_list else str(data.get("cwd") or "")
+            res = _http_json(
+                "POST",
+                "/recall",
+                payload={
+                    "query": user_input,
+                    "top_k": 3,
+                    "min_score": MIN_SCORE,
+                    "harness": "antigravity" if harness == "agy" else harness,
+                    "workspace": workspace,
+                },
+                timeout=0.8,
+            )
+            hint = str((res or {}).get("formatted_hint") or "").strip()
 
-    ws_list = data.get("workspacePaths") or []
-    workspace = str(ws_list[0]) if ws_list else str(data.get("cwd") or "")
-    res = _http_json(
-        "POST",
-        "/recall",
-        payload={
-            "query": user_input,
-            "top_k": 3,
-            "min_score": MIN_SCORE,
-            "harness": "antigravity" if harness == "agy" else harness,
-            "workspace": workspace,
-        },
-        timeout=0.8,
-    )
-    hint = (res or {}).get("formatted_hint", "").strip()
-    if not hint:
-        return {}
+    if state_dirty:
+        _save_state(state)
 
     if harness == "agy":
-        return {"injectSteps": [{"systemMessage": {"systemMessage": hint}}]}
+        if hint:
+            inject_steps.append({"systemMessage": {"systemMessage": hint}})
+        return {"injectSteps": inject_steps} if inject_steps else {}
+
+    if not hint:
+        return {}
     return {
         "hookSpecificOutput": {
             "hookEventName": event_name,
