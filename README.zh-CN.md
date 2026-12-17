@@ -12,6 +12,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-38bdf8?style=flat-square&labelColor=0f172a)](server/Dockerfile)
 [![MCP: 11 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(11%20%E5%B7%A5%E5%85%B7)-10b981?style=flat-square&labelColor=0f172a)](#支持的-harness-与-mcp)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20%E7%BA%AFCPU-818cf8?style=flat-square&labelColor=0f172a)](#系统架构)
+[![社区交流: LINUX DO](https://img.shields.io/badge/%E7%A4%BE%E5%8C%BA%E4%BA%A4%E6%B5%81-LINUX%20DO-f59e0b?style=flat-square&labelColor=0f172a)](https://linux.do)
 [![Ko-fi: 投喂评测风洞](https://img.shields.io/badge/Ko--fi-%E6%8A%95%E5%96%82%E8%AF%84%E6%B5%8B%E9%A3%8E%E6%B4%9E-f43f5e?style=flat-square&labelColor=0f172a&logo=ko-fi&logoColor=white)](https://ko-fi.com/keke9527)
 
 <br />
@@ -266,6 +267,12 @@ DreamWiki 本地自托管 **$0/月** —— 没有云端厂商锁定，没有 Sa
 - **当前社区目标（$50）：** 解锁下一轮公开压测 —— **千万级 Token 高噪 Coding-Agent 压测语料 + LongMemEval-M（~1.5M tok/题）**，把真实长周期整理漂移与检索边界 bug 逼出来，所有经四层反向审计验证的基线报告都会公开落在 [`eval/baselines/`](eval/baselines/)。
 
 👉 **[前往 Ko-fi 投喂 API 额度](https://ko-fi.com/keke9527)** *（100% 用于 API 评测额度与续命咖啡，零中间商差价。）*
+
+---
+
+## 社区交流
+
+欢迎在 **[LINUX DO](https://linux.do)** 社区交流讨论与反馈 —— *Where possible begins.*
 
 ---
 
