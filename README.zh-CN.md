@@ -279,3 +279,15 @@ DreamWiki 本地自托管 **$0/月** —— 没有云端厂商锁定，没有 Sa
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#isKEKE/DreamWiki&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=isKEKE/DreamWiki&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=isKEKE/DreamWiki&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=isKEKE/DreamWiki&type=Date" />
+ </picture>
+</a>

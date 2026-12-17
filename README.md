@@ -279,3 +279,15 @@ Built and discussed with fellow builders on **[LINUX DO](https://linux.do)** —
 ## License
 
 Released under the [MIT License](LICENSE).
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#isKEKE/DreamWiki&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=isKEKE/DreamWiki&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=isKEKE/DreamWiki&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=isKEKE/DreamWiki&type=Date" />
+ </picture>
+</a>
