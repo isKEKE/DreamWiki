@@ -284,3 +284,16 @@ DreamWiki 本地自托管 **$0/月** —— 没有云端厂商锁定，没有 Sa
    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=isKEKE/DreamWiki&type=Date" />
  </picture>
 </a>
+
+---
+
+<details>
+<summary><sub>关于撤除原社区推广链接的说明</sub></summary>
+
+<br />
+
+此前为遵循社区开源推广要求，本仓库曾临时挂出对应社区链接；因原开源分享帖被以「AIGC未截图」为由举报移除，现已同步撤除相关徽章与链接，特此留档说明。
+
+![删帖通知截图](docs/assets/linuxdo-removal-notice.png)
+
+</details>
