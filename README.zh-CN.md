@@ -50,7 +50,7 @@ Agent 给你背一段千篇一律的教科书定义，对你的正在推进的�
 </td>
 <td>
 <sub>你随口问：<code>“解释下 Always-on agents”</code></sub><br /><br />
-提问前 ~10ms，DreamWiki 静默注入你的 L0 认知底图与最命中的 L1 卡片段落（当天未整理时自动兜底 L3 原文），让回答直接锚定到你自己的项目上。
+会话前缀自带精炼 L0 认知底图 + 72h 近期热脉，提问前仅在真撞高置信记忆时弹出 1–2 行极稀疏坐标指针（零同会话自回声），由强模型按需通过 MCP 深读 L1 卡片或 L3 原文。
 </td>
 </tr>
 </table>
@@ -113,9 +113,9 @@ L1 卡片直接命中并返回最相关的 `## Section` 原文段落，同时实
 </td>
 <td width="50%" valign="top">
 
-**Push Hooks + 11 个原生 MCP 工具**  
-隐式 Hook 在 500–800ms 短超时与静默降级保护下无感注入软线索，绝不阻塞开发；原生 `/mcp` 供任意 Agent 按需深读卡片、溯源 L3 原文、遍历星图与隔离剪藏。  
-→ [新机接入指南](docs/04-new-machine-quickstart.md)
+**坐标优先薄壳 Hook + 11 个原生 MCP 工具（v4.1）**  
+客户端默认 `pointer` 稀疏指针模式（`<= 2` 行、`min_score=0.62`、零同会话 L3 自回声、AGY 惰性 L0 阻断子代理浪费与 `CHECKPOINT` 压缩纪元自动复活），并保留一键切回 `excerpt` 兼容弱模型；`/mcp` 支持卡片深读（`target`/`slug`）、L3 原文溯源与星图遍历。  
+→ [新机接入指南](docs/04-new-machine-quickstart.md) · [实测调优与审计](docs/05-operations-and-tuning.md)
 
 </td>
 </tr>
@@ -199,9 +199,9 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 
 | Harness | 开场注入 L0 底图 | 提问前隐式召回 | 回合结束异步采集 | 主动 MCP 工具 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Antigravity (AGY)** | `SessionStart` | `PreInvocation`（单轮去重） | `Stop` | `mcp_config.json`（`/mcp`） |
-| **Pi Agents** | `session_start` | `before_agent_start` | `agent_end` / `agent_settled` | `mcp.json`（`/mcp`） |
-| **Codex CLI** | `SessionStart` | `UserPromptSubmit` | `Stop` | `config.toml`（`/mcp`） |
+| **Antigravity (AGY)** | `PreInvocation` 惰性首轮（`L0 + 72h 热脉`，子代理零注入，`CHECKPOINT` 纪元自动复活） | `PreInvocation`（`pointer` 指针，纪元去重，零自回声） | `Stop`（解除 60 行截断尾扫） | `mcp_config.json`（`/mcp`） |
+| **Pi Agents** | `session_start`（`L0 + 72h 热脉`） | `before_agent_start`（`pointer` 指针，会话去重） | `agent_end` / `agent_settled` | `mcp.json`（`/mcp`） |
+| **Codex CLI** | `SessionStart`（`L0 + 72h 热脉`） | `UserPromptSubmit`（`pointer` 指针，会话去重） | `Stop` | `config.toml`（`/mcp`） |
 | **其他 MCP 客户端** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` |
 
 <details>
@@ -214,7 +214,7 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 | `memory_index` | 读取精炼的 L0 全局认知底图（`index.md`）。 |
 | `memory_search` | 执行混合语义 + FTS5 + 7 谓词 `numpy` PPR 多跳联想检索。 |
 | `memory_search_raw` | 按关键词、日期或工作区显式深挖 L3 冷层原始对话记录。 |
-| `memory_read` | 按 `slug` 读取完整 Markdown 卡片正文、认识论状态及有向出/入边。 |
+| `memory_read` | 按 `target` 或 `slug` 读取完整 Markdown 卡片正文、认识论状态及有向出/入边。 |
 | `memory_graph` | 查看单张卡片的有向关系与 2-Hop PPR 邻域，或获取全图统计。 |
 | `memory_write` | 新建/更新卡片（安全 YAML 与有向关系），增量刷新向量并推送 Git。 |
 | `memory_dream` | 查看 Dream 状态、测试 LLM 连通性、预览（`dry_run`）、触发整理或同步代码仓。 |

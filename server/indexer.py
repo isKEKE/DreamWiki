@@ -155,6 +155,42 @@ def get_l3_archive_min_score() -> float:
         return 0.52
 
 
+def get_default_recall_format() -> str:
+    raw = os.environ.get("MEMORY_RECALL_FORMAT", "excerpt").strip().lower()
+    return "pointer" if raw == "pointer" else "excerpt"
+
+
+def get_recent_pulse_hours() -> int:
+    try:
+        return max(1, min(720, int(os.environ.get("RECENT_PULSE_HOURS", "72"))))
+    except Exception:
+        return 72
+
+
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:$")
+
+
+def _normalize_workspace_label(workspace: str) -> str:
+    """Normalize workspace paths across OSes, mapping bare Windows drives or empty paths to 'global'."""
+    raw = str(workspace or "").strip()
+    if not raw:
+        return "global"
+    cleaned = raw
+    if cleaned.lower().startswith("file://"):
+        cleaned = re.sub(r"^file://+/?", "", cleaned, flags=re.IGNORECASE)
+        cleaned = cleaned.replace("%3A", ":").replace("%3a", ":")
+    cleaned = cleaned.replace("\\", "/").strip().strip("/")
+    if not cleaned or _WIN_DRIVE_RE.match(cleaned):
+        return "global"
+    parts = [p for p in cleaned.split("/") if p and p not in (".", "..")]
+    if not parts:
+        return "global"
+    leaf = parts[-1].strip()
+    if not leaf or _WIN_DRIVE_RE.match(leaf):
+        return "global"
+    return leaf
+
+
 def _pack_f16_vec(vec: np.ndarray) -> bytes:
     arr = np.asarray(vec, dtype=np.float32)
     norm = float(np.linalg.norm(arr))
@@ -273,7 +309,7 @@ def chunk_raw_turn(
     harness = str(record.get("harness") or "unknown").strip() or "unknown"
     workspace = str(record.get("workspace") or "").strip()
     session_id = str(record.get("session_id") or "").strip()
-    ws_label = Path(workspace.replace("\\", "/")).name if workspace else "global"
+    ws_label = _normalize_workspace_label(workspace)
 
     uid_src = f"{turn_date}|{harness}|{session_id}|{user_text[:400]}|{asst_text[:400]}"
     turn_uid = hashlib.sha256(uid_src.encode("utf-8")).hexdigest()[:24]
@@ -1390,6 +1426,171 @@ class MemoryIndex:
         self.l0_cache = (mtime, content)
         return content
 
+    @staticmethod
+    def _extract_raw_topic(content: str, max_len: int = 56) -> str:
+        text = str(content or "").strip()
+        user_m = re.search(r"(?:^|\n)User(?:\s+context)?:\s*(.+)", text)
+        if user_m:
+            candidate = user_m.group(1)
+        else:
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("[")]
+            candidate = lines[0] if lines else text
+        candidate = re.sub(r"\s+", " ", candidate).strip()
+        if len(candidate) > max_len:
+            candidate = candidate[: max_len - 3].rstrip() + "..."
+        return candidate
+
+    def get_recent_pulse(
+        self,
+        hours: Optional[int] = None,
+        max_lines: int = 10,
+        max_chars: int = 850,
+        as_of_dt: Optional[datetime.datetime] = None,
+    ) -> Dict[str, Any]:
+        """Deterministically aggregate recent episodes and unconsolidated raw_pending turns (zero LLM)."""
+        eff_hours = get_recent_pulse_hours() if hours is None else max(1, min(720, int(hours)))
+        if as_of_dt is None:
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+        elif as_of_dt.tzinfo is None:
+            now_utc = as_of_dt.replace(tzinfo=datetime.timezone.utc)
+        else:
+            now_utc = as_of_dt.astimezone(datetime.timezone.utc)
+        cutoff_dt = now_utc - datetime.timedelta(hours=eff_hours)
+        cutoff_date = cutoff_dt.date().isoformat()
+        line_cap = max(2, min(10, int(max_lines)))
+        char_cap = max(200, min(900, int(max_chars)))
+
+        pending_by_key: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        episode_entries: List[Dict[str, Any]] = []
+
+        with self.lock:
+            # 1. Recent unconsolidated L3 pending turns (grouped per session/day)
+            for ch in self.raw_chunks.values():
+                if ch.get("tier") != "raw_pending":
+                    continue
+                t_date = str(ch.get("turn_date") or "")[:10]
+                rec_at = str(ch.get("received_at") or "").strip()
+                in_window = False
+                if rec_at:
+                    try:
+                        parsed_dt = datetime.datetime.fromisoformat(rec_at.replace("Z", "+00:00"))
+                        if parsed_dt.tzinfo is None:
+                            parsed_dt = parsed_dt.replace(tzinfo=datetime.timezone.utc)
+                        else:
+                            parsed_dt = parsed_dt.astimezone(datetime.timezone.utc)
+                        in_window = parsed_dt >= cutoff_dt
+                    except Exception:
+                        in_window = bool(t_date and t_date >= cutoff_date)
+                else:
+                    in_window = bool(t_date and t_date >= cutoff_date)
+                if not in_window:
+                    continue
+
+                sid = str(ch.get("session_id") or "").strip()
+                group_key = (t_date or cutoff_date, sid or str(ch.get("turn_uid") or ch.get("chunk_id") or ""))
+                ws_label = _normalize_workspace_label(str(ch.get("workspace") or ""))
+                harness = str(ch.get("harness") or "unknown").strip() or "unknown"
+                topic = self._extract_raw_topic(str(ch.get("content") or ""), max_len=52)
+                t_uid = str(ch.get("turn_uid") or "")
+                existing = pending_by_key.get(group_key)
+                if existing is None:
+                    pending_by_key[group_key] = {
+                        "kind": "raw_pending",
+                        "date": t_date or cutoff_date,
+                        "sort_key": rec_at or f"{t_date}T00:00:00",
+                        "harness": harness,
+                        "workspace": ws_label,
+                        "session_id": sid,
+                        "topic": topic,
+                        "turn_uids": {t_uid} if t_uid else set(),
+                    }
+                else:
+                    if t_uid:
+                        existing["turn_uids"].add(t_uid)
+                    if (rec_at or "") >= existing["sort_key"]:
+                        existing["sort_key"] = rec_at or existing["sort_key"]
+                        if topic:
+                            existing["topic"] = topic
+
+            # 2. Recent consolidated episode cards
+            for slug, doc in self.docs.items():
+                if doc.get("category") != "episodes":
+                    continue
+                if doc.get("status") == "abandoned" or doc.get("superseded_by"):
+                    continue
+                ep_date = normalize_date_str(doc.get("updated") or "")[:10]
+                if not ep_date or len(ep_date) < 10:
+                    m_date = ISO_DATE_RE.match(slug)
+                    ep_date = m_date.group(1) if m_date else ""
+                if not ep_date or ep_date < cutoff_date:
+                    continue
+                title = re.sub(r"\s+", " ", str(doc.get("title") or slug)).strip()
+                if len(title) > 54:
+                    title = title[:51].rstrip() + "..."
+                episode_entries.append(
+                    {
+                        "kind": "episode",
+                        "date": ep_date,
+                        "sort_key": f"{ep_date}T23:59:59",
+                        "slug": slug,
+                        "title": title,
+                    }
+                )
+
+        pending_entries = sorted(pending_by_key.values(), key=lambda x: x["sort_key"], reverse=True)
+        episode_entries.sort(key=lambda x: (x["date"], x["slug"]), reverse=True)
+
+        # Prioritize recent unconsolidated pending turns, then recent episodes
+        ordered_candidates: List[Dict[str, Any]] = []
+        ordered_candidates.extend(pending_entries[:6])
+        ordered_candidates.extend(episode_entries[:6])
+
+        header = f"[Recent {eff_hours}h Pulse]"
+        lines: List[str] = [header]
+        selected_items: List[Dict[str, Any]] = []
+
+        for entry in ordered_candidates:
+            if len(lines) >= line_cap:
+                break
+            if entry["kind"] == "raw_pending":
+                t_cnt = max(1, len(entry["turn_uids"]))
+                sid_short = entry["session_id"][:8] if entry["session_id"] else ""
+                sid_tag = f" #{sid_short}" if sid_short else ""
+                line = f"- [{entry['date']} pending {entry['harness']}/{entry['workspace']}{sid_tag} {t_cnt}t] {entry['topic']}"
+                clean_entry = {
+                    "kind": "raw_pending",
+                    "date": entry["date"],
+                    "harness": entry["harness"],
+                    "workspace": entry["workspace"],
+                    "session_id": entry["session_id"],
+                    "turn_count": t_cnt,
+                    "topic": entry["topic"],
+                }
+            else:
+                line = f"- [{entry['date']} episode] [[{entry['slug']}]] {entry['title']}"
+                clean_entry = {
+                    "kind": "episode",
+                    "date": entry["date"],
+                    "slug": entry["slug"],
+                    "title": entry["title"],
+                }
+            candidate_text = "\n".join(lines + [line])
+            if len(candidate_text) > char_cap:
+                break
+            lines.append(line)
+            selected_items.append(clean_entry)
+
+        formatted = "\n".join(lines) if selected_items else ""
+        return {
+            "hours": eff_hours,
+            "episode_count": len(episode_entries),
+            "pending_session_count": len(pending_entries),
+            "item_count": len(selected_items),
+            "items": selected_items,
+            "chars": len(formatted),
+            "formatted": formatted,
+        }
+
     def rebuild(self, with_embeddings: bool = True, force_full_embeddings: bool = False) -> Dict[str, Any]:
         t0 = time.perf_counter()
         new_docs: Dict[str, Dict[str, Any]] = {}
@@ -1985,6 +2186,8 @@ class MemoryIndex:
         workspace: Optional[str] = None,
         tier: Optional[str] = None,
         qvec: Optional[np.ndarray] = None,
+        exclude_session_id: Optional[str] = None,
+        exclude_raw_refs: Optional[Sequence[str]] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[np.ndarray]]:
         if not is_l3_raw_enabled() or not self.raw_chunks:
             return [], qvec
@@ -1993,10 +2196,20 @@ class MemoryIndex:
         d_to = normalize_date_str(date_to)[:10] if date_to else ""
         ws_filter = str(workspace or "").strip().lower()
         tier_filter = str(tier or "").strip().lower()
+        ex_sid = str(exclude_session_id or "").strip()
+        ex_refs = {str(r).strip() for r in (exclude_raw_refs or []) if str(r).strip()}
 
         eligible_ids: set = set()
         for cid, ch in self.raw_chunks.items():
             if tier_filter and ch["tier"].lower() != tier_filter:
+                continue
+            if ex_sid and str(ch.get("session_id") or "").strip() == ex_sid:
+                continue
+            if ex_refs and (
+                cid in ex_refs
+                or str(ch.get("turn_uid") or "") in ex_refs
+                or str(ch.get("source_ref") or "") in ex_refs
+            ):
                 continue
             if d_from and ch["turn_date"] < d_from:
                 continue
@@ -2109,6 +2322,73 @@ class MemoryIndex:
             "formatted": "\n".join(lines),
         }
 
+    def _format_pointer_hint(
+        self,
+        items: List[Dict[str, Any]],
+        raw_items: List[Dict[str, Any]],
+        *,
+        include_jit_hints: bool = True,
+        max_items: int = 2,
+        max_chars: int = 320,
+    ) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """Format at most `max_items` ultra-sparse coordinate pointers (<= max_chars) with compact JIT warnings."""
+        candidates: List[Tuple[float, int, str, Dict[str, Any]]] = []
+        for it in items:
+            candidates.append((float(it.get("score") or 0.0), 1, "card", it))
+        for rit in raw_items:
+            candidates.append((float(rit.get("score") or 0.0), 0, "raw", rit))
+        if not candidates:
+            return "", [], []
+
+        candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        selected = candidates[: max(1, int(max_items))]
+
+        lines: List[str] = []
+        surfaced_cards: List[Dict[str, Any]] = []
+        surfaced_raws: List[Dict[str, Any]] = []
+        per_line_budget = max(90, (max_chars - max(0, len(selected) - 1)) // max(1, len(selected)))
+
+        for _, _, kind, obj in selected:
+            if kind == "card":
+                slug = str(obj.get("slug") or "")
+                title = re.sub(r"\s+", " ", str(obj.get("title") or slug)).strip()[:34]
+                heading = re.sub(r"\s+", " ", str(obj.get("matched_heading") or "")).strip()[:20]
+                sec_part = f" §{heading}" if heading else ""
+                flags: List[str] = []
+                if include_jit_hints:
+                    if obj.get("is_stale"):
+                        age = obj.get("age_days")
+                        flags.append(f"⚠stale({age}d)" if age is not None else "⚠stale")
+                    if obj.get("trust") == "external_untrusted":
+                        flags.append("⚠T1")
+                flag_part = (" " + " ".join(flags)) if flags else ""
+                score_val = float(obj.get("score") or 0.0)
+                line = f"[MemPtr] [[{slug}]] {title}{sec_part} ({score_val:.2f}{flag_part}) -> memory_read('{slug}')"
+            else:
+                ws_label = _normalize_workspace_label(str(obj.get("workspace") or ""))
+                label = "L3-pending" if obj.get("tier") == "raw_pending" else "L3-raw"
+                topic = self._extract_raw_topic(str(obj.get("content") or ""), max_len=36)
+                score_val = float(obj.get("score") or 0.0)
+                t_date = str(obj.get("turn_date") or "")[:10]
+                line = f"[MemPtr] [{label} {t_date} {ws_label}] {topic} ({score_val:.2f}) -> memory_search_raw"
+
+            if len(line) > per_line_budget:
+                line = line[: per_line_budget - 3].rstrip() + "..."
+
+            candidate_text = "\n".join(lines + [line])
+            if len(candidate_text) > max_chars:
+                rem = max_chars - (len("\n".join(lines)) + (1 if lines else 0))
+                if rem < 40:
+                    break
+                line = line[: rem - 3].rstrip() + "..."
+            lines.append(line)
+            if kind == "card":
+                surfaced_cards.append(obj)
+            else:
+                surfaced_raws.append(obj)
+
+        return "\n".join(lines), surfaced_cards, surfaced_raws
+
     def recall(
         self,
         query: str,
@@ -2123,12 +2403,22 @@ class MemoryIndex:
         filter_superseded: bool = True,
         include_jit_hints: bool = True,
         include_raw: str = "auto",
+        exclude_session_id: Optional[str] = None,
+        exclude_slugs: Optional[Sequence[str]] = None,
+        exclude_raw_refs: Optional[Sequence[str]] = None,
+        recall_format: Optional[str] = None,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         today = _resolve_as_of_date(as_of_date)
         raw_mode = str(include_raw or "auto").strip().lower()
         if raw_mode not in ("auto", "always", "never"):
             raw_mode = "auto"
+        eff_format = str(recall_format or get_default_recall_format()).strip().lower()
+        if eff_format not in ("pointer", "excerpt"):
+            eff_format = "excerpt"
+        ex_slugs = {str(s).strip().lower() for s in (exclude_slugs or []) if str(s).strip()}
+        ex_raw_refs = [str(r).strip() for r in (exclude_raw_refs or []) if str(r).strip()]
+        ex_sid = str(exclude_session_id or "").strip() or None
 
         if not force:
             skip, reason = should_skip_recall(query)
@@ -2151,6 +2441,10 @@ class MemoryIndex:
                         "filter_superseded": filter_superseded,
                         "include_jit_hints": include_jit_hints,
                         "include_raw": raw_mode,
+                        "recall_format": eff_format,
+                        "exclude_session_id": bool(ex_sid),
+                        "excluded_slugs_count": len(ex_slugs),
+                        "excluded_raw_refs_count": len(ex_raw_refs),
                         "embed_profile": self._active_embed_profile().to_dict(),
                     },
                 }
@@ -2276,7 +2570,7 @@ class MemoryIndex:
             ranked = [
                 (slug, score)
                 for slug, score in sorted(combined.items(), key=lambda x: x[1], reverse=True)
-                if score >= min_score
+                if score >= min_score and slug not in ex_slugs
             ][:top_k]
 
             items = []
@@ -2335,22 +2629,32 @@ class MemoryIndex:
             l3_trigger_reason = "disabled"
             if raw_mode != "never" and is_l3_raw_enabled() and self.raw_chunks:
                 max_fb = get_l3_auto_fallback_max_items()
+                l3_pending_thresh = (
+                    max(min_score, get_l3_pending_min_score())
+                    if eff_format == "pointer"
+                    else min(min_score, get_l3_pending_min_score())
+                )
                 if raw_mode == "always":
                     raw_items, shared_qvec = self._search_raw_locked(
                         query,
                         top_k=max(1, min(4, top_k)),
-                        min_score=min(min_score, get_l3_pending_min_score()),
+                        min_score=l3_pending_thresh,
                         qvec=shared_qvec,
+                        exclude_session_id=ex_sid,
+                        exclude_raw_refs=ex_raw_refs,
                     )
                     l3_trigger_reason = "explicit_always"
                 else:
                     # 1. Recent unconsolidated pending turns (zero daytime amnesia window)
+                    # In pointer mode, strictly respect requested min_score (never bypass)
                     pending_hits, shared_qvec = self._search_raw_locked(
                         query,
                         top_k=max(1, min(2, max_fb or 2)),
                         min_score=max(min_score, get_l3_pending_min_score()),
                         tier="raw_pending",
                         qvec=shared_qvec,
+                        exclude_session_id=ex_sid,
+                        exclude_raw_refs=ex_raw_refs,
                     )
                     raw_items.extend(pending_hits)
 
@@ -2370,6 +2674,8 @@ class MemoryIndex:
                                 min_score=max(min_score, get_l3_archive_min_score()),
                                 tier="raw_archive",
                                 qvec=shared_qvec,
+                                exclude_session_id=ex_sid,
+                                exclude_raw_refs=ex_raw_refs,
                             )
                             seen_uids = {x["turn_uid"] for x in raw_items}
                             for ah in arch_hits:
@@ -2399,13 +2705,28 @@ class MemoryIndex:
                 "filter_superseded": filter_superseded,
                 "include_jit_hints": include_jit_hints,
                 "include_raw": raw_mode,
+                "recall_format": eff_format,
+                "exclude_session_id": bool(ex_sid),
+                "excluded_slugs_count": len(ex_slugs),
+                "excluded_raw_refs_count": len(ex_raw_refs),
                 "l3_trigger_reason": l3_trigger_reason,
                 "l3_raw_hits": len(raw_items),
                 "embed_profile": profile.to_dict(),
             }
 
         formatted = ""
-        if items or raw_items:
+        if eff_format == "pointer":
+            formatted, items, raw_items = self._format_pointer_hint(
+                items,
+                raw_items,
+                include_jit_hints=include_jit_hints,
+                max_items=min(2, max(1, int(top_k))),
+                max_chars=320,
+            )
+            diagnostics["l3_raw_hits"] = len(raw_items)
+            diagnostics["surfaced_slugs"] = [it["slug"] for it in items]
+            diagnostics["surfaced_raw_refs"] = [rit["turn_uid"] for rit in raw_items]
+        elif items or raw_items:
             has_epistemic_caution = include_jit_hints and any(
                 it["is_stale"] or it["trust"] == "external_untrusted" for it in items
             )

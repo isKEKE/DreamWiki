@@ -82,17 +82,25 @@ def test_mid_turn_compaction_injects_l0_once_and_dedupes_second_call(
 
     def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
         calls.append((method, path))
-        if path == "/l0-index":
-            return {"content": "# L0 Map\n- [[local-memory-hub]]"}
+        if path.startswith("/l0-index"):
+            return {"content": "# L0 Map\n- [[local-memory-hub]]", "recent_pulse": "[Recent 72h Pulse]\n- pulse item"}
         if path == "/recall":
-            return {"formatted_hint": "[Soft Hint] should not trigger"}
+            return {"formatted_hint": "[MemPtr] [[sdd-methodology]] (0.81) -> memory_read('sdd-methodology')"}
         return None
 
     monkeypatch.setattr(mod, "_http_json", fake_http)
 
-    # Pre-populate recall_bucket as if invocationNum=0 already recalled this user input
+    # Pre-populate recall_bucket & seen_coords as if invocationNum=0 already recalled this user input
     digest = mod.hashlib.sha1(b"Refactor hook").hexdigest()[:16]
-    mod._save_state({"recall": {"agy:conv-2": digest}, "ingest": {}, "l0_ckpt": {}})
+    mod._save_state(
+        {
+            "recall": {"agy:conv-2": digest},
+            "ingest": {},
+            "l0_ckpt": {},
+            "l0_init": {"agy:conv-2": 1},
+            "seen_coords": {"agy:conv-2": {"slugs": ["sdd-methodology"], "raw_refs": []}},
+        }
+    )
 
     payload = {
         "conversationId": "conv-2",
@@ -101,10 +109,11 @@ def test_mid_turn_compaction_injects_l0_once_and_dedupes_second_call(
     }
 
     first = mod._do_recall("agy", "PreInvocation", payload)
-    assert calls == [("GET", "/l0-index")]
-    assert len(first["injectSteps"]) == 1
+    assert calls == [("GET", "/l0-index?include_recent=true"), ("POST", "/recall")]
+    assert len(first["injectSteps"]) == 2
     injected = first["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert "<personal_memory_l0_index>" in injected
+    assert "<personal_memory_recent_pulse>" in injected
     assert "# L0 Map" in injected
 
     calls.clear()
@@ -131,7 +140,7 @@ def test_turn_start_compaction_with_new_user_input_merges_l0_and_hint(
 
     def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
         calls.append((method, path))
-        if path == "/l0-index":
+        if path.startswith("/l0-index"):
             return {"content": "# L0 Index Body"}
         if path == "/recall":
             return {"formatted_hint": "[Personal Memory Recall · Soft Hints]\n- [[sdd-methodology]]"}
@@ -149,7 +158,7 @@ def test_turn_start_compaction_with_new_user_input_merges_l0_and_hint(
         },
     )
 
-    assert calls == [("GET", "/l0-index"), ("POST", "/recall")]
+    assert calls == [("GET", "/l0-index?include_recent=true"), ("POST", "/recall")]
     steps = out["injectSteps"]
     assert len(steps) == 2
     assert "<personal_memory_l0_index>" in steps[0]["systemMessage"]["systemMessage"]
@@ -177,7 +186,7 @@ def test_prose_mention_in_user_input_after_checkpoint_does_not_suppress_l0(
 
     def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
         calls.append((method, path))
-        if path == "/l0-index":
+        if path.startswith("/l0-index"):
             return {"content": "# Restored L0"}
         if path == "/recall":
             return {}
@@ -195,7 +204,7 @@ def test_prose_mention_in_user_input_after_checkpoint_does_not_suppress_l0(
         },
     )
 
-    assert calls == [("GET", "/l0-index")]
+    assert calls == [("GET", "/l0-index?include_recent=true")]
     assert len(out["injectSteps"]) == 1
     assert "<personal_memory_l0_index>" in out["injectSteps"][0]["systemMessage"]["systemMessage"]
 
@@ -258,7 +267,7 @@ def test_second_checkpoint_at_higher_step_triggers_l0_recovery_again(
 
     def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
         calls.append((method, path))
-        if path == "/l0-index":
+        if path.startswith("/l0-index"):
             return {"content": "# L0 Fresh"}
         return {}
 
@@ -272,7 +281,7 @@ def test_second_checkpoint_at_higher_step_triggers_l0_recovery_again(
 
     first = mod._do_recall("agy", "PreInvocation", payload)
     assert len(first["injectSteps"]) == 1
-    assert calls == [("GET", "/l0-index")]
+    assert calls == [("GET", "/l0-index?include_recent=true")]
 
     # Simulate L0 injection recorded after first checkpoint, followed by a second compaction
     _write_transcript(
@@ -291,7 +300,7 @@ def test_second_checkpoint_at_higher_step_triggers_l0_recovery_again(
 
     calls.clear()
     second = mod._do_recall("agy", "PreInvocation", payload)
-    assert calls == [("GET", "/l0-index")]
+    assert calls == [("GET", "/l0-index?include_recent=true")]
     assert len(second["injectSteps"]) == 1
     assert "# L0 Fresh" in second["injectSteps"][0]["systemMessage"]["systemMessage"]
 
@@ -319,7 +328,7 @@ def test_transient_l0_failure_does_not_advance_state_and_retries(
 
     def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
         calls.append((method, path))
-        if path == "/l0-index":
+        if path.startswith("/l0-index"):
             return responses.pop(0)
         return {}
 
@@ -344,7 +353,11 @@ def test_transient_l0_failure_does_not_advance_state_and_retries(
     assert len(third["injectSteps"]) == 1
     assert "# Recovered L0" in third["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert mod._load_state()["l0_ckpt"]["agy:conv-7"] == 305
-    assert calls == [("GET", "/l0-index"), ("GET", "/l0-index"), ("GET", "/l0-index")]
+    assert calls == [
+        ("GET", "/l0-index?include_recent=true"),
+        ("GET", "/l0-index?include_recent=true"),
+        ("GET", "/l0-index?include_recent=true"),
+    ]
 
 
 def test_codex_user_prompt_submit_unchanged_and_skips_l0_recovery(

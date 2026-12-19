@@ -1,18 +1,48 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+type RecallFormat = "pointer" | "excerpt";
 
 interface ClientConfig {
   urls: string[];
   minScore: number;
   token: string;
+  recallFormat: RecallFormat;
+  includeRecent: boolean;
+  device: string;
+}
+
+interface L0Package {
+  content: string;
+  recentPulse: string;
+}
+
+function parseBool(val: unknown, fallback: boolean): boolean {
+  if (typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const s = val.trim().toLowerCase();
+    if (["1", "true", "yes", "on"].includes(s)) return true;
+    if (["0", "false", "no", "off"].includes(s)) return false;
+  }
+  return fallback;
+}
+
+function detectDevice(): string {
+  const envDev = (process.env.MEMORY_HUB_DEVICE || "").trim();
+  if (envDev) return envDev.slice(0, 48);
+  const host = hostname().trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return (host || "unknown").slice(0, 48);
 }
 
 function loadConfig(): ClientConfig {
   let urls: string[] = [];
-  let minScore = 0.52;
+  let minScore = 0.62;
   let token = "";
+  let recallFormat: RecallFormat = "pointer";
+  let includeRecent = true;
+  let device = "";
 
   const cfgPath = join(homedir(), ".memory-hub.json");
   if (existsSync(cfgPath)) {
@@ -21,6 +51,9 @@ function loadConfig(): ClientConfig {
         urls?: unknown;
         min_score?: unknown;
         token?: unknown;
+        recall_format?: unknown;
+        include_recent?: unknown;
+        device?: unknown;
       };
       if (Array.isArray(parsed.urls)) {
         urls = parsed.urls
@@ -32,6 +65,18 @@ function loadConfig(): ClientConfig {
       }
       if (typeof parsed.token === "string" && parsed.token.trim()) {
         token = parsed.token.trim();
+      }
+      if (typeof parsed.recall_format === "string") {
+        const rf = parsed.recall_format.trim().toLowerCase();
+        if (rf === "pointer" || rf === "excerpt") {
+          recallFormat = rf;
+        }
+      }
+      if (parsed.include_recent !== undefined) {
+        includeRecent = parseBool(parsed.include_recent, true);
+      }
+      if (typeof parsed.device === "string" && parsed.device.trim()) {
+        device = parsed.device.trim().slice(0, 48);
       }
     } catch {
       // Fall through to env/defaults
@@ -50,10 +95,25 @@ function loadConfig(): ClientConfig {
   if (process.env.MEMORY_API_TOKEN && process.env.MEMORY_API_TOKEN.trim()) {
     token = process.env.MEMORY_API_TOKEN.trim();
   }
+  if (process.env.MEMORY_HUB_RECALL_FORMAT) {
+    const rf = process.env.MEMORY_HUB_RECALL_FORMAT.trim().toLowerCase();
+    if (rf === "pointer" || rf === "excerpt") {
+      recallFormat = rf;
+    }
+  }
+  if (process.env.MEMORY_HUB_INCLUDE_RECENT !== undefined) {
+    includeRecent = parseBool(process.env.MEMORY_HUB_INCLUDE_RECENT, includeRecent);
+  }
+  if (process.env.MEMORY_HUB_DEVICE && process.env.MEMORY_HUB_DEVICE.trim()) {
+    device = process.env.MEMORY_HUB_DEVICE.trim().slice(0, 48);
+  }
   if (urls.length === 0) {
     urls = ["http://127.0.0.1:8788"];
   }
-  return { urls, minScore, token };
+  if (!device) {
+    device = detectDevice();
+  }
+  return { urls, minScore, token, recallFormat, includeRecent, device };
 }
 
 const CLIENT_CFG = loadConfig();
@@ -109,27 +169,35 @@ function extractText(content: unknown): string {
 }
 
 export default function (pi: ExtensionAPI) {
-  let cachedL0 = "";
+  let cachedL0: L0Package = { content: "", recentPulse: "" };
   let cachedL0At = 0;
   let lastPrompt = "";
   let lastAssistant = "";
+  const seenSlugs = new Set<string>();
+  const seenRawRefs = new Set<string>();
 
-  async function getL0Index(): Promise<string> {
+  async function getL0Index(): Promise<L0Package> {
     const now = Date.now();
-    if (cachedL0 && now - cachedL0At < 5 * 60 * 1000) {
+    if (cachedL0.content && now - cachedL0At < 5 * 60 * 1000) {
       return cachedL0;
     }
-    const res = await hubFetch<{ content?: string }>("GET", "/l0-index", undefined, 600);
+    const path = CLIENT_CFG.includeRecent ? "/l0-index?include_recent=true" : "/l0-index";
+    const res = await hubFetch<{ content?: string; recent_pulse?: string }>("GET", path, undefined, 600);
     if (res?.content?.trim()) {
-      cachedL0 = res.content.trim();
+      cachedL0 = {
+        content: res.content.trim(),
+        recentPulse: CLIENT_CFG.includeRecent ? (res.recent_pulse || "").trim() : "",
+      };
       cachedL0At = now;
     }
     return cachedL0;
   }
 
   pi.on("session_start", async (_event, ctx) => {
-    const l0 = await getL0Index();
-    if (l0 && ctx.hasUI) {
+    seenSlugs.clear();
+    seenRawRefs.clear();
+    const pkg = await getL0Index();
+    if (pkg.content && ctx.hasUI) {
       ctx.ui.setStatus("memory-hub", "Memory: ready");
     }
   });
@@ -141,33 +209,57 @@ export default function (pi: ExtensionAPI) {
     lastPrompt = prompt;
     lastAssistant = "";
 
-    const [l0, recall] = await Promise.all([
+    const sessionId = ctx.sessionManager.getSessionFile() || "";
+    const [pkg, recall] = await Promise.all([
       getL0Index(),
-      hubFetch<{ skipped?: boolean; formatted_hint?: string; items?: unknown[] }>(
+      hubFetch<{
+        skipped?: boolean;
+        formatted_hint?: string;
+        items?: Array<{ slug?: string }>;
+        raw_items?: Array<{ turn_uid?: string; chunk_id?: string }>;
+      }>(
         "POST",
         "/recall",
         {
           query: prompt,
-          top_k: 3,
+          top_k: CLIENT_CFG.recallFormat === "pointer" ? 2 : 3,
           min_score: CLIENT_CFG.minScore,
           harness: "pi",
           workspace: ctx.cwd,
+          device: CLIENT_CFG.device,
+          session_id: sessionId,
+          exclude_session_id: sessionId || undefined,
+          exclude_slugs: Array.from(seenSlugs).slice(-40),
+          exclude_raw_refs: Array.from(seenRawRefs).slice(-40),
+          recall_format: CLIENT_CFG.recallFormat,
         },
         800,
       ),
     ]);
 
+    for (const it of recall?.items || []) {
+      if (it?.slug) seenSlugs.add(it.slug);
+    }
+    for (const rit of recall?.raw_items || []) {
+      const ref = rit?.turn_uid || rit?.chunk_id;
+      if (ref) seenRawRefs.add(ref);
+    }
+
     const blocks: string[] = [];
-    if (l0) {
-      blocks.push(`<personal_memory_l0_index>\n${l0}\n</personal_memory_l0_index>`);
+    if (pkg.content) {
+      blocks.push(`<personal_memory_l0_index>\n${pkg.content}\n</personal_memory_l0_index>`);
+      if (pkg.recentPulse) {
+        blocks.push(`<personal_memory_recent_pulse>\n${pkg.recentPulse}\n</personal_memory_recent_pulse>`);
+      }
     }
     const hint = recall?.formatted_hint?.trim() || "";
     if (hint) {
       blocks.push(hint);
       if (ctx.hasUI) {
-        ctx.ui.setStatus("memory-hub", `Memory: +${recall?.items?.length || 1} recalled`);
+        const count = (recall?.items?.length || 0) + (recall?.raw_items?.length || 0);
+        ctx.ui.setStatus("memory-hub", `Memory: +${count || 1} recalled`);
       }
-    } else if (l0 && ctx.hasUI) {
+    } else if (pkg.content && ctx.hasUI) {
       ctx.ui.setStatus("memory-hub", "Memory: L0");
     }
 
@@ -206,9 +298,10 @@ export default function (pi: ExtensionAPI) {
         harness: "pi",
         session_id: ctx.sessionManager.getSessionFile() || "",
         workspace: ctx.cwd,
+        device: CLIENT_CFG.device,
         user_input: promptToSend,
         assistant_output: assistantToSend,
-        metadata: { model: ctx.model?.id || "" },
+        metadata: { model: ctx.model?.id || "", device: CLIENT_CFG.device },
       },
       500,
     );

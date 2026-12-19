@@ -76,7 +76,20 @@ DreamWiki v3.0 solves both problems by shifting epistemic freshness into the **d
 
 ---
 
-## 5. Non-Negotiable Design Rules
+## 5. Coordinate-First Strong-Model Recall & Compaction Resilience (v4.1)
+
+A 4-day real-world production trace (140 agent sessions, 339 human turns) revealed an architectural mismatch when pairing classic RAG-style pre-prompt injection with modern frontier coding models:
+
+- **Per-Turn Blind Excerpt Push Backfires on Strong Models**: Pushing ~3 KB of card excerpts and L3 raw snippets on 90%+ of turns injects noise, causes same-session L3 self-echo (~44.5% of L3 hits), burns prompt cache efficiency, and accelerates hitting host context compaction limits.
+- **Strong Models Prefer Coordinates Over Force-Fed Prose**: Frontier models excel at scanning a compact, prefix-cacheable map (`L0 index` + a deterministic zero-LLM `72h recent pulse`) and deciding *when* to pull full cards or raw transcripts via MCP (`memory_read` / `memory_search_raw`).
+- **Two Modes for Two Model Tiers**:
+  - **`pointer` (Client Default in v4.1)**: Clients request high-threshold (`min_score=0.62`), session-deduplicated, self-echo-free (`exclude_session_id`) sparse pointers—at most 2 lines (`<= 320` chars total) with compact JIT staleness/T1 tags. Routine turns stay completely silent; high-confidence cross-session hits act as a 1-line nudge to call MCP.
+  - **`excerpt` (Server Backward-Compatible Default / Weak-Model Escape Hatch)**: Servers keep `excerpt` as the default `/recall` contract (preserving existing integrations and `eval/` baselines). Users running smaller or lower-reasoning models that hesitate to issue extra MCP tool calls can flip `recall_format` to `"excerpt"` in `~/.memory-hub.json` or `MEMORY_HUB_RECALL_FORMAT=excerpt`.
+- **Compaction-Epoch Awareness**: Long coding sessions trigger lossy host context compactions (`CHECKPOINT` in AGY) that wipe previously injected L0 maps and recalled pointers. Client hooks treat each `CHECKPOINT` as a new **compaction epoch**: atomically restoring `L0 + 72h pulse`, clearing per-session coordinate dedup caches to eliminate "ghost deduplication", and keeping explicit MCP `memory_search_raw` unfiltered by session so the model can always recover earlier in-session details after compaction.
+
+---
+
+## 6. Non-Negotiable Design Rules
 
 1. **Git Markdown is the Sole Source of Truth**: Databases, embeddings, and queues are ephemeral; your Markdown repository (serialized strictly via `yaml.safe_dump` under a global Git `RLock`) is forever.
 2. **Zero Blocking on the Hot Path**: Client hooks enforce strict short timeouts (500–800 ms) and degrade silently to `{}` if the server is unreachable. Your coding flow must never stall because of memory infrastructure.

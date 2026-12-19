@@ -629,13 +629,14 @@ def test_p02_sovereign_recall_and_mcp(v40_env):
     assert payload["count"] == 1
     assert "CloudSynth99" in payload["items"][0]["content"]
 
-    # 6. GET /health reports v4.0.0 + embedding & L3 telemetry, and UI root renders v4.0
+    # 6. GET /health reports current VERSION + embedding & L3 telemetry, and UI root renders major.minor
     health = client.get("/health").json()
-    assert health["version"] == "4.0.0"
+    assert health["version"] == v40_env["server"].VERSION
     assert health["embed_provider"] == "fixed_map"
     assert health["l3_raw_enabled"] is True
     assert health["l3_raw_chunks"] >= 2
-    assert "v4.0" in client.get("/").text
+    major_minor = ".".join(v40_env["server"].VERSION.split(".")[:2])
+    assert f"v{major_minor}" in client.get("/").text
 
 
 def test_p02_wikilink_and_pi_auth(v40_env):

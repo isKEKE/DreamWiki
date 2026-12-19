@@ -27,14 +27,14 @@ flowchart TB
         GW["HTTPS Reverse Proxy + Private DNS / Tailscale<br/>Private LAN/Tailnet Zero-Friction or Optional Bearer Auth"]
     end
 
-    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v4.0)"]
+    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v4.1)"]
         direction TB
-        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (Constellation UI) · /health · /l0-index · /recall · /raw/search · /ingest<br/>/cards · /graph · /quarantine/* · /audit/stale · /connectors/* · /mcp"]
-        RET["Dual-Tier Sovereign Recall Engine (indexer.py + embeddings.py)<br/>L1 Section Recall + L3 Pending/Raw Cold-Tier + float16 SQLite Vectors<br/>7-Predicate numpy PPR + Anti-Drift Calibration + Smooth volatile Decay"]
+        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (Constellation UI) · /health · /l0-index?include_recent=true · /recall · /raw/search · /ingest<br/>/cards · /graph · /quarantine/* · /audit/stale · /connectors/* · /mcp"]
+        RET["Coordinate-First Dual-Tier Engine (indexer.py + embeddings.py)<br/>L0 + 72h Pulse · Sparse Pointer / Excerpt Recall · exclude_session_id · float16 SQLite Vectors<br/>7-Predicate numpy PPR + Anti-Drift Calibration + Smooth volatile Decay"]
         QUAR["Quarantine & Tiered Gate (quarantine.py)<br/>/data/index/quarantine/ · Injection Detector<br/>4-Gate index.md Auto-Pass Evaluator"]
         CONN["Connectors (connectors.py)<br/>Gitea Incremental Sync · SSRF-Guarded Quick-Clip (2MB Cap)"]
-        INBOX["Redacted Inbox Queue<br/>inbox/pending/*.json -> inbox/archive/"]
-        DREAM["Dream Worker + Scheduler (dream_worker.py)<br/>Tiered Models · Conflict Retrieval · Write-Time [[wikilink]] Pruning"]
+        INBOX["Redacted Inbox Queue<br/>inbox/pending/*.json -> archive/ | failed_batches/"]
+        DREAM["Dream Worker + Scheduler (dream_worker.py)<br/>JSON Repair+Retry · Poison Quarantine · Backlog-Aware Rounds · [[wikilink]] Pruning"]
         REPO["Local Git Clone<br/>index.md · wiki/ · episodes/ · raw/ · SCHEMA.md"]
 
         HTTP <--> RET
@@ -108,15 +108,30 @@ sequenceDiagram
     S-->>A: 202 Accepted
 ```
 
+### Dual-Channel Read Architecture (v4.1): Coordinate-First & Compaction-Epoch Recovery
+
+In `v4.1`, online recall separates **prefix orientation** from **per-turn associative nudging**:
+
+1. **Lazy Prefix Orientation (`L0 + 72h Recent Pulse`)**:
+   - `GET /l0-index?include_recent=true` deterministically aggregates recent `episodes` and unconsolidated `raw_pending` session topics (zero LLM calls, `<= 10` lines / `<= 850` chars) alongside `index.md`.
+   - For **AGY**, `SessionStart` returns `{}` so subagents and Swarm workers (which have no human `lastUserInput`) incur **0 KB** of L0 overhead. Both first-turn lazy L0 injection and post-`CHECKPOINT` compaction recovery are unified inside `PreInvocation`.
+2. **Sparse Coordinate Pointers & Zero Self-Echo**:
+   - Client hooks default to `recall_format="pointer"` and `min_score=0.62`, passing `exclude_session_id` (eliminating same-session L3 self-echo in automatic recall) plus `exclude_slugs` / `exclude_raw_refs` (preventing repeated hints within the same epoch).
+   - Server `/recall` keeps `excerpt` as its backward-compatible default (overridable per request or via `MEMORY_RECALL_FORMAT`), while `pointer` emits at most 2 compact coordinate lines (`<= 320` chars total) with inline JIT staleness/T1 badges pointing to `memory_read` or `memory_search_raw`.
+   - Explicit `POST /raw/search` and MCP `memory_search_raw` intentionally **do not** exclude the current session by default, acting as a lossless detail-recovery lifeline after context compaction.
+3. **Compaction-Epoch Recovery & Unbounded `Stop` Tail Scan**:
+   - When `mem_hook.py` detects a new AGY `CHECKPOINT` via bounded tail scanning (including mid-turn `invocationNum > 0`), it atomically restores `L0 + 72h pulse` and resets that session's `seen_coords` and turn `recall` buckets—preventing "ghost deduplication" where wiped coordinates would stay suppressed.
+   - `Stop` extraction reverse-scans beyond the legacy 60-line limit (skipping `CHECKPOINT` and `SYSTEM_MESSAGE` entries) so 90–250+ step coding turns still capture the real `USER_INPUT` and final assistant reply cleanly.
+
 ### Cross-Harness Event Mapping
 
 All harnesses converge onto the same server contract through minimal formatting shims:
 
 | Unified Action | Antigravity (AGY) | Pi Agents | Codex CLI |
 | :--- | :--- | :--- | :--- |
-| **Inject L0 Worldview** | `SessionStart` (`injectSteps[].systemMessage`) | `session_start` cache + `before_agent_start` (`systemPrompt`) | `SessionStart` (`hookSpecificOutput.additionalContext`) |
-| **Pre-Prompt Soft Recall** | `PreInvocation` (`lastUserInput`, hashed per-turn dedup) | `before_agent_start` (`event.prompt`) | `UserPromptSubmit` (`prompt`) |
-| **Async Capture to Inbox** | `Stop` (`transcriptPath` tail extraction) | `agent_end` + `agent_settled` | `Stop` (`transcript_path` / `last_assistant_message`) |
+| **Inject L0 + 72h Pulse** | Lazy in `PreInvocation` (`SessionStart` returns `{}` to block subagent leakage; auto-recovers on `CHECKPOINT`) | `session_start` cache + `before_agent_start` (`systemPrompt`) | `SessionStart` (`hookSpecificOutput.additionalContext`) |
+| **Pre-Prompt Sparse Pointer** | `PreInvocation` (`lastUserInput`, `pointer`, `min_score=0.62`, epoch-scoped dedup) | `before_agent_start` (`event.prompt`, `pointer`, session dedup) | `UserPromptSubmit` (`prompt`, `pointer`, session dedup) |
+| **Async Capture to Inbox** | `Stop` (unbounded bounded-tail scan skipping `CHECKPOINT`/`SYSTEM_MESSAGE`) | `agent_end` + `agent_settled` | `Stop` (`transcript_path` / `last_assistant_message`) |
 | **On-Demand Tools** | Streamable HTTP MCP (`~/.gemini/config/mcp_config.json`) | Streamable HTTP MCP (`~/.pi/agent/mcp.json`) | Streamable HTTP MCP (`~/.codex/config.toml`) |
 
 ---
@@ -247,9 +262,10 @@ relations:
 
 ### REST Endpoints
 - `GET /` — Self-contained zero-CDN **60fps Dark Optical-Glass Knowledge Constellation UI** (`UI_LOCALE=en|zh-CN`, live PPR photon-pulse visualizer, `V2` observation-age rings & `freshness_factor` gauges, `T1` hollow rings, conditional Quarantine review modal, and slide-over Markdown/2-hop inspector).
-- `GET /health` — JSON health check (`version: "3.1.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `index_auto_pass_max_ratio`, `auth_enabled`, `embed_status`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
-- `GET /l0-index` — Cached `index.md` text (auto-reloads on file mtime change).
-- `POST /recall` — Hybrid + PPR + smooth `volatile` decay recall with Quiet Gate, `freshness_factor`, and JIT `formatted_hint`.
+- `GET /health` — JSON health check (`version: "4.1.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `index_auto_pass_max_ratio`, `default_recall_format`, `recent_pulse_hours`, `auth_enabled`, `embed_status`, `l3_raw_*`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
+- `GET /l0-index` — Cached `index.md` text; optional `?include_recent=true&recent_hours=72` appends deterministic zero-LLM `recent_pulse` summary.
+- `POST /recall` — Hybrid + PPR + smooth `volatile` decay recall with Quiet Gate, `exclude_session_id`, `exclude_slugs`, `exclude_raw_refs`, `recall_format` (`pointer` | `excerpt`, server default `excerpt`), `freshness_factor`, and JIT `formatted_hint`.
+- `POST /raw/search` — Explicit full-power L3 cold-tier raw transcript search (supports `date_from`, `date_to`, `workspace`, `tier`; never excludes current session by default).
 - `POST /ingest` — Redacted, 30s-deduplicated enqueue into `inbox/pending/` (`202 Accepted`).
 - `GET /graph` — Full node/edge constellation graph snapshot including `trust`, `volatility`, `age_days`, `is_stale`, `freshness_factor`, and typed predicates.
 - `GET /cards/{slug}` & `POST /cards` — Direct read or safe-YAML upsert of a wiki card (returns `409 Conflict` on cross-category slug collision; refreshes only changed card embeddings).
@@ -262,14 +278,15 @@ relations:
 - `GET /dream/status`, `POST /dream/test-llm`, `POST /dream/trigger?dry_run=true|false`.
 
 ### Native Streamable HTTP MCP Endpoint (`POST /mcp`)
-Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **10 tools**:
+Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **11 tools**:
 1. `memory_index` — Read L0 `index.md`.
 2. `memory_search` — Hybrid semantic + keyword + weighted directed `numpy` PPR search (`force=true`, bypasses Quiet Gate, includes JIT epistemic hints).
-3. `memory_read` — Read full card Markdown, `trust`/`volatility`/`freshness_factor` state, typed relations, and backlinks.
-4. `memory_graph` — Inspect a card's typed relations & 2-hop PPR neighborhood, or fetch full graph stats.
-5. `memory_write` — Create/update a card (safe YAML, optional `relations` & epistemic metadata), append `log.md`, incrementally refresh embeddings, and commit/push to Git.
-6. `memory_dream` — Check status, test LLM connectivity, run a `dry_run` preview, trigger consolidation, or run `gitea_sync`.
-7. `memory_clip` — Clip an SSRF-guarded URL or raw note into Quarantine (never auto-merged into `wiki/`).
-8. `memory_quarantine` — List, approve, or reject pending Quarantine items.
-9. `memory_verify_card` — Refresh `verified_at` to today and upgrade `trust: user_verified` without altering card body or `relations:`.
-10. `memory_audit_stale` — List aged `volatile` cards exceeding `VOLATILE_STALE_DAYS` with live `freshness_factor`.
+3. `memory_search_raw` — Explicit L3 cold-tier raw transcript search by query, date range, workspace, or tier (retains current session for post-compaction detail recovery).
+4. `memory_read` — Read full card Markdown, `trust`/`volatility`/`freshness_factor` state, typed relations, and backlinks (accepts either `target` or `slug` alias).
+5. `memory_graph` — Inspect a card's typed relations & 2-hop PPR neighborhood, or fetch full graph stats.
+6. `memory_write` — Create/update a card (safe YAML, optional `relations` & epistemic metadata), append `log.md`, incrementally refresh embeddings, and commit/push to Git.
+7. `memory_dream` — Check status, test LLM connectivity, run a `dry_run` preview, trigger consolidation, or run `gitea_sync`.
+8. `memory_clip` — Clip an SSRF-guarded URL or raw note into Quarantine (never auto-merged into `wiki/`).
+9. `memory_quarantine` — List, approve, or reject pending Quarantine items.
+10. `memory_verify_card` — Refresh `verified_at` to today and upgrade `trust: user_verified` without altering card body or `relations:`.
+11. `memory_audit_stale` — List aged `volatile` cards exceeding `VOLATILE_STALE_DAYS` with live `freshness_factor`.

@@ -50,7 +50,7 @@ The agent recites a generic textbook definition, unaware of your ongoing prototy
 </td>
 <td>
 <sub>You ask: <code>"Explain always-on agents"</code></sub><br /><br />
-Before inference starts, DreamWiki quietly injects your L0 worldview + highest-matching L1 card section (falling back to today's L3 turns if not yet dreamed), anchoring the reply to your own work.
+Your session prefix carries your compact L0 worldview + 72h recent pulse, while pre-prompt recall nudges with 1–2 sparse coordinate pointers (zero self-echo) so strong models pull exact L1 sections or L3 turns on demand via MCP.
 </td>
 </tr>
 </table>
@@ -113,9 +113,9 @@ Runs out of the box in a single CPU container (`fastembed`), or routes across or
 </td>
 <td width="50%" valign="top">
 
-**Push Hooks + 11 Streamable MCP Tools**  
-Implicit lifecycle hooks inject soft hints without blocking your session (500–800ms silent fallback), while `/mcp` gives any agent deep card reads, L3 transcript search, graph traversal, and clipped capture.  
-→ [Workstation Onboarding](docs/04-new-machine-quickstart.md)
+**Coordinate-First Hooks + 11 Streamable MCP Tools (v4.1)**  
+Thin hooks default to `pointer` mode (`<= 2` lines, `min_score=0.62`, zero same-session L3 self-echo, lazy AGY L0 blocking subagent waste, and `CHECKPOINT` compaction-epoch recovery) with a 1-line `excerpt` switch for weaker models; `/mcp` provides deep reads (`target`/`slug`), L3 transcript search, graph traversal, and clipped capture.  
+→ [Workstation Onboarding](docs/04-new-machine-quickstart.md) · [Tuning & Audit](docs/05-operations-and-tuning.md)
 
 </td>
 </tr>
@@ -199,9 +199,9 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 
 | Harness | L0 Worldview Injection | Pre-Prompt Soft Recall | Async Turn Capture | Active MCP Tools |
 | :--- | :--- | :--- | :--- | :--- |
-| **Antigravity (AGY)** | `SessionStart` | `PreInvocation` (deduped) | `Stop` | `mcp_config.json` (`/mcp`) |
-| **Pi Agents** | `session_start` | `before_agent_start` | `agent_end` / `agent_settled` | `mcp.json` (`/mcp`) |
-| **Codex CLI** | `SessionStart` | `UserPromptSubmit` | `Stop` | `config.toml` (`/mcp`) |
+| **Antigravity (AGY)** | Lazy `PreInvocation` (`L0 + 72h pulse`, zero subagent waste, `CHECKPOINT` auto-recovery) | `PreInvocation` (`pointer`, epoch dedup, zero self-echo) | `Stop` (unbounded tail scan) | `mcp_config.json` (`/mcp`) |
+| **Pi Agents** | `session_start` (`L0 + 72h pulse`) | `before_agent_start` (`pointer`, session dedup) | `agent_end` / `agent_settled` | `mcp.json` (`/mcp`) |
+| **Codex CLI** | `SessionStart` (`L0 + 72h pulse`) | `UserPromptSubmit` (`pointer`, session dedup) | `Stop` | `config.toml` (`/mcp`) |
 | **Any MCP Client** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` |
 
 <details>
@@ -214,7 +214,7 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 | `memory_index` | Read the compact L0 worldview index (`index.md`). |
 | `memory_search` | Run hybrid semantic + FTS5 + 7-predicate `numpy` PPR multi-hop recall. |
 | `memory_search_raw` | Explicitly drill down into L3 cold-tier raw conversation transcripts by query, date, or workspace. |
-| `memory_read` | Read full Markdown body, epistemic metadata, and outbound/inbound relations of a card. |
+| `memory_read` | Read full Markdown body, epistemic metadata, and outbound/inbound relations of a card (accepts `target` or `slug`). |
 | `memory_graph` | Inspect a card's typed relations & 2-hop PPR neighborhood, or fetch full graph stats. |
 | `memory_write` | Create/update a card with safe YAML & typed relations, refresh embeddings, and push to Git. |
 | `memory_dream` | Check Dream Worker status, test LLM connectivity, preview (`dry_run`), consolidate, or sync Git repos. |

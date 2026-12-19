@@ -1,5 +1,6 @@
 import datetime
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -134,6 +135,71 @@ def _safe_slug(raw: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip().lower()).strip("-")
 
 
+def _repair_json_text(text: str) -> str:
+    """Lightweight structural JSON repair for common LLM artifacts (fences, raw control chars in strings, trailing commas)."""
+    raw = (text or "").strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", raw)
+        raw = re.sub(r"\s*```$", "", raw).strip()
+
+    first_brace = raw.find("{")
+    last_brace = raw.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        raw = raw[first_brace : last_brace + 1]
+
+    out: List[str] = []
+    in_str = False
+    escaped = False
+    n = len(raw)
+    i = 0
+    while i < n:
+        ch = raw[i]
+        if in_str:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                out.append(ch)
+                escaped = True
+            elif ch == '"':
+                out.append(ch)
+                in_str = False
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ord(ch) < 0x20:
+                pass
+            else:
+                out.append(ch)
+            i += 1
+            continue
+
+        # Outside string literals
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            # Look ahead past whitespace for a closing } or ] (trailing comma)
+            j = i + 1
+            while j < n and raw[j] in " \t\r\n":
+                j += 1
+            if j < n and raw[j] in "}]":
+                i += 1
+                continue
+        if ord(ch) < 0x20 and ch not in "\r\n\t":
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
 def _extract_json_obj(text: str) -> Dict[str, Any]:
     raw = (text or "").strip()
     if raw.startswith("```"):
@@ -147,13 +213,27 @@ def _extract_json_obj(text: str) -> Dict[str, Any]:
         except Exception:
             pass
     m = JSON_BLOCK_RE.search(raw)
+    last_err: Optional[Exception] = None
     if m:
         try:
             parsed = json.loads(m.group(0), strict=False)
             if isinstance(parsed, dict):
                 return parsed
         except Exception as e:
-            raise ValueError(f"JSON decode failed ({e}); head={raw[:160]!r} tail={raw[-160:]!r}")
+            last_err = e
+
+    # Fallback: lightweight deterministic structural repair before failing
+    repaired = _repair_json_text(raw)
+    if repaired and repaired != raw:
+        try:
+            parsed = json.loads(repaired, strict=False)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception as e:
+            last_err = e
+
+    if last_err is not None:
+        raise ValueError(f"JSON decode failed ({last_err}); head={raw[:160]!r} tail={raw[-160:]!r}")
     raise ValueError(f"LLM response did not contain a valid JSON object; len={len(raw)} head={raw[:160]!r}")
 
 
@@ -207,8 +287,10 @@ class DreamWorker:
         self.inbox_dir = inbox_dir
         self.pending_dir = inbox_dir / "pending"
         self.archive_dir = inbox_dir / "archive"
+        self.failed_dir = inbox_dir / "failed_batches"
         self.pending_dir.mkdir(parents=True, exist_ok=True)
         self.archive_dir.mkdir(parents=True, exist_ok=True)
+        self.failed_dir.mkdir(parents=True, exist_ok=True)
         self.state_file = index_dir / "dream_state.json"
         self.index = index
         self.git_sync_fn = git_sync_fn
@@ -223,13 +305,16 @@ class DreamWorker:
     def _cfg(self) -> Dict[str, Any]:
         legacy_hour = os.environ.get("DREAM_SCHEDULE_HOUR", "0")
         base_model = os.environ.get("DREAM_MODEL", "deepseek-flash").strip()
+        base_effort = os.environ.get("DREAM_REASONING_EFFORT", "").strip()
         cfg: Dict[str, Any] = {
             "enabled": _parse_bool_env("DREAM_ENABLED", True),
             "api_base": os.environ.get("DREAM_API_BASE", "https://api.deepseek.com/v1").rstrip("/"),
             "model": base_model,
             "triage_model": os.environ.get("DREAM_TRIAGE_MODEL", "").strip() or base_model,
             "consolidate_model": os.environ.get("DREAM_CONSOLIDATE_MODEL", "").strip() or base_model,
-            "reasoning_effort": os.environ.get("DREAM_REASONING_EFFORT", "").strip(),
+            "reasoning_effort": base_effort,
+            "triage_reasoning_effort": os.environ.get("DREAM_TRIAGE_REASONING_EFFORT", "").strip() or base_effort,
+            "consolidate_reasoning_effort": os.environ.get("DREAM_CONSOLIDATE_REASONING_EFFORT", "").strip() or base_effort,
             "api_proxy": os.environ.get("DREAM_API_PROXY", "").strip(),
             "api_key": os.environ.get("DREAM_API_KEY", "").strip(),
             "weekday_hours": _parse_hours(os.environ.get("DREAM_WEEKDAY_HOURS", legacy_hour), [0]),
@@ -241,6 +326,10 @@ class DreamWorker:
             "auto_min_items": int(os.environ.get("DREAM_AUTO_MIN_ITEMS", "20")),
             "cooldown_minutes": int(os.environ.get("DREAM_COOLDOWN_MINUTES", "180")),
             "max_batch_items": int(os.environ.get("DREAM_MAX_BATCH_ITEMS", "30")),
+            "weekday_max_rounds": max(1, _parse_int_env("DREAM_WEEKDAY_MAX_ROUNDS", 3)),
+            "backlog_threshold": max(1, _parse_int_env("DREAM_BACKLOG_THRESHOLD", 40)),
+            "backlog_max_rounds": max(1, _parse_int_env("DREAM_BACKLOG_MAX_ROUNDS", 8)),
+            "poison_max_failures": max(1, _parse_int_env("DREAM_POISON_MAX_FAILURES", 2)),
             "batch_char_budget": _parse_int_env("DREAM_BATCH_CHAR_BUDGET", 26000),
             "output_language": os.environ.get("DREAM_OUTPUT_LANGUAGE", "English").strip(),
             "owner_name": os.environ.get("MEMORY_OWNER_NAME", "user").strip(),
@@ -264,6 +353,11 @@ class DreamWorker:
                     cfg["triage_model"] = str(cfg["model"]).strip()
                 if "consolidate_model" not in self.cfg_overrides or self.cfg_overrides["consolidate_model"] is None:
                     cfg["consolidate_model"] = str(cfg["model"]).strip()
+            if "reasoning_effort" in self.cfg_overrides and self.cfg_overrides["reasoning_effort"] is not None:
+                if "triage_reasoning_effort" not in self.cfg_overrides or self.cfg_overrides["triage_reasoning_effort"] is None:
+                    cfg["triage_reasoning_effort"] = str(cfg["reasoning_effort"]).strip()
+                if "consolidate_reasoning_effort" not in self.cfg_overrides or self.cfg_overrides["consolidate_reasoning_effort"] is None:
+                    cfg["consolidate_reasoning_effort"] = str(cfg["reasoning_effort"]).strip()
         if not bool(cfg.get("enable_quarantine", True)):
             cfg["quarantine_core_index"] = False
         try:
@@ -301,6 +395,7 @@ class DreamWorker:
         in_peak = _is_in_peak_window(now, cfg["peak_windows"])
         pending = sorted(self.pending_dir.glob("*.json"))
         archived = list(self.archive_dir.glob("*.json"))
+        failed_batches = [p for p in self.failed_dir.glob("*.json") if not p.name.endswith(".error.json")]
         return {
             "config": {
                 "enabled": cfg["enabled"],
@@ -309,10 +404,16 @@ class DreamWorker:
                 "triage_model": cfg["triage_model"],
                 "consolidate_model": cfg["consolidate_model"],
                 "reasoning_effort": cfg["reasoning_effort"] or None,
+                "triage_reasoning_effort": cfg["triage_reasoning_effort"] or None,
+                "consolidate_reasoning_effort": cfg["consolidate_reasoning_effort"] or None,
                 "api_proxy_configured": bool(cfg["api_proxy"]),
                 "api_key_configured": bool(cfg["api_key"]),
                 "weekday_hours": cfg["weekday_hours"],
                 "weekday_allow_auto_batch": cfg["weekday_allow_auto_batch"],
+                "weekday_max_rounds": cfg["weekday_max_rounds"],
+                "backlog_threshold": cfg["backlog_threshold"],
+                "backlog_max_rounds": cfg["backlog_max_rounds"],
+                "poison_max_failures": cfg["poison_max_failures"],
                 "peak_windows": cfg["peak_windows"],
                 "weekend_interval_minutes": cfg["weekend_interval_minutes"],
                 "weekend_auto_min_items": cfg["weekend_auto_min_items"],
@@ -330,6 +431,7 @@ class DreamWorker:
             },
             "pending_items": len(pending),
             "archived_items": len(archived),
+            "failed_batches_items": len(failed_batches),
             "pending_quarantine": self.quarantine.pending_count(),
             "running": self._lock.locked(),
             "state": self.load_state(),
@@ -380,27 +482,40 @@ class DreamWorker:
 
         llm_caller = self.cfg_overrides.get("llm_caller") if self.cfg_overrides else None
         if callable(llm_caller):
-            t0 = time.perf_counter()
-            call_res = llm_caller(stage, use_model, system_prompt, user_prompt, max_tokens, use_effort)
-            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-            if isinstance(call_res, dict) and "parsed" in call_res:
-                parsed = call_res["parsed"]
-                raw_response = str(call_res.get("raw_response") or "")
-                usage = call_res.get("usage") if isinstance(call_res.get("usage"), dict) else {}
-                raw_latency = call_res.get("latency_ms")
-                latency_ms = float(raw_latency) if raw_latency is not None else elapsed_ms
-                if not isinstance(parsed, dict):
-                    if raw_response:
-                        parsed = _extract_json_obj(raw_response)
-                    else:
-                        raise ValueError("Injectable llm_caller returned non-dict 'parsed' without raw_response")
-            elif isinstance(call_res, dict):
-                parsed = call_res
-                raw_response = json.dumps(call_res, ensure_ascii=False)
-                usage = {}
-                latency_ms = elapsed_ms
-            else:
+            def _invoke_callable(cur_stage: str, cur_user_prompt: str) -> Tuple[Dict[str, Any], str, Dict[str, Any], float]:
+                t0 = time.perf_counter()
+                call_res = llm_caller(cur_stage, use_model, system_prompt, cur_user_prompt, max_tokens, use_effort)
+                elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+                if isinstance(call_res, dict) and "parsed" in call_res:
+                    parsed_obj = call_res["parsed"]
+                    raw_resp = str(call_res.get("raw_response") or "")
+                    u_info = call_res.get("usage") if isinstance(call_res.get("usage"), dict) else {}
+                    raw_lat = call_res.get("latency_ms")
+                    lat_ms = float(raw_lat) if raw_lat is not None else elapsed_ms
+                    if not isinstance(parsed_obj, dict):
+                        if raw_resp:
+                            parsed_obj = _extract_json_obj(raw_resp)
+                        else:
+                            raise ValueError("Injectable llm_caller returned non-dict 'parsed' without raw_response")
+                    return parsed_obj, raw_resp, u_info, lat_ms
+                if isinstance(call_res, dict):
+                    return call_res, json.dumps(call_res, ensure_ascii=False), {}, elapsed_ms
+                if isinstance(call_res, str):
+                    parsed_obj = _extract_json_obj(call_res)
+                    return parsed_obj, call_res, {}, elapsed_ms
                 raise ValueError(f"Injectable llm_caller returned unsupported type: {type(call_res).__name__}")
+
+            try:
+                parsed, raw_response, usage, latency_ms = _invoke_callable(stage, user_prompt)
+            except ValueError as first_err:
+                retry_prompt = (
+                    f"{user_prompt}\n\n"
+                    f"[JSON SYNTAX CORRECTION REQUIRED]\n"
+                    f"Your previous output failed JSON parsing with error: {first_err}\n"
+                    "Return ONLY a single strictly valid JSON object matching the schema. "
+                    "Ensure all quotes and newlines inside string values are properly escaped and there are no trailing commas."
+                )
+                parsed, raw_response, usage, latency_ms = _invoke_callable(f"{stage}_json_retry", retry_prompt)
 
             self._emit_llm_observation(
                 stage=stage,
@@ -423,46 +538,48 @@ class DreamWorker:
             "Authorization": f"Bearer {cfg['api_key']}",
             "Content-Type": "application/json",
         }
-        payload: Dict[str, Any] = {
-            "model": use_model,
-            "temperature": 0.2,
-            "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
-        if use_effort:
-            payload["reasoning_effort"] = use_effort
-
         client_kwargs: Dict[str, Any] = {"timeout": 180.0}
         if cfg["api_proxy"]:
             client_kwargs["proxy"] = cfg["api_proxy"]
 
-        t0 = time.perf_counter()
-        with httpx.Client(**client_kwargs) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            if resp.status_code == 400 and ("response_format" in resp.text or "reasoning_effort" in resp.text):
-                if "response_format" in resp.text:
-                    payload.pop("response_format", None)
-                if "reasoning_effort" in resp.text:
-                    payload.pop("reasoning_effort", None)
+        def _http_call(cur_user_prompt: str, temperature: float) -> Tuple[str, str, Dict[str, Any], float]:
+            payload: Dict[str, Any] = {
+                "model": use_model,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": cur_user_prompt},
+                ],
+            }
+            if use_effort:
+                payload["reasoning_effort"] = use_effort
+            t0 = time.perf_counter()
+            with httpx.Client(**client_kwargs) as client:
                 resp = client.post(url, headers=headers, json=payload)
-            if resp.status_code >= 400:
-                raise RuntimeError(f"LLM API HTTP {resp.status_code} (model={use_model}): {resp.text[:400]}")
-            data = resp.json()
-        latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+                if resp.status_code == 400 and ("response_format" in resp.text or "reasoning_effort" in resp.text):
+                    if "response_format" in resp.text:
+                        payload.pop("response_format", None)
+                    if "reasoning_effort" in resp.text:
+                        payload.pop("reasoning_effort", None)
+                    resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"LLM API HTTP {resp.status_code} (model={use_model}): {resp.text[:400]}")
+                data = resp.json()
+            lat = round((time.perf_counter() - t0) * 1000, 1)
+            choices = data.get("choices") or []
+            if not choices:
+                raise RuntimeError(f"LLM API returned no choices: {str(data)[:300]}")
+            fin = str(choices[0].get("finish_reason") or "")
+            msg_content = (choices[0].get("message") or {}).get("content") or ""
+            u_info = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+            return msg_content, fin, u_info, lat
 
-        choices = data.get("choices") or []
-        if not choices:
-            raise RuntimeError(f"LLM API returned no choices: {str(data)[:300]}")
-        finish_reason = choices[0].get("finish_reason")
-        content = (choices[0].get("message") or {}).get("content") or ""
-        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        content, finish_reason, usage, latency_ms = _http_call(user_prompt, temperature=0.2)
         try:
             parsed = _extract_json_obj(content)
-        except Exception as e:
+        except ValueError as first_err:
             self._emit_llm_observation(
                 stage=stage,
                 model=use_model,
@@ -474,7 +591,31 @@ class DreamWorker:
                 usage=usage,
                 latency_ms=latency_ms,
             )
-            raise ValueError(f"{e} (finish_reason={finish_reason})")
+            retry_prompt = (
+                f"{user_prompt}\n\n"
+                f"[JSON SYNTAX CORRECTION REQUIRED]\n"
+                f"Your previous response could not be parsed as valid JSON ({first_err}; finish_reason={finish_reason}).\n"
+                f"Previous invalid excerpt: {content[:1200]}\n"
+                "Regenerate ONLY one strictly valid JSON object matching the requested schema. "
+                "Escape all internal double quotes and newlines inside strings, and omit trailing commas."
+            )
+            content2, finish_reason2, usage2, latency_ms2 = _http_call(retry_prompt, temperature=0.0)
+            try:
+                parsed = _extract_json_obj(content2)
+                content, finish_reason, usage, latency_ms = content2, finish_reason2, usage2, latency_ms2
+            except Exception as second_err:
+                self._emit_llm_observation(
+                    stage=f"{stage}_json_retry",
+                    model=use_model,
+                    reasoning_effort=use_effort,
+                    system_prompt=system_prompt,
+                    user_prompt=retry_prompt,
+                    raw_response=content2,
+                    parsed_json=None,
+                    usage=usage2,
+                    latency_ms=latency_ms2,
+                )
+                raise ValueError(f"{second_err} (after_json_retry=true, finish_reason={finish_reason2})")
 
         self._emit_llm_observation(
             stage=stage,
@@ -501,17 +642,18 @@ class DreamWorker:
                 "hint": "Set DREAM_API_KEY in .env and restart memory-hub container.",
             }
         t0 = time.perf_counter()
-        models_to_test = [cfg["triage_model"]]
+        models_to_test: List[Tuple[str, str]] = [(cfg["triage_model"], cfg["triage_reasoning_effort"])]
         if cfg["consolidate_model"] != cfg["triage_model"]:
-            models_to_test.append(cfg["consolidate_model"])
+            models_to_test.append((cfg["consolidate_model"], cfg["consolidate_reasoning_effort"]))
         results: Dict[str, Any] = {}
         try:
-            for m in models_to_test:
+            for m, effort in models_to_test:
                 results[m] = self._call_llm_json(
                     "Return valid JSON only.",
                     'Reply with JSON: {"ok": true, "greeting": "dream-ready"}',
                     max_tokens=512,
                     model=m,
+                    reasoning_effort=effort,
                     stage="connection_test",
                 )
             return {
@@ -520,6 +662,8 @@ class DreamWorker:
                 "triage_model": cfg["triage_model"],
                 "consolidate_model": cfg["consolidate_model"],
                 "reasoning_effort": cfg["reasoning_effort"] or None,
+                "triage_reasoning_effort": cfg["triage_reasoning_effort"] or None,
+                "consolidate_reasoning_effort": cfg["consolidate_reasoning_effort"] or None,
                 "api_base": cfg["api_base"],
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
                 "response": results,
@@ -706,6 +850,7 @@ class DreamWorker:
         resolved_date = _resolve_as_of_date(as_of_date)
         today = resolved_date.isoformat() if resolved_date else _today_str()
         has_llm_caller = callable(self.cfg_overrides.get("llm_caller")) if self.cfg_overrides else False
+        files: List[Path] = []
         try:
             files, items, transcript_text = self._collect_pending_batch(
                 batch_limit,
@@ -1246,6 +1391,7 @@ class DreamWorker:
                 git_info = self.git_sync_fn(f"dream: {summary[:72]}")
 
             self._record_run("ok", summary, len(files), updated_files, git_info.get("commit", ""), run_date=today)
+            self._clear_batch_failure(files)
 
             gate_decisions: Dict[str, Any] = {
                 "conflict_retrieval_enabled": conflict_retrieval_enabled,
@@ -1277,9 +1423,53 @@ class DreamWorker:
             }
         except Exception as e:
             state = self.load_state()
-            state["last_status"] = "error"
-            state["last_error"] = str(e)
             state["last_run_at"] = _now_local().isoformat(timespec="seconds")
+            state["last_error"] = str(e)
+
+            # Isolate repeatedly failing content/JSON poison batches so one bad batch cannot deadlock the whole queue
+            if not dry_run and files and isinstance(e, ValueError):
+                batch_sig = self._batch_signature(files)
+                failures = state.get("batch_failures")
+                if not isinstance(failures, dict):
+                    failures = {}
+                fail_count = int(failures.get(batch_sig, 0)) + 1
+                failures[batch_sig] = fail_count
+                if len(failures) > 20:
+                    for old_k in list(failures.keys())[:-20]:
+                        failures.pop(old_k, None)
+                state["batch_failures"] = failures
+
+                if fail_count >= int(cfg.get("poison_max_failures", 2)):
+                    moved_names = self._quarantine_poison_files(files, str(e), today, batch_sig)
+                    failures.pop(batch_sig, None)
+                    state["batch_failures"] = failures
+                    state["last_status"] = "poison_quarantined"
+                    state["last_quarantined_batch"] = {
+                        "batch_sig": batch_sig,
+                        "files": moved_names,
+                        "error": str(e)[:400],
+                        "at": state["last_run_at"],
+                    }
+                    self._save_state(state)
+                    return {
+                        "status": "poison_quarantined",
+                        "as_of_date": today,
+                        "quarantined_files": moved_names,
+                        "failure_count": fail_count,
+                        "error": str(e),
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                    }
+                state["last_status"] = "error"
+                self._save_state(state)
+                return {
+                    "status": "error",
+                    "as_of_date": today,
+                    "failure_count": fail_count,
+                    "error": str(e),
+                    "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                }
+
+            state["last_status"] = "error"
             self._save_state(state)
             return {
                 "status": "error",
@@ -1289,6 +1479,58 @@ class DreamWorker:
             }
         finally:
             self._lock.release()
+
+    @staticmethod
+    def _batch_signature(files: List[Path]) -> str:
+        joined = "|".join(sorted(f.name for f in files))
+        return hashlib.sha1(joined.encode("utf-8")).hexdigest()[:16]
+
+    def _clear_batch_failure(self, files: List[Path]) -> None:
+        if not files:
+            return
+        state = self.load_state()
+        failures = state.get("batch_failures")
+        if isinstance(failures, dict):
+            sig = self._batch_signature(files)
+            if sig in failures:
+                failures.pop(sig, None)
+                state["batch_failures"] = failures
+                self._save_state(state)
+
+    def _quarantine_poison_files(
+        self,
+        files: List[Path],
+        error_msg: str,
+        today: str,
+        batch_sig: str,
+    ) -> List[str]:
+        self.failed_dir.mkdir(parents=True, exist_ok=True)
+        moved: List[str] = []
+        for f in files:
+            try:
+                if f.exists():
+                    shutil.move(str(f), str(self.failed_dir / f.name))
+                    moved.append(f.name)
+            except Exception:
+                pass
+        meta_path = self.failed_dir / f"{today}-{batch_sig}.error.json"
+        try:
+            meta_path.write_text(
+                json.dumps(
+                    {
+                        "batch_sig": batch_sig,
+                        "quarantined_at": _now_local().isoformat(timespec="seconds"),
+                        "error": error_msg,
+                        "files": moved,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+        return moved
 
     def _archive_batch(
         self,
@@ -1377,6 +1619,18 @@ class DreamWorker:
             return True, "weekday_offpeak_batch"
         return False, "weekday_waiting_offpeak"
 
+    def compute_scheduler_rounds(self, reason: str, pending_count: int, cfg: Dict[str, Any]) -> int:
+        base_rounds = (
+            int(cfg.get("weekday_max_rounds", 3))
+            if reason in ("weekday_scheduled", "weekend_midnight_sweep")
+            else 1
+        )
+        threshold = int(cfg.get("backlog_threshold", 40))
+        backlog_cap = int(cfg.get("backlog_max_rounds", 8))
+        if pending_count >= threshold:
+            return max(base_rounds, backlog_cap)
+        return max(1, base_rounds)
+
     def start_scheduler(self) -> None:
         if self._scheduler_thread and self._scheduler_thread.is_alive():
             return
@@ -1391,10 +1645,10 @@ class DreamWorker:
                     should_run, reason = self.should_auto_run(now, pending_count, state, cfg)
                     if not should_run:
                         continue
-                    max_rounds = 3 if reason in ("weekday_scheduled", "weekend_midnight_sweep") else 1
+                    max_rounds = self.compute_scheduler_rounds(reason, pending_count, cfg)
                     for _ in range(max_rounds):
                         res = self.run_dream(dry_run=False)
-                        if res.get("status") not in ("ok", "skipped_noise"):
+                        if res.get("status") not in ("ok", "skipped_noise", "poison_quarantined"):
                             break
                         if len(list(self.pending_dir.glob("*.json"))) == 0:
                             break

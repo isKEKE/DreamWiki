@@ -24,6 +24,8 @@ from indexer import (
     PREDICATES,
     MemoryIndex,
     compute_epistemic_state,
+    get_default_recall_format,
+    get_recent_pulse_hours,
     get_ui_locale,
     get_volatile_decay_floor,
     get_volatile_half_life_days,
@@ -37,7 +39,7 @@ from indexer import (
 )
 from quarantine import QuarantineStore, get_index_auto_pass_max_ratio
 
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -198,6 +200,11 @@ class RecallRequest(BaseModel):
     harness: Optional[str] = None
     workspace: Optional[str] = None
     device: Optional[str] = ""
+    session_id: Optional[str] = None
+    exclude_session_id: Optional[str] = None
+    exclude_slugs: List[str] = Field(default_factory=list)
+    exclude_raw_refs: List[str] = Field(default_factory=list)
+    recall_format: Optional[str] = Field(default=None, pattern="^(pointer|excerpt)$")
 
 
 class RawSearchRequest(BaseModel):
@@ -563,6 +570,8 @@ def health():
         "l3_raw_pending": l3_st.get("raw_pending_chunks", 0),
         "l3_raw_archive": l3_st.get("raw_archive_chunks", 0),
         "l3_raw_vectors": l3_st.get("raw_vectors_ready", 0),
+        "default_recall_format": get_default_recall_format(),
+        "recent_pulse_hours": get_recent_pulse_hours(),
         "pending_inbox": ds["pending_items"],
         "pending_quarantine": quarantine.pending_count(),
         "dream": ds["config"],
@@ -571,15 +580,26 @@ def health():
 
 
 @app.get("/l0-index")
-def l0_index():
+def l0_index(include_recent: bool = False, recent_hours: Optional[int] = None):
     text = index.get_l0_index()
-    return {
+    resp: Dict[str, Any] = {
         "repo_head": git_head(),
         "owner": MEMORY_OWNER_NAME,
         "repo_web_url": MEMORY_REPO_WEB_URL,
         "chars": len(text),
         "content": text,
     }
+    if include_recent:
+        pulse = index.get_recent_pulse(hours=recent_hours)
+        resp["recent_pulse"] = pulse["formatted"]
+        resp["recent_pulse_meta"] = {
+            "hours": pulse["hours"],
+            "item_count": pulse["item_count"],
+            "episode_count": pulse["episode_count"],
+            "pending_session_count": pulse["pending_session_count"],
+            "chars": pulse["chars"],
+        }
+    return resp
 
 
 @app.get("/graph")
@@ -606,6 +626,10 @@ def recall(req: RecallRequest):
         scope_filter=req.scope,
         use_ppr=req.use_ppr,
         include_raw=req.include_raw,
+        exclude_session_id=req.exclude_session_id,
+        exclude_slugs=req.exclude_slugs,
+        exclude_raw_refs=req.exclude_raw_refs,
+        recall_format=req.recall_format,
     )
 
 
@@ -838,13 +862,13 @@ MCP_TOOLS = [
     },
     {
         "name": "memory_read",
-        "description": "Read the full Markdown content, epistemic metadata (trust/volatility/verified_at), typed outbound/inbound predicate relations, and backlinks of a specific personal memory card.",
+        "description": "Read the full Markdown content, epistemic metadata (trust/volatility/verified_at), typed outbound/inbound predicate relations, and backlinks of a specific personal memory card. Accepts either `target` or its alias `slug`.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string", "description": "Card slug (e.g. 'persona-agent') or relative path."},
+                "slug": {"type": "string", "description": "Alias of target: card slug (e.g. 'persona-agent')."},
             },
-            "required": ["target"],
         },
     },
     {
@@ -985,9 +1009,12 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         )
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     if name == "memory_read":
-        card = index.get_card(str(args.get("target", "")))
+        raw_target = str(args.get("target") or args.get("slug") or "").strip()
+        if not raw_target:
+            return _mcp_text_result("Card target or slug is required", is_error=True)
+        card = index.get_card(raw_target)
         if not card:
-            return _mcp_text_result(f"Card not found: {args.get('target')}", is_error=True)
+            return _mcp_text_result(f"Card not found: {raw_target}", is_error=True)
         out_rels = [f"{e['type']} -> [[{e['slug']}]]" for e in card.get("outbound", [])]
         in_rels = [f"[[{e['slug']}]] -{e['type']}->" for e in card.get("inbound", [])]
         out = (

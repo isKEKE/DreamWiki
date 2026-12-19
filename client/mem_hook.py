@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
 """Unified zero-dependency lifecycle hook adapter for Antigravity (AGY) and Codex CLI.
 
-Reads server URLs and min_score from:
-  1. Environment variables: MEMORY_HUB_URLS (comma-separated), MEMORY_HUB_MIN_SCORE
-  2. User config file: ~/.memory-hub.json  ({"urls": [...], "min_score": 0.52})
-  3. Fallback default: http://127.0.0.1:8788
-
-Bypasses OS HTTP proxies for private LAN / Tailscale URLs and degrades silently
-to `{}` on timeout so network hiccups never interrupt an agent session.
+DreamWiki v4.1 Coordinate-First + Compaction-Epoch-Aware thin client:
+- Reads server URLs, min_score (default 0.62), recall_format (default 'pointer'),
+  include_recent (default true), device, and optional Bearer token from:
+    1. Environment variables: MEMORY_HUB_URLS, MEMORY_HUB_MIN_SCORE,
+       MEMORY_HUB_RECALL_FORMAT, MEMORY_HUB_INCLUDE_RECENT, MEMORY_HUB_DEVICE,
+       MEMORY_API_TOKEN
+    2. User config file: ~/.memory-hub.json
+    3. Fallback default: http://127.0.0.1:8788
+- For AGY, SessionStart returns `{}` (eliminating 100% of subagent L0 leakage).
+  Initial L0 + 72h recent pulse injection AND post-CHECKPOINT compaction-epoch
+  recovery (resetting per-session dedup & turn recall bucket) are unified in
+  PreInvocation.
+- Bypasses OS HTTP proxies for private LAN / Tailscale URLs and degrades silently
+  to `{}` on timeout so network hiccups never interrupt an agent session.
 """
 
 import argparse
 import hashlib
 import json
 import os
+import re
+import socket
 import sys
 import tempfile
 import time
@@ -25,12 +34,48 @@ USER_CONFIG_FILE = Path.home() / ".memory-hub.json"
 STATE_FILE = Path(tempfile.gettempdir()) / "memory-hub-hook-state.json"
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 L0_TAG = "<personal_memory_l0_index>"
+PULSE_TAG = "<personal_memory_recent_pulse>"
+STATE_BUCKETS = ("recall", "ingest", "l0_ckpt", "l0_init", "seen_coords")
 
 
-def _load_client_config() -> Tuple[List[str], float, str]:
+def _parse_bool(val: Any, default: bool) -> bool:
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    raw = str(val).strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _detect_device() -> str:
+    """Detect a clean, privacy-safe local device identifier without hardcoded hostnames or IPs."""
+    env_dev = os.environ.get("MEMORY_HUB_DEVICE", "").strip()
+    if env_dev:
+        return env_dev[:48]
+    try:
+        host = socket.gethostname().strip()
+        if host:
+            cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", host).strip("-").lower()
+            if cleaned:
+                return cleaned[:48]
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _load_client_config() -> Tuple[List[str], float, str, str, bool, str]:
     urls: List[str] = []
-    min_score = 0.52
+    min_score = 0.62
     api_token = ""
+    recall_format = "pointer"
+    include_recent = True
+    device = ""
 
     if USER_CONFIG_FILE.exists():
         try:
@@ -42,6 +87,14 @@ def _load_client_config() -> Tuple[List[str], float, str]:
                     min_score = float(cfg["min_score"])
                 if cfg.get("token"):
                     api_token = str(cfg["token"]).strip()
+                if cfg.get("recall_format"):
+                    rf = str(cfg["recall_format"]).strip().lower()
+                    if rf in ("pointer", "excerpt"):
+                        recall_format = rf
+                if "include_recent" in cfg:
+                    include_recent = _parse_bool(cfg.get("include_recent"), True)
+                if cfg.get("device"):
+                    device = str(cfg["device"]).strip()[:48]
         except Exception:
             pass
 
@@ -55,13 +108,22 @@ def _load_client_config() -> Tuple[List[str], float, str]:
             pass
     if os.environ.get("MEMORY_API_TOKEN", "").strip():
         api_token = os.environ["MEMORY_API_TOKEN"].strip()
+    env_fmt = os.environ.get("MEMORY_HUB_RECALL_FORMAT", "").strip().lower()
+    if env_fmt in ("pointer", "excerpt"):
+        recall_format = env_fmt
+    if os.environ.get("MEMORY_HUB_INCLUDE_RECENT") is not None:
+        include_recent = _parse_bool(os.environ.get("MEMORY_HUB_INCLUDE_RECENT"), include_recent)
+    if os.environ.get("MEMORY_HUB_DEVICE", "").strip():
+        device = os.environ["MEMORY_HUB_DEVICE"].strip()[:48]
 
     if not urls:
         urls = ["http://127.0.0.1:8788"]
-    return urls, min_score, api_token
+    if not device:
+        device = _detect_device()
+    return urls, min_score, api_token, recall_format, include_recent, device
 
 
-BASE_URLS, MIN_SCORE, API_TOKEN = _load_client_config()
+BASE_URLS, MIN_SCORE, API_TOKEN, RECALL_FORMAT, INCLUDE_RECENT, DEVICE_NAME = _load_client_config()
 
 
 def _http_json(
@@ -93,18 +155,17 @@ def _load_state() -> Dict[str, Any]:
         if STATE_FILE.exists():
             data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                data.setdefault("recall", {})
-                data.setdefault("ingest", {})
-                data.setdefault("l0_ckpt", {})
+                for bucket in STATE_BUCKETS:
+                    data.setdefault(bucket, {})
                 return data
     except Exception:
         pass
-    return {"recall": {}, "ingest": {}, "l0_ckpt": {}}
+    return {bucket: {} for bucket in STATE_BUCKETS}
 
 
 def _save_state(state: Dict[str, Any]) -> None:
     try:
-        for bucket in ("recall", "ingest", "l0_ckpt"):
+        for bucket in STATE_BUCKETS:
             b = state.get(bucket)
             if isinstance(b, dict) and len(b) > 80:
                 keys = list(b.keys())[-80:]
@@ -112,6 +173,34 @@ def _save_state(state: Dict[str, Any]) -> None:
         STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
     except Exception:
         pass
+
+
+def _read_tail_lines(
+    path: Path,
+    max_bytes: int = 1024 * 1024,
+    max_lines: int = 600,
+) -> Tuple[List[bytes], bool]:
+    """Read up to the last `max_bytes` / `max_lines` from a JSONL transcript without full-file reads."""
+    try:
+        size = path.stat().st_size
+        if size <= 0:
+            return [], False
+        with path.open("rb") as f:
+            truncated = size > max_bytes
+            if truncated:
+                f.seek(size - max_bytes)
+            chunk = f.read()
+    except OSError:
+        return [], False
+
+    lines = chunk.splitlines()
+    if truncated and lines:
+        # First line may start mid-record after seek
+        lines = lines[1:]
+    if max_lines > 0 and len(lines) > max_lines:
+        lines = lines[-max_lines:]
+        truncated = True
+    return lines, truncated
 
 
 def _extract_text_from_value(val: Any) -> str:
@@ -130,34 +219,31 @@ def _extract_text_from_value(val: Any) -> str:
     return ""
 
 
-def _extract_last_exchange(transcript_path: str) -> Tuple[str, str]:
-    if not transcript_path:
-        return "", ""
-    p = Path(transcript_path)
-    if not p.exists():
-        return "", ""
-    try:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
-    except Exception:
-        return "", ""
-
+def _scan_exchange_from_lines(lines: List[bytes]) -> Tuple[str, str]:
     last_user = ""
     last_assistant = ""
-    for ln in reversed(lines):
+    for raw_ln in reversed(lines):
         if last_user and last_assistant:
             break
         try:
-            obj = json.loads(ln)
+            obj = json.loads(raw_ln.decode("utf-8", errors="replace"))
         except Exception:
             continue
         if not isinstance(obj, dict):
             continue
+
+        entry_type = str(obj.get("type") or "").strip().upper()
+        if entry_type in ("CHECKPOINT", "SYSTEM_MESSAGE"):
+            continue
+
         role = str(
             obj.get("role")
             or obj.get("type")
             or (obj.get("payload") or {}).get("role")
             or ""
         ).lower()
+        if "system" in role or "checkpoint" in role:
+            continue
 
         text = ""
         for k in ("text", "content", "message", "response"):
@@ -179,23 +265,58 @@ def _extract_last_exchange(transcript_path: str) -> Tuple[str, str]:
     return last_user, last_assistant
 
 
-def _format_l0_block(content: str) -> str:
-    return (
-        "<personal_memory_l0_index>\n"
-        f"{content}\n"
-        "</personal_memory_l0_index>\n"
+def _extract_last_exchange(transcript_path: str) -> Tuple[str, str]:
+    """Reverse-scan transcript tail beyond 60 lines so 90-250+ step turns never lose USER_INPUT."""
+    if not transcript_path:
+        return "", ""
+    p = Path(transcript_path)
+    if not p.is_file():
+        return "", ""
+
+    lines, truncated = _read_tail_lines(p, max_bytes=2 * 1024 * 1024, max_lines=1200)
+    last_user, last_assistant = _scan_exchange_from_lines(lines)
+    if (not last_user or not last_assistant) and truncated:
+        wider_lines, _ = _read_tail_lines(p, max_bytes=8 * 1024 * 1024, max_lines=4000)
+        w_user, w_asst = _scan_exchange_from_lines(wider_lines)
+        last_user = last_user or w_user
+        last_assistant = last_assistant or w_asst
+    return last_user, last_assistant
+
+
+def _format_l0_block(content: str, recent_pulse: str = "") -> str:
+    parts = [
+        "<personal_memory_l0_index>",
+        content.strip(),
+        "</personal_memory_l0_index>",
+    ]
+    if recent_pulse and recent_pulse.strip():
+        parts.append(PULSE_TAG)
+        parts.append(recent_pulse.strip())
+        parts.append("</personal_memory_recent_pulse>")
+    parts.append(
         "(Loaded from the user's self-hosted Personal Memory Hub. Use memory-hub MCP tools if deeper detail is needed.)"
     )
+    return "\n".join(parts)
+
+
+def _fetch_l0_package() -> str:
+    path = "/l0-index?include_recent=true" if INCLUDE_RECENT else "/l0-index"
+    res = _http_json("GET", path, timeout=0.6)
+    content = str((res or {}).get("content") or "").strip()
+    if not content:
+        return ""
+    recent_pulse = str((res or {}).get("recent_pulse") or "").strip() if INCLUDE_RECENT else ""
+    return _format_l0_block(content, recent_pulse)
 
 
 def _do_session_start(harness: str) -> Dict[str, Any]:
-    res = _http_json("GET", "/l0-index", timeout=0.6)
-    content = (res or {}).get("content", "").strip()
-    if not content:
-        return {}
-    block = _format_l0_block(content)
+    # AGY triggers SessionStart for every subagent/Swarm worker as well; defer AGY L0
+    # injection to PreInvocation (only when a real human lastUserInput exists).
     if harness == "agy":
-        return {"injectSteps": [{"systemMessage": {"systemMessage": block}}]}
+        return {}
+    block = _fetch_l0_package()
+    if not block:
+        return {}
     return {
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
@@ -204,11 +325,44 @@ def _do_session_start(harness: str) -> Dict[str, Any]:
     }
 
 
+def _transcript_has_l0(transcript_path: str) -> bool:
+    """Check whether the active transcript already contains an injected SYSTEM_MESSAGE L0 block."""
+    if not transcript_path:
+        return False
+    p = Path(transcript_path)
+    if not p.is_file():
+        return False
+
+    lines, _ = _read_tail_lines(p, max_bytes=1024 * 1024, max_lines=600)
+    l0_bytes = L0_TAG.encode("utf-8")
+    for ln in reversed(lines):
+        if b'"CHECKPOINT"' in ln:
+            try:
+                obj = json.loads(ln.decode("utf-8", errors="replace"))
+                if isinstance(obj, dict) and obj.get("type") == "CHECKPOINT":
+                    return False
+            except Exception:
+                pass
+        if b'"SYSTEM_MESSAGE"' not in ln or l0_bytes not in ln:
+            continue
+        try:
+            obj = json.loads(ln.decode("utf-8", errors="replace"))
+        except Exception:
+            continue
+        if (
+            isinstance(obj, dict)
+            and obj.get("type") == "SYSTEM_MESSAGE"
+            and L0_TAG in str(obj.get("content") or "")
+        ):
+            return True
+    return False
+
+
 def _find_unrecovered_checkpoint(transcript_path: str) -> Optional[int]:
     """Return latest CHECKPOINT step_index if L0 index is missing after it, else None.
 
-    Uses a fast raw-byte pre-check so normal sessions without compactions return
-    immediately in <1 ms with zero JSON parsing or HTTP calls.
+    Uses bounded tail-scanning so multi-MB transcripts avoid full-file read_bytes()
+    on every PreInvocation step.
     """
     if not transcript_path:
         return None
@@ -216,15 +370,10 @@ def _find_unrecovered_checkpoint(transcript_path: str) -> Optional[int]:
     if not p.is_file():
         return None
 
-    try:
-        raw = p.read_bytes()
-    except OSError:
+    lines, _ = _read_tail_lines(p, max_bytes=1024 * 1024, max_lines=600)
+    if not lines:
         return None
 
-    if b'"CHECKPOINT"' not in raw:
-        return None
-
-    lines = raw.splitlines()
     last_ckpt_idx: Optional[int] = None
     last_ckpt_step: Optional[int] = None
 
@@ -249,8 +398,9 @@ def _find_unrecovered_checkpoint(transcript_path: str) -> Optional[int]:
     if last_ckpt_idx is None or last_ckpt_step is None:
         return None
 
+    l0_bytes = L0_TAG.encode("utf-8")
     for ln in lines[last_ckpt_idx + 1 :]:
-        if b'"SYSTEM_MESSAGE"' not in ln:
+        if b'"SYSTEM_MESSAGE"' not in ln or l0_bytes not in ln:
             continue
         try:
             obj = json.loads(ln.decode("utf-8", errors="replace"))
@@ -266,38 +416,68 @@ def _find_unrecovered_checkpoint(transcript_path: str) -> Optional[int]:
     return last_ckpt_step
 
 
-def _maybe_recover_l0(
+def _maybe_inject_l0_agy(
     harness: str,
     event_name: str,
     data: Dict[str, Any],
     key: str,
     state: Dict[str, Any],
-) -> Tuple[str, bool]:
-    """Re-fetch L0 index once per AGY CHECKPOINT compaction step."""
+    user_input: str,
+) -> Tuple[str, bool, bool]:
+    """Unified AGY L0 + 72h pulse manager: lazy first-turn injection & CHECKPOINT epoch recovery.
+
+    Returns (l0_block, state_dirty, epoch_reset).
+    - When a new CHECKPOINT compaction epoch is detected (including mid-turn invocationNum > 0),
+      atomically restores L0 + 72h pulse AND resets seen_coords + recall_bucket for this session.
+    - When no CHECKPOINT is pending, lazily injects L0 + 72h pulse ONCE on the first human turn
+      (requiring non-empty user_input so subagents/Swarm workers receive zero L0 injection).
+    """
     if harness != "agy" or event_name != "PreInvocation":
-        return "", False
+        return "", False, False
 
     transcript_path = str(data.get("transcriptPath") or data.get("transcript_path") or "")
+
+    # 1. Compaction-epoch recovery takes precedence (works even if invocationNum > 0 or lastUserInput == "")
     ckpt_step = _find_unrecovered_checkpoint(transcript_path)
-    if ckpt_step is None:
-        return "", False
+    if ckpt_step is not None:
+        l0_bucket = state.setdefault("l0_ckpt", {})
+        prev_step = l0_bucket.get(key)
+        if (
+            isinstance(prev_step, int)
+            and not isinstance(prev_step, bool)
+            and prev_step >= ckpt_step
+        ):
+            return "", False, False
 
-    l0_bucket = state.setdefault("l0_ckpt", {})
-    prev_step = l0_bucket.get(key)
-    if (
-        isinstance(prev_step, int)
-        and not isinstance(prev_step, bool)
-        and prev_step >= ckpt_step
-    ):
-        return "", False
+        block = _fetch_l0_package()
+        if not block:
+            return "", False, False
 
-    res = _http_json("GET", "/l0-index", timeout=0.6)
-    content = str((res or {}).get("content") or "").strip()
-    if not content:
-        return "", False
+        l0_bucket[key] = ckpt_step
+        state.setdefault("l0_init", {})[key] = int(time.time())
+        # Reset dedup & current-turn recall bucket for the new compaction epoch
+        state.setdefault("seen_coords", {}).pop(key, None)
+        state.setdefault("recall", {}).pop(key, None)
+        return block, True, True
 
-    l0_bucket[key] = ckpt_step
-    return _format_l0_block(content), True
+    # 2. Lazy first-turn L0 + 72h pulse injection strictly gated on human user_input
+    if not user_input:
+        return "", False, False
+
+    l0_init = state.setdefault("l0_init", {})
+    if key in l0_init:
+        return "", False, False
+
+    if _transcript_has_l0(transcript_path):
+        l0_init[key] = int(time.time())
+        return "", True, False
+
+    block = _fetch_l0_package()
+    if not block:
+        return "", False, False
+
+    l0_init[key] = int(time.time())
+    return block, True, False
 
 
 def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -312,13 +492,6 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
     state_dirty = False
     inject_steps: List[Dict[str, Any]] = []
 
-    l0_block, l0_dirty = _maybe_recover_l0(harness, event_name, data, key, state)
-    if l0_block:
-        inject_steps.append({"systemMessage": {"systemMessage": l0_block}})
-    if l0_dirty:
-        state_dirty = True
-
-    hint = ""
     user_input = str(
         data.get("lastUserInput")
         or data.get("prompt")
@@ -326,6 +499,16 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
         or data.get("userPrompt")
         or ""
     ).strip()
+
+    l0_block, l0_dirty, _epoch_reset = _maybe_inject_l0_agy(
+        harness, event_name, data, key, state, user_input
+    )
+    if l0_block:
+        inject_steps.append({"systemMessage": {"systemMessage": l0_block}})
+    if l0_dirty:
+        state_dirty = True
+
+    hint = ""
     if user_input:
         digest = hashlib.sha1(user_input.encode("utf-8", errors="replace")).hexdigest()[:16]
         recall_bucket = state.setdefault("recall", {})
@@ -334,6 +517,13 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
             _save_state(state)
             state_dirty = False
 
+            seen_bucket = state.setdefault("seen_coords", {})
+            seen_entry = seen_bucket.get(key)
+            if not isinstance(seen_entry, dict):
+                seen_entry = {"slugs": [], "raw_refs": []}
+            exclude_slugs = [str(s) for s in (seen_entry.get("slugs") or []) if s][-40:]
+            exclude_raw_refs = [str(r) for r in (seen_entry.get("raw_refs") or []) if r][-40:]
+
             ws_list = data.get("workspacePaths") or []
             workspace = str(ws_list[0]) if ws_list else str(data.get("cwd") or "")
             res = _http_json(
@@ -341,14 +531,39 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
                 "/recall",
                 payload={
                     "query": user_input,
-                    "top_k": 3,
+                    "top_k": 2 if RECALL_FORMAT == "pointer" else 3,
                     "min_score": MIN_SCORE,
                     "harness": "antigravity" if harness == "agy" else harness,
                     "workspace": workspace,
+                    "device": DEVICE_NAME,
+                    "session_id": conv_id,
+                    "exclude_session_id": conv_id,
+                    "exclude_slugs": exclude_slugs,
+                    "exclude_raw_refs": exclude_raw_refs,
+                    "recall_format": RECALL_FORMAT,
                 },
                 timeout=0.8,
             )
             hint = str((res or {}).get("formatted_hint") or "").strip()
+
+            # Persist newly surfaced coordinates into the current epoch's dedup bucket
+            if isinstance(res, dict):
+                new_slugs = [
+                    str(it.get("slug")).strip()
+                    for it in (res.get("items") or [])
+                    if isinstance(it, dict) and str(it.get("slug") or "").strip()
+                ]
+                new_raw_refs = [
+                    str(rit.get("turn_uid") or rit.get("chunk_id") or "").strip()
+                    for rit in (res.get("raw_items") or [])
+                    if isinstance(rit, dict)
+                    and str(rit.get("turn_uid") or rit.get("chunk_id") or "").strip()
+                ]
+                if new_slugs or new_raw_refs:
+                    merged_slugs = list(dict.fromkeys(exclude_slugs + new_slugs))[-60:]
+                    merged_refs = list(dict.fromkeys(exclude_raw_refs + new_raw_refs))[-60:]
+                    seen_bucket[key] = {"slugs": merged_slugs, "raw_refs": merged_refs}
+                    state_dirty = True
 
     if state_dirty:
         _save_state(state)
@@ -414,10 +629,11 @@ def _do_stop(harness: str, data: Dict[str, Any]) -> Dict[str, Any]:
             "harness": "antigravity" if harness == "agy" else harness,
             "session_id": conv_id,
             "workspace": workspace,
+            "device": DEVICE_NAME,
             "transcript_path": transcript_path,
             "user_input": user_input,
             "assistant_output": assistant_output,
-            "metadata": {"model": data.get("modelName") or data.get("model") or ""},
+            "metadata": {"model": data.get("modelName") or data.get("model") or "", "device": DEVICE_NAME},
         },
         timeout=0.6,
     )

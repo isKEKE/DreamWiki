@@ -1,6 +1,6 @@
 # 05 · Operations, Tuning & Production Lessons
 
-This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v4.0, plus day-to-day operational playbooks.
+This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v4.1, plus day-to-day operational playbooks.
 
 ---
 
@@ -61,6 +61,21 @@ This document captures real engineering lessons learned while building, hardenin
   - Support ordered multi-endpoint `EMBED_ENDPOINTS` failover (300ms connect fast-fail + 30s cooldown) so a Windows GPU workstation (`client/embed-win/install_win_embed.ps1`) and a 24/7 NAS CPU sibling container (`qwen3-embed-nas`) share one identical `Qwen3-Embedding-0.6B-Q8_0.gguf` vector space (verified by `client/embed-win/verify_embed_parity.py` with `cosine > 0.999`).
   - Prune phantom `[[wikilink]]` and `relations` targets deterministically in Dream Stage 4 (preserving code blocks/spans) and send `Authorization: Bearer` tokens from `client/pi/memory-hub.ts`.
 
+### Lesson 12: Coordinate-First Sparse Pointers, Compaction-Epoch Recovery & Dream Backlog Self-Healing (v4.1)
+- **Symptom**: A 4-day production telemetry audit (140 AGY sessions / 339 human turns) uncovered five real-world friction points:
+  1. `PreInvocation` injected ~3 KB of excerpts on 90.6% of turns (with 44.5% of L3 hits echoing the *current* session), accelerating context compaction.
+  2. AGY fires `SessionStart` for every subagent/Swarm worker: 100 subagents consumed 587 KB of unused L0 index.
+  3. 8/8 real AGY `CHECKPOINT` compactions wiped L0 and prior recall hints, while session dedup would silently suppress wiped cards if not reset; additionally, `Stop` truncated transcripts to the last 60 lines, missing `USER_INPUT` on 91–254-step coding turns.
+  4. Windows bare drive paths (`n:` / `C:\`) leaked into L3 workspace tags, and MCP `memory_read` failed whenever models passed `slug` instead of `target`.
+  5. A single malformed Dream LLM JSON response aborted the midnight 3-round loop, allowing 161 pending items to pile up.
+- **Fix (v4.1)**:
+  - **Coordinate-First Default (`pointer` vs `excerpt`)**: Server `/recall` keeps `excerpt` as its backward-compatible default (`MEMORY_RECALL_FORMAT=excerpt`), while client hooks (`client/mem_hook.py`, `client/pi/memory-hub.ts`) default to `recall_format="pointer"` (`<= 2` lines / `<= 320` chars), `min_score=0.62`, `exclude_session_id`, and epoch-scoped coordinate dedup. For weaker models that rarely invoke MCP follow-up tools, switch back in `~/.memory-hub.json` (`"recall_format": "excerpt"`, `"min_score": 0.52`) or `MEMORY_HUB_RECALL_FORMAT=excerpt`.
+  - **AGY Lazy L0 + 72h Pulse & Compaction-Epoch Recovery**: AGY `SessionStart` returns `{}` (zero subagent waste). `PreInvocation` lazily injects `L0 + 72h recent pulse` (`GET /l0-index?include_recent=true`) on the first human turn and atomically re-injects + resets `seen_coords` / turn `recall` buckets whenever a new `CHECKPOINT` appears (bounded tail scan). Explicit `memory_search_raw` remains session-unfiltered for post-compaction detail recovery.
+  - **AGY Turn-Start Compaction 1-Step Boundary**: Because AGY does not expose a `PostCompact` hook, a `CHECKPOINT` occurring immediately after `PreInvocation(0)` restores on the next step `PreInvocation(1)`. For major phase transitions (e.g., after approving a long Plan), starting a fresh session remains the cleanest way to avoid compaction loss altogether.
+  - **Unbounded `Stop` Tail Scan & Clean Metadata**: `mem_hook.py` reverse-scans beyond 60 lines (skipping `CHECKPOINT`/`SYSTEM_MESSAGE`), `indexer.py` normalizes bare Windows drive paths to `global`, and MCP `memory_read` accepts both `target` and `slug`.
+  - **Dream JSON Repair/Retry, Poison Quarantine & Backlog Catch-Up**: `dream_worker.py` runs a lightweight JSON structural repairer + 1 corrective LLM retry on syntax errors, isolates persistently failing batches into `inbox/failed_batches/` after `DREAM_POISON_MAX_FAILURES` (default `2`) so one bad batch cannot deadlock the night queue, and expands nightly rounds from `DREAM_WEEKDAY_MAX_ROUNDS=3` to `DREAM_BACKLOG_MAX_ROUNDS=8` when `pending >= DREAM_BACKLOG_THRESHOLD` (default `40`).
+  - **Before/After Telemetry Audit**: Run `python client/audit_session_recall.py --since 2026-12-12T22:00 --out-json baseline.json` to measure per-turn KB, L3 self-echo rate, subagent L0 waste, compaction recovery rate, and active MCP usage without exporting private prose.
+
 ---
 
 ## 2. Day-to-Day Operations
@@ -79,8 +94,11 @@ Every dream cycle commits to your private `personal-memory` Git repo:
 ```bash
 # If MEMORY_API_TOKEN is configured, append: -H "Authorization: Bearer <TOKEN>"
 
-# Service health, version (4.0.0), card count, L3 raw chunks, active embedding endpoint, and self-healing params
+# Service health, version (4.1.0), card count, L3 raw chunks, active embedding endpoint, and v4.1 recall/pulse params
 curl -s https://memory.example.com/health
+
+# Fetch L0 cognitive map together with deterministic zero-LLM 72h recent pulse
+curl -s "https://memory.example.com/l0-index?include_recent=true"
 
 # Explicitly search L3 raw cold-tier transcripts (supports date_from, date_to, workspace, tier)
 curl -s -X POST https://memory.example.com/raw/search \
