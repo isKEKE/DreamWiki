@@ -12,7 +12,6 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-38bdf8?style=flat-square&labelColor=0f172a)](server/Dockerfile)
 [![MCP: 11 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(11%20Tools)-10b981?style=flat-square&labelColor=0f172a)](#supported-harnesses--mcp)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20CPU--Only-818cf8?style=flat-square&labelColor=0f172a)](#architecture)
-[![Community: LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-f59e0b?style=flat-square&labelColor=0f172a)](https://linux.do)
 [![Ko-fi: Fuel the Eval Wind Tunnel](https://img.shields.io/badge/Ko--fi-Fuel%20the%20Eval%20Wind%20Tunnel-f43f5e?style=flat-square&labelColor=0f172a&logo=ko-fi&logoColor=white)](https://ko-fi.com/keke9527)
 
 <br />
@@ -267,12 +266,6 @@ If DreamWiki saved you time, sparked an idea, or you just want to watch frontier
 - **Current Community Goal ($50):** Unlock our next open benchmark — a **10M+ token high-noise coding-agent stress corpus + LongMemEval-M (~1.5M tok/case)** — to hunt down real consolidation drift and retrieval edge cases, with every 4-layer reverse-audited report published openly under [`eval/baselines/`](eval/baselines/).
 
 👉 **[Sponsor API Tokens on Ko-fi](https://ko-fi.com/keke9527)** *(100% goes to API credits & caffeine; zero corporate overhead.)*
-
----
-
-## Community
-
-Built and discussed with fellow builders on **[LINUX DO](https://linux.do)** — *Where possible begins.*
 
 ---
 
