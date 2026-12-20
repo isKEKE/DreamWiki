@@ -23,12 +23,85 @@ from typing import Any, Dict, List, Optional
 
 L0_TAG = "<personal_memory_l0_index>"
 PULSE_TAG = "<personal_memory_recent_pulse>"
+BROWSER_CKPT_MARKER = "# Browser Session Checkpoint"
 EXCERPT_MARKER = "[Personal Memory Recall"
 POINTER_MARKER = "[MemPtr]"
 L3_MARKER_RE = re.compile(r"\[L3\s*[·\-]|L3-pending|L3-raw")
 MCP_MEM_TOOL_RE = re.compile(
     r"\b(memory_index|memory_search_raw|memory_search|memory_read|memory_graph|memory_write|memory_dream|memory_clip|memory_quarantine|memory_verify_card|memory_audit_stale)\b"
 )
+
+
+def _decode_arg_str(val: Any) -> str:
+    """Unwrap AGY transcript JSON-encoded tool arg strings safely."""
+    if not isinstance(val, str):
+        return ""
+    s = val.strip()
+    if not s:
+        return ""
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        try:
+            decoded = json.loads(s)
+            if isinstance(decoded, str):
+                return decoded.strip()
+        except Exception:
+            return s[1:-1].replace("\\\\", "\\").strip()
+    return s
+
+
+def _is_browser_checkpoint(obj: Dict[str, Any]) -> bool:
+    return (
+        BROWSER_CKPT_MARKER in str(obj.get("content") or "")
+        or BROWSER_CKPT_MARKER in str(obj.get("summary") or "")
+    )
+
+
+def _extract_first_timestamp(path: Path) -> Optional[datetime.datetime]:
+    """Read the first step's creation timestamp from a transcript without scanning the full file."""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as f:
+            for _ in range(25):
+                ln = f.readline(65536)
+                if not ln:
+                    break
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    obj = json.loads(ln)
+                except Exception:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                for k in ("created_at", "createdAt", "timestamp", "ts"):
+                    raw = obj.get(k)
+                    if isinstance(raw, str) and raw.strip():
+                        dt = _parse_iso_dt(raw)
+                        if dt is not None:
+                            return dt
+    except OSError:
+        return None
+    return None
+
+
+def _is_memory_hub_tool_call(tc: Dict[str, Any]) -> bool:
+    """Return True if an AGY PLANNER_RESPONSE tool_call invokes a memory-hub MCP tool."""
+    tc_name = str(tc.get("name") or tc.get("tool_name") or "").strip()
+    if MCP_MEM_TOOL_RE.search(tc_name):
+        return True
+    if tc_name == "call_mcp_tool":
+        args = tc.get("args") or tc.get("arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except Exception:
+                args = {}
+        if isinstance(args, dict):
+            srv = _decode_arg_str(args.get("ServerName") or args.get("server_name") or "").lower()
+            tn = _decode_arg_str(args.get("ToolName") or args.get("tool_name") or "")
+            if srv == "memory-hub" or MCP_MEM_TOOL_RE.search(tn):
+                return True
+    return False
 
 
 def _parse_iso_dt(raw: str) -> Optional[datetime.datetime]:
@@ -82,9 +155,12 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
     l3_self_echo_hits = 0
     checkpoint_count = 0
     checkpoint_recovered_count = 0
+    browser_checkpoint_count = 0
     pending_checkpoint = False
     mcp_memory_calls = 0
     mcp_memory_errors = 0
+    pending_tool_is_mcp: List[bool] = []
+    first_dt = _extract_first_timestamp(path)
 
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -107,14 +183,18 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
             content = json.dumps(content, ensure_ascii=False) if content is not None else ""
 
         if etype in ("USER_INPUT", "USER"):
+            pending_tool_is_mcp.clear()
             norm_u = _normalize_snippet(content)
             if norm_u:
                 user_inputs.append(norm_u)
             continue
 
         if etype == "CHECKPOINT":
-            checkpoint_count += 1
-            pending_checkpoint = True
+            if _is_browser_checkpoint(obj):
+                browser_checkpoint_count += 1
+            else:
+                checkpoint_count += 1
+                pending_checkpoint = True
             continue
 
         if etype == "SYSTEM_MESSAGE":
@@ -158,13 +238,39 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
                         l3_self_echo_hits += hit_cnt
             continue
 
-        # Count active MCP memory_* tool invocations & errors
+        # Modern AGY transcripts emit MCP invocations inside PLANNER_RESPONSE.tool_calls
+        if etype == "PLANNER_RESPONSE":
+            pending_tool_is_mcp.clear()
+            tool_calls = obj.get("tool_calls")
+            if isinstance(tool_calls, list):
+                for tc in tool_calls:
+                    if not isinstance(tc, dict):
+                        continue
+                    is_mem = _is_memory_hub_tool_call(tc)
+                    pending_tool_is_mcp.append(is_mem)
+                    if is_mem:
+                        mcp_memory_calls += 1
+            continue
+
+        if etype in ("GENERIC", "MCP_TOOL") and pending_tool_is_mcp:
+            is_mem = pending_tool_is_mcp.pop(0)
+            if is_mem:
+                status_u = str(obj.get("status") or "").strip().upper()
+                if (
+                    status_u == "ERROR"
+                    or obj.get("isError") is True
+                    or "Card not found:" in content
+                    or '"isError": true' in content
+                ):
+                    mcp_memory_errors += 1
+            continue
+
+        # Backward-compatible counting for legacy/synthetic TOOL_CALL / MCP_CALL / TOOL_RESULT records
         tool_name = str(obj.get("tool_name") or obj.get("name") or "")
-        if MCP_MEM_TOOL_RE.search(tool_name) or (
-            etype in ("TOOL_CALL", "MCP_CALL", "PLANNER_RESPONSE") and MCP_MEM_TOOL_RE.search(content)
+        if etype in ("TOOL_CALL", "MCP_CALL") and (
+            MCP_MEM_TOOL_RE.search(tool_name) or MCP_MEM_TOOL_RE.search(content)
         ):
-            if etype in ("TOOL_CALL", "MCP_CALL") or MCP_MEM_TOOL_RE.search(tool_name):
-                mcp_memory_calls += 1
+            mcp_memory_calls += 1
             if "Card not found:" in content or obj.get("isError") is True:
                 mcp_memory_errors += 1
         elif etype in ("TOOL_RESULT", "MCP_RESULT") and (
@@ -175,6 +281,7 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
     return {
         "session_id_hash": session_id[:8],
         "mtime": mtime_dt.isoformat(timespec="seconds"),
+        "created_at": first_dt.isoformat(timespec="seconds") if first_dt is not None else "",
         "is_human": len(user_inputs) > 0,
         "user_turns": len(user_inputs),
         "l0_injections": l0_injections,
@@ -188,6 +295,7 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
         "l3_self_echo_hits": l3_self_echo_hits,
         "checkpoint_count": checkpoint_count,
         "checkpoint_recovered_count": checkpoint_recovered_count,
+        "browser_checkpoint_count": browser_checkpoint_count,
         "mcp_memory_calls": mcp_memory_calls,
         "mcp_memory_errors": mcp_memory_errors,
     }
@@ -198,16 +306,22 @@ def scan_agy_sessions(
     *,
     since: Optional[datetime.datetime] = None,
     until: Optional[datetime.datetime] = None,
+    window_mode: str = "created",
 ) -> List[Dict[str, Any]]:
     sessions: List[Dict[str, Any]] = []
+    mode = (window_mode or "created").strip().lower()
     for tpath in _discover_transcripts(brain_dir):
         try:
             mtime_dt = datetime.datetime.fromtimestamp(tpath.stat().st_mtime)
         except OSError:
             continue
-        if since is not None and mtime_dt < since:
+        if mode == "created":
+            ref_dt = _extract_first_timestamp(tpath) or mtime_dt
+        else:
+            ref_dt = mtime_dt
+        if since is not None and ref_dt < since:
             continue
-        if until is not None and mtime_dt > until:
+        if until is not None and ref_dt > until:
             continue
         sessions.append(_analyze_transcript(tpath))
     return sessions
@@ -234,6 +348,7 @@ def compute_metrics(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     checkpoints = sum(s["checkpoint_count"] for s in sessions)
     checkpoints_recovered = sum(s["checkpoint_recovered_count"] for s in sessions)
+    browser_checkpoints = sum(s.get("browser_checkpoint_count", 0) for s in sessions)
 
     mcp_calls = sum(s["mcp_memory_calls"] for s in sessions)
     mcp_errors = sum(s["mcp_memory_errors"] for s in sessions)
@@ -261,12 +376,15 @@ def compute_metrics(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
         "checkpoint_count": checkpoints,
         "checkpoint_recovered_count": checkpoints_recovered,
         "checkpoint_recovery_rate": round(checkpoints_recovered / max(1, checkpoints), 4) if checkpoints else 1.0,
+        "browser_checkpoint_count": browser_checkpoints,
         "mcp_memory_calls": mcp_calls,
         "mcp_memory_errors": mcp_errors,
     }
 
 
 def _format_summary(metrics: Dict[str, Any]) -> str:
+    browser_ckpts = metrics.get("browser_checkpoint_count", 0)
+    ckpt_suffix = f" (browser_ckpts={browser_ckpts} isolated)" if browser_ckpts else ""
     lines = [
         "=== DreamWiki AGY Session Memory Telemetry Audit ===",
         f"Sessions          : {metrics['total_sessions']} total ({metrics['human_sessions']} human, {metrics['subagent_sessions']} subagent)",
@@ -275,7 +393,7 @@ def _format_summary(metrics: Dict[str, Any]) -> str:
         f"Recall payload    : {metrics['avg_recall_kb']:.3f} KB/hit ({metrics['avg_recall_kb_per_turn']:.3f} KB/turn)",
         f"L3 self-echo      : {metrics['l3_self_echo_hits']}/{metrics['l3_hits']} ({metrics['l3_self_echo_rate']*100:.1f}%)",
         f"Subagent L0 waste : {metrics['subagent_l0_injections']} injections ({metrics['subagent_l0_kb']:.2f} KB)",
-        f"CHECKPOINT recov. : {metrics['checkpoint_recovered_count']}/{metrics['checkpoint_count']} ({metrics['checkpoint_recovery_rate']*100:.1f}%)",
+        f"CHECKPOINT recov. : {metrics['checkpoint_recovered_count']}/{metrics['checkpoint_count']} ({metrics['checkpoint_recovery_rate']*100:.1f}%){ckpt_suffix}",
         f"MCP memory_*      : {metrics['mcp_memory_calls']} calls, {metrics['mcp_memory_errors']} errors",
     ]
     return "\n".join(lines)
@@ -294,12 +412,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--since",
         default="",
-        help="Include transcripts modified on or after ISO timestamp (e.g. 2026-12-12T22:00).",
+        help="Include transcripts on or after ISO timestamp (e.g. 2026-12-12T22:00).",
     )
     parser.add_argument(
         "--until",
         default="",
-        help="Include transcripts modified on or before ISO timestamp.",
+        help="Include transcripts on or before ISO timestamp.",
+    )
+    parser.add_argument(
+        "--window-mode",
+        choices=["created", "mtime"],
+        default="created",
+        help="Timestamp used for --since/--until filtering: 'created' (first step created_at, fallback mtime) or 'mtime'.",
     )
     parser.add_argument(
         "--out-json",
@@ -312,7 +436,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     since_dt = _parse_iso_dt(args.since) if args.since else None
     until_dt = _parse_iso_dt(args.until) if args.until else None
-    sessions = scan_agy_sessions(args.brain_dir, since=since_dt, until=until_dt)
+    sessions = scan_agy_sessions(args.brain_dir, since=since_dt, until=until_dt, window_mode=args.window_mode)
     metrics = compute_metrics(sessions)
 
     if args.out_json is not None:

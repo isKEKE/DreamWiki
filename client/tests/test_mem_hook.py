@@ -416,3 +416,158 @@ def test_l0_ckpt_state_bucket_pruned_to_80_keys(
     assert len(loaded["l0_ckpt"]) == 80
     assert "agy:c-0" not in loaded["l0_ckpt"]
     assert loaded["l0_ckpt"]["agy:c-94"] == 94
+
+
+def test_browser_session_checkpoint_ignored_with_zero_http(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1: Browser subagent CHECKPOINT (# Browser Session Checkpoint) makes 0 HTTP calls and never injects L0."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "browser_subagent.jsonl",
+        [
+            {
+                "type": "CHECKPOINT",
+                "step_index": 12,
+                "content": "# Browser Session Checkpoint\nCurrent URL: https://example.com\nAction log...",
+            },
+            {"type": "PLANNER_RESPONSE", "step_index": 13, "content": "Clicking login button"},
+        ],
+    )
+
+    calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path))
+        return {"content": "# Should not be fetched"}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    assert mod._find_unrecovered_checkpoint(transcript) is None
+    out = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {
+            "conversationId": "browser-sub-1",
+            "lastUserInput": "",
+            "transcriptPath": transcript,
+        },
+    )
+    assert out == {}
+    assert calls == []
+
+
+def test_agy_stop_blocks_subagent_empty_user_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: AGY Stop with empty user_input (subagent/Swarm worker) makes 0 /ingest HTTP calls."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    transcript = _write_transcript(
+        tmp_path / "subagent.jsonl",
+        [
+            {"type": "SYSTEM_MESSAGE", "step_index": 0, "content": "Subagent system prompt"},
+            {"type": "PLANNER_RESPONSE", "step_index": 1, "content": "Subagent completed detailed research report with many tokens."},
+        ],
+    )
+
+    calls: List[Tuple[str, str, Optional[Dict[str, Any]]]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path, payload))
+        return {"status": "accepted"}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    out = mod._do_stop(
+        "agy",
+        {
+            "conversationId": "sub-stop-1",
+            "terminationReason": "NO_TOOL_CALL",
+            "transcriptPath": transcript,
+            "lastUserInput": "",
+        },
+    )
+    assert out == {}
+    assert calls == []
+
+
+def test_agy_stop_human_sends_stable_turn_key_across_async_wakeups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: Human AGY Stop emits identical turn_key across async subagent wakeups in the same turn, and a new turn_key on the next turn."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    t_path = tmp_path / "human_async.jsonl"
+
+    calls: List[Tuple[str, str, Optional[Dict[str, Any]]]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path, payload))
+        return {"status": "accepted"}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    # Stop #1: Parent launches async subagent and stops to wait
+    _write_transcript(
+        t_path,
+        [
+            {"type": "USER_INPUT", "step_index": 10, "content": "Analyze both pipelines in parallel"},
+            {"type": "PLANNER_RESPONSE", "step_index": 11, "content": "Launched two research subagents; waiting for results."},
+        ],
+    )
+    mod._do_stop(
+        "agy",
+        {
+            "conversationId": "human-async-1",
+            "terminationReason": "NO_TOOL_CALL",
+            "transcriptPath": str(t_path),
+            "lastUserInput": "Analyze both pipelines in parallel",
+        },
+    )
+
+    # Stop #2: Subagent finishes and parent wakes up in the same user turn with final synthesis
+    _write_transcript(
+        t_path,
+        [
+            {"type": "USER_INPUT", "step_index": 10, "content": "Analyze both pipelines in parallel"},
+            {"type": "PLANNER_RESPONSE", "step_index": 11, "content": "Launched two research subagents; waiting for results."},
+            {"type": "PLANNER_RESPONSE", "step_index": 15, "content": "Final synthesis: both pipelines converged cleanly."},
+        ],
+    )
+    mod._do_stop(
+        "agy",
+        {
+            "conversationId": "human-async-1",
+            "terminationReason": "NO_TOOL_CALL",
+            "transcriptPath": str(t_path),
+            "lastUserInput": "Analyze both pipelines in parallel",
+        },
+    )
+
+    # Stop #3: Next human turn (even with identical text) has a higher step_index -> distinct turn_key
+    _write_transcript(
+        t_path,
+        [
+            {"type": "USER_INPUT", "step_index": 10, "content": "Analyze both pipelines in parallel"},
+            {"type": "PLANNER_RESPONSE", "step_index": 15, "content": "Final synthesis: both pipelines converged cleanly."},
+            {"type": "USER_INPUT", "step_index": 20, "content": "Analyze both pipelines in parallel"},
+            {"type": "PLANNER_RESPONSE", "step_index": 21, "content": "Second run complete."},
+        ],
+    )
+    mod._do_stop(
+        "agy",
+        {
+            "conversationId": "human-async-1",
+            "terminationReason": "NO_TOOL_CALL",
+            "transcriptPath": str(t_path),
+            "lastUserInput": "Analyze both pipelines in parallel",
+        },
+    )
+
+    assert len(calls) == 3
+    tk1 = calls[0][2]["turn_key"]
+    tk2 = calls[1][2]["turn_key"]
+    tk3 = calls[2][2]["turn_key"]
+    assert tk1.startswith("turn-")
+    assert tk1 == tk2
+    assert tk3 != tk1
+    assert "Final synthesis" in calls[1][2]["assistant_output"]

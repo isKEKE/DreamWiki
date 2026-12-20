@@ -941,3 +941,359 @@ def test_v41_audit_script_synthetic(tmp_path: Path) -> None:
     assert metrics["checkpoint_recovery_rate"] == 1.0
     assert metrics["mcp_memory_calls"] == 1
     assert metrics["mcp_memory_errors"] == 1
+
+
+def test_v41_ingest_turn_key_in_place_replacement(v41_env) -> None:
+    """R2: /ingest with matching (harness, session_id, turn_key) overwrites pending JSON & L3 chunks in-place without duplicates."""
+    client = v41_env["client"]
+    srv = v41_env["server"]
+    pending_dir = v41_env["inbox_dir"] / "pending"
+
+    r1 = client.post(
+        "/ingest",
+        json={
+            "harness": "antigravity",
+            "session_id": "sess-async-99",
+            "workspace": r"d:\projects\DreamWiki",
+            "turn_key": "turn-a1b2c3d4",
+            "user_input": "Run parallel subagents to audit ASYNC_TOKEN_OMEGA",
+            "assistant_output": "ASYNC_TOKEN_OMEGA draft step: waiting on two background subagents.",
+        },
+    )
+    assert r1.status_code == 202
+    d1 = r1.json()
+    assert d1["queued"] is True
+    assert d1["replaced"] is False
+    assert len(list(pending_dir.glob("*.json"))) == 1
+
+    # Second wakeup in same turn overwrites in-place and purges old L3 draft chunk
+    r2 = client.post(
+        "/ingest",
+        json={
+            "harness": "antigravity",
+            "session_id": "sess-async-99",
+            "workspace": r"d:\projects\DreamWiki",
+            "turn_key": "turn-a1b2c3d4",
+            "user_input": "Run parallel subagents to audit ASYNC_TOKEN_OMEGA",
+            "assistant_output": "ASYNC_TOKEN_OMEGA final synthesis: all checks passed cleanly.",
+        },
+    )
+    assert r2.status_code == 202
+    d2 = r2.json()
+    assert d2["queued"] is True
+    assert d2["replaced"] is True
+    assert d2["id"] == d1["id"]
+    assert len(list(pending_dir.glob("*.json"))) == 1
+
+    # Simulate restart by clearing in-memory turn_key cache; 3rd wakeup still finds & replaces on disk
+    srv._TURN_KEY_FILES.clear()
+    r3 = client.post(
+        "/ingest",
+        json={
+            "harness": "antigravity",
+            "session_id": "sess-async-99",
+            "workspace": r"d:\projects\DreamWiki",
+            "turn_key": "turn-a1b2c3d4",
+            "user_input": "Run parallel subagents to audit ASYNC_TOKEN_OMEGA",
+            "assistant_output": "ASYNC_TOKEN_OMEGA verified final conclusion after third wakeup.",
+        },
+    )
+    assert r3.status_code == 202
+    d3 = r3.json()
+    assert d3["replaced"] is True
+    assert d3["id"] == d1["id"]
+    assert len(list(pending_dir.glob("*.json"))) == 1
+
+    raw_hits = client.post(
+        "/raw/search",
+        json={"query": "ASYNC_TOKEN_OMEGA", "top_k": 5, "min_score": 0.1},
+    ).json()["items"]
+    assert len(raw_hits) == 1
+    assert "verified final conclusion" in raw_hits[0]["content"]
+    assert "draft step" not in raw_hits[0]["content"]
+
+    # Distinct turn_key creates a new pending file
+    r4 = client.post(
+        "/ingest",
+        json={
+            "harness": "antigravity",
+            "session_id": "sess-async-99",
+            "workspace": r"d:\projects\DreamWiki",
+            "turn_key": "turn-next9999",
+            "user_input": "Follow-up turn on ASYNC_TOKEN_OMEGA",
+            "assistant_output": "Recorded separate follow-up turn cleanly.",
+        },
+    )
+    assert r4.status_code == 202
+    assert r4.json()["replaced"] is False
+    assert len(list(pending_dir.glob("*.json"))) == 2
+
+
+def test_v41_pointer_format_includes_compact_date_within_budget(v41_env) -> None:
+    """R4: L1 [MemPtr] pointers include compact @YYYY-MM-DD (preferring verified_at) while staying <=2 lines and <=320 chars."""
+    client = v41_env["client"]
+    cards = [
+        {
+            "category": "decisions",
+            "slug": "chronos-pointer-date-check",
+            "title": "Chronos Pointer Date Tagging Architecture",
+            "content": "## Budget Enforcement\nChronos pointer date tagging ensures temporal awareness in sparse recall lines.",
+            "status": "validated",
+            "trust": "user_verified",
+            "volatility": "evolving",
+            "verified_at": "2026-10-15",
+            "push": False,
+        },
+        {
+            "category": "concepts",
+            "slug": "chronos-secondary-card-notes",
+            "title": "Chronos Secondary Reference Notes With Long Title",
+            "content": "## Long Section Heading Name\nChronos pointer date tagging secondary reference notes for multi-line budget checks.",
+            "status": "active",
+            "trust": "user_verified",
+            "volatility": "evolving",
+            "verified_at": "2026-11-02",
+            "push": False,
+        },
+    ]
+    for c in cards:
+        assert client.post("/cards", json=c).status_code == 200
+
+    res = client.post(
+        "/recall",
+        json={
+            "query": "Chronos pointer date tagging architecture reference",
+            "top_k": 5,
+            "min_score": 0.25,
+            "force": True,
+            "recall_format": "pointer",
+        },
+    ).json()
+    hint = res["formatted_hint"]
+    lines = [ln for ln in hint.splitlines() if ln.strip()]
+    assert 1 <= len(lines) <= 2
+    assert len(hint) <= 320
+    assert "@2026-10-15" in hint
+    assert "-> memory_read('chronos-pointer-date-check')" in hint
+
+
+def test_v41_dream_stage4_reverse_supersedes_backfill_and_profile_quarantine(
+    v41_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R5: Stage 4 deterministically backfills superseded_by on obsolete wiki cards without washing verified_at, routing wiki/profile/* to Quarantine."""
+    client = v41_env["client"]
+    dw = v41_env["server"].dream_worker
+    inbox_dir = v41_env["inbox_dir"]
+    repo_dir = v41_env["repo_dir"]
+
+    monkeypatch.setenv("QUARANTINE_CORE_INDEX", "true")
+    monkeypatch.setenv("ARCHIVE_RAW_TO_GIT", "false")
+
+    old_date = "2026-08-01"
+    assert (
+        client.post(
+            "/cards",
+            json={
+                "category": "decisions",
+                "slug": "old-gateway-choice",
+                "title": "Old Gateway Choice",
+                "content": "Original gateway body prose that must remain verbatim.",
+                "status": "validated",
+                "trust": "user_verified",
+                "volatility": "volatile",
+                "verified_at": old_date,
+                "push": False,
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/cards",
+            json={
+                "category": "profile",
+                "slug": "core-identity-habit",
+                "title": "Core Identity Habit",
+                "content": "Profile core habit that requires Quarantine approval before mutation.",
+                "status": "validated",
+                "trust": "user_verified",
+                "volatility": "timeless",
+                "verified_at": old_date,
+                "push": False,
+            },
+        ).status_code
+        == 200
+    )
+
+    (inbox_dir / "pending" / "001-supersede.json").write_text(
+        json.dumps(
+            {
+                "harness": "antigravity",
+                "session_id": "s-sup-1",
+                "user_input": "We replaced old-gateway-choice with new-gateway-choice.",
+                "assistant_output": "Adopted new-gateway-choice superseding old-gateway-choice.",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_caller(stage, model, sys_p, user_p, max_tok, effort):
+        if stage == "triage":
+            return {
+                "worth_recording": True,
+                "skip_reason": "",
+                "existing_cards_to_load": ["old-gateway-choice"],
+                "planned_topics": ["New Gateway Choice"],
+            }
+        return {
+            "summary": "Adopted new-gateway-choice superseding old-gateway-choice",
+            "card_operations": [
+                {
+                    "action": "upsert",
+                    "category": "decisions",
+                    "slug": "new-gateway-choice",
+                    "title": "New Gateway Choice",
+                    "status": "exploring",
+                    "scope": "global",
+                    "trust": "self_conversation",
+                    "volatility": "evolving",
+                    "superseded_by": None,
+                    "tags": ["gateway"],
+                    "related": ["old-gateway-choice", "core-identity-habit"],
+                    "relations": [
+                        {"to": "old-gateway-choice", "type": "supersedes"},
+                        {"to": "core-identity-habit", "type": "supersedes"},
+                    ],
+                    "content": "Switched to the unified Tailscale gateway replacing old-gateway-choice and updating habit.",
+                }
+            ],
+            "episode": {"create": False},
+            "updated_index_md": None,
+        }
+
+    dw.cfg_overrides = {"llm_caller": fake_caller}
+    res = dw.run_dream(dry_run=False, as_of_date=datetime.date(2026, 12, 20))
+    assert res["status"] == "ok"
+
+    # 1. Normal wiki/decisions card got deterministic reverse superseded_by backfill without washing verified_at
+    backfilled = res["gate_decisions"]["backfilled_superseded_cards"]
+    assert any(b["slug"] == "old-gateway-choice" and b["superseded_by"] == "new-gateway-choice" for b in backfilled)
+    old_card = client.get("/cards/old-gateway-choice").json()
+    assert old_card["superseded_by"] == "new-gateway-choice"
+    assert old_card["verified_at"] == old_date
+    old_disk = (repo_dir / "wiki/decisions/old-gateway-choice.md").read_text(encoding="utf-8")
+    assert "Original gateway body prose that must remain verbatim." in old_disk
+
+    # Superseded old card is filtered out of default /recall
+    rec = client.post(
+        "/recall",
+        json={"query": "Old Gateway Choice original gateway body", "top_k": 5, "min_score": 0.1, "force": True},
+    ).json()
+    assert all(it["slug"] != "old-gateway-choice" for it in rec["items"])
+
+    # 2. wiki/profile/* card was NOT directly mutated on disk; instead staged to Quarantine
+    prof_card = client.get("/cards/core-identity-habit").json()
+    assert not prof_card["superseded_by"]
+    assert any(
+        q.get("target_path") == "wiki/profile/core-identity-habit.md"
+        for q in res["quarantined_proposals"]
+    )
+
+
+def test_v41_audit_script_agy_planner_mcp_browser_ckpt_and_created_window(tmp_path: Path) -> None:
+    """R3: audit_session_recall.py parses PLANNER_RESPONSE.tool_calls MCP invocations, isolates Browser Checkpoints, and defaults to created_at windowing."""
+    audit_mod = _load_module("audit_session_recall_v41_r3", CLIENT_DIR / "audit_session_recall.py")
+    brain = tmp_path / "brain"
+
+    # Session A: real AGY format with PLANNER_RESPONSE.tool_calls calling call_mcp_tool(memory-hub) + non-MCP read_file containing 'Card not found:'
+    s_a = brain / "sess-agy-real-1" / ".system_generated" / "logs" / "transcript.jsonl"
+    s_a.parent.mkdir(parents=True, exist_ok=True)
+    s_a.write_text(
+        "\n".join(
+            json.dumps(e)
+            for e in [
+                {"type": "USER_INPUT", "created_at": "2026-12-18T10:00:00Z", "content": "Inspect memory hub cards"},
+                {
+                    "type": "SYSTEM_MESSAGE",
+                    "created_at": "2026-12-18T10:00:01Z",
+                    "content": "[MemPtr] [[local-memory-hub]] DreamWiki (0.84 @2026-12-18) -> memory_read('local-memory-hub')",
+                },
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "created_at": "2026-12-18T10:00:02Z",
+                    "tool_calls": [
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {"ServerName": '"memory-hub"', "ToolName": '"memory_read"', "Arguments": '{"slug":"local-memory-hub"}'},
+                        },
+                        {
+                            "name": "call_mcp_tool",
+                            "args": {"ServerName": '"memory-hub"', "ToolName": '"memory_search_raw"', "Arguments": '{"query":"test"}'},
+                        },
+                        {
+                            "name": "read_file",
+                            "args": {"Path": '"server/tests/test_dreamwiki_v41.py"'},
+                        },
+                    ],
+                },
+                {"type": "GENERIC", "status": "DONE", "content": "OK"},
+                {"type": "GENERIC", "status": "ERROR", "content": "Card not found: missing-slug"},
+                {"type": "GENERIC", "status": "DONE", "content": 'assert "Card not found:" in text'},
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Session B: browser subagent with # Browser Session Checkpoint (must NOT pollute main checkpoint_count)
+    s_b = brain / "sess-browser-2" / ".system_generated" / "logs" / "transcript.jsonl"
+    s_b.parent.mkdir(parents=True, exist_ok=True)
+    s_b.write_text(
+        "\n".join(
+            json.dumps(e)
+            for e in [
+                {"type": "CHECKPOINT", "created_at": "2026-12-18T11:00:00Z", "content": "# Browser Session Checkpoint\nURL: https://example.com"},
+                {"type": "PLANNER_RESPONSE", "created_at": "2026-12-18T11:00:05Z", "content": "Navigating"},
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Session C: old session created on 2026-12-10 (file mtime is now) with old excerpt recall
+    s_c = brain / "sess-old-touched-3" / ".system_generated" / "logs" / "transcript.jsonl"
+    s_c.parent.mkdir(parents=True, exist_ok=True)
+    s_c.write_text(
+        "\n".join(
+            json.dumps(e)
+            for e in [
+                {"type": "USER_INPUT", "created_at": "2026-12-10T08:00:00Z", "content": "Old v4.0 prompt"},
+                {"type": "SYSTEM_MESSAGE", "created_at": "2026-12-10T08:00:01Z", "content": "[Personal Memory Recall · Soft Hints]\n- old excerpt"},
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Default window_mode="created" filters out Session C despite fresh file mtime
+    out_created = tmp_path / "created.json"
+    rc = audit_mod.main(["--brain-dir", str(brain), "--since", "2026-12-17T00:00", "--out-json", str(out_created), "--quiet"])
+    assert rc == 0
+    m_created = json.loads(out_created.read_text(encoding="utf-8"))
+    assert m_created["total_sessions"] == 2
+    assert m_created["pointer_injections"] == 1
+    assert m_created["excerpt_injections"] == 0
+    assert m_created["checkpoint_count"] == 0
+    assert m_created["browser_checkpoint_count"] == 1
+    assert m_created["mcp_memory_calls"] == 2
+    assert m_created["mcp_memory_errors"] == 1
+
+    # Explicit --window-mode mtime includes Session C
+    out_mtime = tmp_path / "mtime.json"
+    rc2 = audit_mod.main(
+        ["--brain-dir", str(brain), "--since", "2026-12-17T00:00", "--window-mode", "mtime", "--out-json", str(out_mtime), "--quiet"]
+    )
+    assert rc2 == 0
+    m_mtime = json.loads(out_mtime.read_text(encoding="utf-8"))
+    assert m_mtime["total_sessions"] == 3
+    assert m_mtime["excerpt_injections"] == 1

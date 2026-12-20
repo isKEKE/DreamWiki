@@ -1881,6 +1881,35 @@ class MemoryIndex:
         self.last_embed_stats.update(stats)
         return stats
 
+    def remove_raw_source_ref(self, source_ref: str) -> int:
+        """Atomically remove all L3 raw chunks and embeddings belonging to `source_ref`."""
+        ref = (source_ref or "").strip()
+        if not ref:
+            return 0
+        with self.lock:
+            target_ids = [
+                cid
+                for cid, ch in self.raw_chunks.items()
+                if str(ch.get("source_ref") or "") == ref
+            ]
+            for cid in target_ids:
+                self.raw_chunks.pop(cid, None)
+                self.raw_vecs.pop(cid, None)
+            with sqlite3.connect(self.db_path) as conn:
+                db_ids = [
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT chunk_id FROM raw_chunks WHERE source_ref = ?", (ref,)
+                    ).fetchall()
+                ]
+                all_ids = list(dict.fromkeys(target_ids + db_ids))
+                for cid in all_ids:
+                    conn.execute("DELETE FROM raw_chunks WHERE chunk_id = ?", (cid,))
+                    conn.execute("DELETE FROM raw_chunks_fts WHERE chunk_id = ?", (cid,))
+                    conn.execute("DELETE FROM chunk_embeddings WHERE chunk_id = ?", (cid,))
+                conn.commit()
+            return len(all_ids)
+
     def index_raw_turn(
         self,
         record: Dict[str, Any],
@@ -2354,6 +2383,8 @@ class MemoryIndex:
                 title = re.sub(r"\s+", " ", str(obj.get("title") or slug)).strip()[:34]
                 heading = re.sub(r"\s+", " ", str(obj.get("matched_heading") or "")).strip()[:20]
                 sec_part = f" §{heading}" if heading else ""
+                date_raw = str(obj.get("verified_at") or obj.get("updated") or "").strip()[:10]
+                date_part = f" @{date_raw}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_raw) else ""
                 flags: List[str] = []
                 if include_jit_hints:
                     if obj.get("is_stale"):
@@ -2363,7 +2394,17 @@ class MemoryIndex:
                         flags.append("⚠T1")
                 flag_part = (" " + " ".join(flags)) if flags else ""
                 score_val = float(obj.get("score") or 0.0)
-                line = f"[MemPtr] [[{slug}]] {title}{sec_part} ({score_val:.2f}{flag_part}) -> memory_read('{slug}')"
+                suffix = f" ({score_val:.2f}{date_part}{flag_part}) -> memory_read('{slug}')"
+                prefix = f"[MemPtr] [[{slug}]]"
+                line = f"{prefix} {title}{sec_part}{suffix}" if title else f"{prefix}{sec_part}{suffix}"
+                if len(line) > per_line_budget and sec_part:
+                    line = f"{prefix} {title}{suffix}" if title else f"{prefix}{suffix}"
+                if len(line) > per_line_budget and title:
+                    avail_title = per_line_budget - len(prefix) - len(suffix) - 1
+                    if avail_title >= 8:
+                        line = f"{prefix} {title[:avail_title].rstrip()}{suffix}"
+                    else:
+                        line = f"{prefix}{suffix}"
             else:
                 ws_label = _normalize_workspace_label(str(obj.get("workspace") or ""))
                 label = "L3-pending" if obj.get("tier") == "raw_pending" else "L3-raw"

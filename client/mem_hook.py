@@ -35,6 +35,7 @@ STATE_FILE = Path(tempfile.gettempdir()) / "memory-hub-hook-state.json"
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 L0_TAG = "<personal_memory_l0_index>"
 PULSE_TAG = "<personal_memory_recent_pulse>"
+BROWSER_CKPT_MARKER = "# Browser Session Checkpoint"
 STATE_BUCKETS = ("recall", "ingest", "l0_ckpt", "l0_init", "seen_coords")
 
 
@@ -219,9 +220,18 @@ def _extract_text_from_value(val: Any) -> str:
     return ""
 
 
-def _scan_exchange_from_lines(lines: List[bytes]) -> Tuple[str, str]:
+def _is_browser_checkpoint(obj: Dict[str, Any]) -> bool:
+    """Return True when a CHECKPOINT record belongs to AGY's browser subagent."""
+    return (
+        BROWSER_CKPT_MARKER in str(obj.get("content") or "")
+        or BROWSER_CKPT_MARKER in str(obj.get("summary") or "")
+    )
+
+
+def _scan_exchange_with_meta(lines: List[bytes]) -> Tuple[str, str, Optional[int]]:
     last_user = ""
     last_assistant = ""
+    last_user_step: Optional[int] = None
     for raw_ln in reversed(lines):
         if last_user and last_assistant:
             break
@@ -262,25 +272,51 @@ def _scan_exchange_from_lines(lines: List[bytes]) -> Tuple[str, str]:
             last_assistant = text[:6000]
         elif not last_user and "user" in role:
             last_user = text[:4000]
+            step_val = obj.get("step_index")
+            if isinstance(step_val, int) and not isinstance(step_val, bool):
+                last_user_step = step_val
+    return last_user, last_assistant, last_user_step
+
+
+def _scan_exchange_from_lines(lines: List[bytes]) -> Tuple[str, str]:
+    last_user, last_assistant, _ = _scan_exchange_with_meta(lines)
     return last_user, last_assistant
+
+
+def _extract_last_exchange_with_meta(transcript_path: str) -> Tuple[str, str, Optional[int]]:
+    """Reverse-scan transcript tail beyond 60 lines so 90-250+ step turns never lose USER_INPUT."""
+    if not transcript_path:
+        return "", "", None
+    p = Path(transcript_path)
+    if not p.is_file():
+        return "", "", None
+
+    lines, truncated = _read_tail_lines(p, max_bytes=2 * 1024 * 1024, max_lines=1200)
+    last_user, last_assistant, last_user_step = _scan_exchange_with_meta(lines)
+    if (not last_user or not last_assistant) and truncated:
+        wider_lines, _ = _read_tail_lines(p, max_bytes=8 * 1024 * 1024, max_lines=4000)
+        w_user, w_asst, w_step = _scan_exchange_with_meta(wider_lines)
+        if not last_user and w_user:
+            last_user = w_user
+            last_user_step = w_step
+        last_assistant = last_assistant or w_asst
+    return last_user, last_assistant, last_user_step
 
 
 def _extract_last_exchange(transcript_path: str) -> Tuple[str, str]:
     """Reverse-scan transcript tail beyond 60 lines so 90-250+ step turns never lose USER_INPUT."""
-    if not transcript_path:
-        return "", ""
-    p = Path(transcript_path)
-    if not p.is_file():
-        return "", ""
-
-    lines, truncated = _read_tail_lines(p, max_bytes=2 * 1024 * 1024, max_lines=1200)
-    last_user, last_assistant = _scan_exchange_from_lines(lines)
-    if (not last_user or not last_assistant) and truncated:
-        wider_lines, _ = _read_tail_lines(p, max_bytes=8 * 1024 * 1024, max_lines=4000)
-        w_user, w_asst = _scan_exchange_from_lines(wider_lines)
-        last_user = last_user or w_user
-        last_assistant = last_assistant or w_asst
+    last_user, last_assistant, _ = _extract_last_exchange_with_meta(transcript_path)
     return last_user, last_assistant
+
+
+def _compute_turn_key(user_input: str, user_step: Optional[int] = None) -> str:
+    """Build a deterministic per-turn key so async subagent wakeups overwrite in-place."""
+    norm_u = re.sub(r"\s+", " ", (user_input or "").strip())
+    if not norm_u:
+        return ""
+    step_part = str(user_step) if (isinstance(user_step, int) and not isinstance(user_step, bool)) else ""
+    raw = f"{step_part}|{norm_u[:2000]}"
+    return "turn-" + hashlib.sha1(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
 def _format_l0_block(content: str, recent_pulse: str = "") -> str:
@@ -339,7 +375,11 @@ def _transcript_has_l0(transcript_path: str) -> bool:
         if b'"CHECKPOINT"' in ln:
             try:
                 obj = json.loads(ln.decode("utf-8", errors="replace"))
-                if isinstance(obj, dict) and obj.get("type") == "CHECKPOINT":
+                if (
+                    isinstance(obj, dict)
+                    and obj.get("type") == "CHECKPOINT"
+                    and not _is_browser_checkpoint(obj)
+                ):
                     return False
             except Exception:
                 pass
@@ -386,6 +426,8 @@ def _find_unrecovered_checkpoint(transcript_path: str) -> Optional[int]:
         except Exception:
             continue
         if isinstance(obj, dict) and obj.get("type") == "CHECKPOINT":
+            if _is_browser_checkpoint(obj):
+                continue
             last_ckpt_idx = idx
             step_val = obj.get("step_index")
             last_ckpt_step = (
@@ -591,7 +633,7 @@ def _do_stop(harness: str, data: Dict[str, Any]) -> Dict[str, Any]:
         return {}
 
     transcript_path = str(data.get("transcriptPath") or data.get("transcript_path") or "")
-    t_user, t_assistant = _extract_last_exchange(transcript_path)
+    t_user, t_assistant, t_user_step = _extract_last_exchange_with_meta(transcript_path)
     user_input = str(
         data.get("lastUserInput")
         or data.get("prompt")
@@ -606,11 +648,18 @@ def _do_stop(harness: str, data: Dict[str, Any]) -> Dict[str, Any]:
         or ""
     ).strip()
 
+    # AGY subagent / Swarm sessions never contain a real human USER_INPUT; block Stop ingest.
+    if harness == "agy" and not user_input:
+        return {}
+
     if len(user_input) < 4 and len(assistant_output) < 20:
         return {}
 
+    effective_step = t_user_step if (t_user and user_input[:200] == t_user[:200]) else None
+    turn_key = _compute_turn_key(user_input, effective_step)
+
     conv_id = str(data.get("conversationId") or data.get("session_id") or data.get("sessionId") or "")
-    digest = hashlib.sha1(f"{user_input}\n---\n{assistant_output[:400]}".encode("utf-8", errors="replace")).hexdigest()[:16]
+    digest = hashlib.sha1(f"{user_input}\n---\n{assistant_output}".encode("utf-8", errors="replace")).hexdigest()[:16]
     state = _load_state()
     ingest_bucket = state.setdefault("ingest", {})
     key = f"{harness}:{conv_id}"
@@ -622,19 +671,22 @@ def _do_stop(harness: str, data: Dict[str, Any]) -> Dict[str, Any]:
 
     ws_list = data.get("workspacePaths") or []
     workspace = str(ws_list[0]) if ws_list else str(data.get("cwd") or "")
+    payload: Dict[str, Any] = {
+        "harness": "antigravity" if harness == "agy" else harness,
+        "session_id": conv_id,
+        "workspace": workspace,
+        "device": DEVICE_NAME,
+        "transcript_path": transcript_path,
+        "user_input": user_input,
+        "assistant_output": assistant_output,
+        "metadata": {"model": data.get("modelName") or data.get("model") or "", "device": DEVICE_NAME},
+    }
+    if turn_key:
+        payload["turn_key"] = turn_key
     _http_json(
         "POST",
         "/ingest",
-        payload={
-            "harness": "antigravity" if harness == "agy" else harness,
-            "session_id": conv_id,
-            "workspace": workspace,
-            "device": DEVICE_NAME,
-            "transcript_path": transcript_path,
-            "user_input": user_input,
-            "assistant_output": assistant_output,
-            "metadata": {"model": data.get("modelName") or data.get("model") or "", "device": DEVICE_NAME},
-        },
+        payload=payload,
         timeout=0.6,
     )
     return {}

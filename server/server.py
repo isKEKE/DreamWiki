@@ -59,7 +59,9 @@ INBOX_DIR.mkdir(parents=True, exist_ok=True)
 (INBOX_DIR / "pending").mkdir(parents=True, exist_ok=True)
 
 GIT_LOCK = threading.RLock()
+_INGEST_LOCK = threading.Lock()
 _RECENT_INGEST_HASHES: Dict[str, float] = {}
+_TURN_KEY_FILES: Dict[Tuple[str, str, str], str] = {}
 
 
 class SlugCollisionError(ValueError):
@@ -225,6 +227,7 @@ class IngestRequest(BaseModel):
     user_input: str = ""
     assistant_output: str = ""
     transcript_path: str = ""
+    turn_key: str = ""
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -646,6 +649,44 @@ def search_raw_http(req: RawSearchRequest):
     )
 
 
+def _find_pending_file_for_turn_key(
+    pending_dir: Path, harness: str, session_id: str, turn_key: str
+) -> Optional[Path]:
+    """Locate an existing pending JSON file matching `(harness, session_id, turn_key)`."""
+    cache_key = (harness, session_id, turn_key)
+    cached_name = _TURN_KEY_FILES.get(cache_key)
+    if cached_name:
+        candidate = pending_dir / cached_name
+        if candidate.is_file():
+            return candidate
+        _TURN_KEY_FILES.pop(cache_key, None)
+
+    if not pending_dir.exists():
+        return None
+    try:
+        candidates = sorted(
+            pending_dir.glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return None
+    for pf in candidates:
+        try:
+            obj = json.loads(pf.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        if (
+            isinstance(obj, dict)
+            and str(obj.get("harness") or "") == harness
+            and str(obj.get("session_id") or "") == session_id
+            and str(obj.get("turn_key") or "") == turn_key
+        ):
+            _TURN_KEY_FILES[cache_key] = pf.name
+            return pf
+    return None
+
+
 @app.post("/ingest", status_code=202)
 def ingest(req: IngestRequest):
     u_clean = redact_text(req.user_input.strip()[:6000])
@@ -658,43 +699,80 @@ def ingest(req: IngestRequest):
     if device and not meta.get("device"):
         meta["device"] = device
 
-    sig = hashlib.sha1(f"{req.harness}:{device}:{req.session_id}:{u_clean[:300]}:{a_clean[:300]}".encode("utf-8")).hexdigest()
-    now_ts = time.time()
-    prev_ts = _RECENT_INGEST_HASHES.get(sig, 0.0)
-    if now_ts - prev_ts < 30.0:
-        return {"queued": False, "reason": "duplicate_within_30s"}
-    _RECENT_INGEST_HASHES[sig] = now_ts
-    if len(_RECENT_INGEST_HASHES) > 200:
-        cutoff = now_ts - 120.0
-        for k in [k for k, v in _RECENT_INGEST_HASHES.items() if v < cutoff]:
-            _RECENT_INGEST_HASHES.pop(k, None)
+    turn_key = re.sub(r"[^a-zA-Z0-9._:-]+", "-", (req.turn_key or "").strip()).strip("-")[:80]
+    pending_dir = INBOX_DIR / "pending"
+    pending_dir.mkdir(parents=True, exist_ok=True)
 
-    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    item_id = f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
-    payload = {
-        "id": item_id,
-        "received_at": now,
-        "harness": req.harness,
-        "device": device,
-        "session_id": req.session_id,
-        "workspace": req.workspace,
-        "transcript_path": req.transcript_path,
-        "user_input": u_clean,
-        "assistant_output": a_clean,
-        "metadata": meta,
-    }
-    out_file = INBOX_DIR / "pending" / f"{item_id}.json"
-    out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        l3_info = index.index_raw_turn(
-            payload,
-            source_tier="raw_pending",
-            source_ref=f"inbox/pending/{item_id}.json",
-            with_embeddings=True,
-        )
-    except Exception as exc:
-        l3_info = {"indexed": 0, "embedded": 0, "error": str(exc)[:200]}
-    return {"queued": True, "id": item_id, "l3": l3_info}
+    with _INGEST_LOCK:
+        sig = hashlib.sha1(
+            f"{req.harness}:{device}:{req.session_id}:{turn_key}:{u_clean[:300]}:{a_clean[:300]}:{a_clean[-200:]}:{len(a_clean)}".encode("utf-8")
+        ).hexdigest()
+        now_ts = time.time()
+        prev_ts = _RECENT_INGEST_HASHES.get(sig, 0.0)
+        if now_ts - prev_ts < 30.0:
+            return {"queued": False, "reason": "duplicate_within_30s"}
+        _RECENT_INGEST_HASHES[sig] = now_ts
+        if len(_RECENT_INGEST_HASHES) > 200:
+            cutoff = now_ts - 120.0
+            for k in [k for k, v in _RECENT_INGEST_HASHES.items() if v < cutoff]:
+                _RECENT_INGEST_HASHES.pop(k, None)
+
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        replaced = False
+        existing_file: Optional[Path] = None
+        if turn_key and req.session_id:
+            existing_file = _find_pending_file_for_turn_key(
+                pending_dir, req.harness, req.session_id, turn_key
+            )
+
+        if existing_file is not None:
+            item_id = existing_file.stem
+            out_file = existing_file
+            replaced = True
+        else:
+            item_id = f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+            out_file = pending_dir / f"{item_id}.json"
+
+        payload: Dict[str, Any] = {
+            "id": item_id,
+            "received_at": now,
+            "harness": req.harness,
+            "device": device,
+            "session_id": req.session_id,
+            "workspace": req.workspace,
+            "transcript_path": req.transcript_path,
+            "user_input": u_clean,
+            "assistant_output": a_clean,
+            "metadata": meta,
+        }
+        if turn_key:
+            payload["turn_key"] = turn_key
+
+        source_ref = f"inbox/pending/{out_file.name}"
+        out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        if turn_key and req.session_id:
+            _TURN_KEY_FILES[(req.harness, req.session_id, turn_key)] = out_file.name
+            if len(_TURN_KEY_FILES) > 300:
+                oldest_keys = list(_TURN_KEY_FILES.keys())[:-300]
+                for k in oldest_keys:
+                    _TURN_KEY_FILES.pop(k, None)
+
+        try:
+            if replaced:
+                index.remove_raw_source_ref(source_ref)
+            l3_info = index.index_raw_turn(
+                payload,
+                source_tier="raw_pending",
+                source_ref=source_ref,
+                with_embeddings=True,
+            )
+        except Exception as exc:
+            l3_info = {"indexed": 0, "embedded": 0, "error": str(exc)[:200]}
+
+    resp: Dict[str, Any] = {"queued": True, "id": item_id, "l3": l3_info}
+    if turn_key:
+        resp["replaced"] = replaced
+    return resp
 
 
 @app.post("/reindex")

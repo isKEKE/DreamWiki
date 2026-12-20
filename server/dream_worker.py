@@ -24,6 +24,7 @@ from indexer import (
     redact_text,
     render_markdown_card,
     strip_frontmatter,
+    update_card_frontmatter,
 )
 from quarantine import QuarantineStore, evaluate_index_change, get_index_auto_pass_max_ratio
 
@@ -835,6 +836,118 @@ class DreamWorker:
                     return candidates
         return candidates
 
+    def _resolve_wiki_card_file(self, slug: str) -> Optional[Tuple[str, str, Path]]:
+        """Locate an existing `wiki/<cat>/<slug>.md` file on disk."""
+        doc = self.index.docs.get(slug)
+        if doc and str(doc.get("path") or "").startswith("wiki/"):
+            rel = str(doc["path"])
+            p = self.repo_dir / rel
+            if p.is_file():
+                return str(doc.get("category") or ""), rel, p
+        for cat in sorted(ALLOWED_CATEGORIES):
+            rel = f"wiki/{cat}/{slug}.md"
+            p = self.repo_dir / rel
+            if p.is_file():
+                return cat, rel, p
+        return None
+
+    def _sync_reverse_supersedes_locked(
+        self,
+        effective_supersedes: List[Tuple[str, str]],
+        *,
+        today: str,
+        summary: str,
+        quarantine_enabled: bool,
+        updated_files: List[str],
+        quarantined_proposals: List[Dict[str, Any]],
+        warnings: List[str],
+    ) -> List[Dict[str, str]]:
+        """Deterministically backfill `superseded_by` on obsolete `wiki/` cards superseded in this batch.
+
+        Preserves body prose and `verified_at` via `update_card_frontmatter`; stages `wiki/profile/*`
+        targets into Quarantine when `quarantine_enabled` is True.
+        """
+        backfilled: List[Dict[str, str]] = []
+        seen_pairs: set = set()
+
+        for new_slug, old_slug in effective_supersedes:
+            if not new_slug or not old_slug or new_slug == old_slug:
+                continue
+            pair = (new_slug, old_slug)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+
+            # Avoid mutual cycles if the new card itself is marked superseded by old_slug
+            new_loc = self._resolve_wiki_card_file(new_slug)
+            if new_loc is not None:
+                try:
+                    new_raw = new_loc[2].read_text(encoding="utf-8")
+                    nm = FRONTMATTER_RE.match(new_raw)
+                    if nm:
+                        nmeta = yaml.safe_load(nm.group(1)) or {}
+                        if isinstance(nmeta, dict) and _safe_slug(str(nmeta.get("superseded_by") or "")) == old_slug:
+                            warnings.append(f"skipped_mutual_supersedes_cycle:{new_slug}<->{old_slug}")
+                            continue
+                except Exception:
+                    pass
+
+            old_loc = self._resolve_wiki_card_file(old_slug)
+            if old_loc is None:
+                continue
+            old_cat, old_rel, old_path = old_loc
+            try:
+                old_raw = old_path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+
+            old_meta: Dict[str, Any] = {}
+            m = FRONTMATTER_RE.match(old_raw)
+            if m:
+                try:
+                    parsed = yaml.safe_load(m.group(1))
+                    if isinstance(parsed, dict):
+                        old_meta = parsed
+                except Exception:
+                    pass
+
+            existing_sup = _safe_slug(str(old_meta.get("superseded_by") or "")) if old_meta.get("superseded_by") else ""
+            if existing_sup == new_slug:
+                continue
+            if existing_sup:
+                warnings.append(f"skipped_already_superseded_card:{old_slug}->already:{existing_sup}")
+                continue
+
+            updated_md = update_card_frontmatter(
+                old_raw,
+                {"superseded_by": new_slug, "updated": today},
+            )
+            if updated_md == old_raw:
+                continue
+
+            if quarantine_enabled and old_cat == "profile":
+                old_title = str(old_meta.get("title") or old_slug)
+                q_item = self.quarantine.add_core_proposal(
+                    target_path=old_rel,
+                    category="profile",
+                    slug=old_slug,
+                    title=old_title,
+                    old_content=old_raw,
+                    new_content=updated_md,
+                    summary=f"{summary} (reverse supersedes backfill by [[{new_slug}]])",
+                )
+                quarantined_proposals.append(
+                    {"id": q_item["id"], "target_path": old_rel, "reason": f"reverse_supersedes:{new_slug}"}
+                )
+                continue
+
+            old_path.write_text(updated_md, encoding="utf-8", newline="\n")
+            if old_rel not in updated_files:
+                updated_files.append(old_rel)
+            backfilled.append({"slug": old_slug, "superseded_by": new_slug, "path": old_rel})
+
+        return backfilled
+
     def run_dream(
         self,
         dry_run: bool = False,
@@ -1109,6 +1222,7 @@ class DreamWorker:
                         p_ep_slug = DATE_PREFIX_RE.sub("", p_ep_raw) or "session-summary"
                         valid_target_slugs.add(f"{today}-{p_ep_slug}")
 
+                effective_supersedes: List[Tuple[str, str]] = []
                 for op in (plan.get("card_operations") or [])[:10]:
                     if not isinstance(op, dict):
                         continue
@@ -1305,6 +1419,19 @@ class DreamWorker:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(rendered_md, encoding="utf-8", newline="\n")
                     updated_files.append(rel_path)
+                    for to_s, tp in sorted(merged_rels.items()):
+                        if tp == "supersedes" and to_s != slug:
+                            effective_supersedes.append((slug, to_s))
+
+                backfilled_superseded_cards = self._sync_reverse_supersedes_locked(
+                    effective_supersedes,
+                    today=today,
+                    summary=summary,
+                    quarantine_enabled=quarantine_enabled,
+                    updated_files=updated_files,
+                    quarantined_proposals=quarantined_proposals,
+                    warnings=warnings,
+                )
 
                 ep = plan.get("episode") or {}
                 if isinstance(ep, dict) and ep.get("create"):
@@ -1401,6 +1528,7 @@ class DreamWorker:
                 "verified_at_auto_refresh_enabled": verified_at_auto_refresh_enabled,
                 "quarantined_proposals": quarantined_proposals,
                 "auto_refreshed_cards": auto_refreshed_cards,
+                "backfilled_superseded_cards": backfilled_superseded_cards,
                 "index_guard_decision": index_guard_decision,
                 "warnings": warnings,
             }
@@ -1413,6 +1541,7 @@ class DreamWorker:
                 "updated_files": updated_files,
                 "quarantined_proposals": quarantined_proposals,
                 "auto_refreshed_cards": auto_refreshed_cards,
+                "backfilled_superseded_cards": backfilled_superseded_cards,
                 "conflict_candidates_loaded": conflict_slugs,
                 "index_guard_decision": index_guard_decision,
                 "gate_decisions": gate_decisions,
