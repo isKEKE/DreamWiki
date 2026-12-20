@@ -1,0 +1,49 @@
+# DreamWiki v4.2 — Standalone Clean-Room Deep Dream Surgeon Compose Example
+#
+# Run on-demand or via a 3-day cron/systemd timer (the triple-AND trigger gate
+# inside `runner.py` ensures zero idle runs when cooldown < 3d, touched L1 < 8,
+# or actionable findings == 0).
+#
+# SECURITY CONTRACT:
+#   - NEVER bind-mount host ~/.gemini, ~/.pi, ~/.codex, ~/.ssh, or your live
+#     personal-memory working tree into this container.
+#   - Use the dedicated `surgeon_auth` named volume for isolated CLI login state.
+
+services:
+  dreamwiki-surgeon:
+    build:
+      context: ..
+      dockerfile: surgeon/Dockerfile
+      args:
+        # Optional: install your preferred Linux agent CLI (agy / pi / codex)
+        SURGEON_AGENT_INSTALL_CMD: "${SURGEON_AGENT_INSTALL_CMD:-}"
+    image: dreamwiki-surgeon:latest
+    container_name: dreamwiki-surgeon
+    profiles: ["manual"]
+    restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - AGY_DISABLE_HOST_HOOKS=1
+      - DREAMWIKI_SURGEON_CLEAN_ROOM=1
+      - DREAMWIKI_HUB_URL=${DREAMWIKI_HUB_URL:-http://192.168.1.16:8788}
+      - MEMORY_API_TOKEN=${MEMORY_API_TOKEN:-}
+      - SURGEON_DRIVER=${SURGEON_DRIVER:-agy-claude}
+      - SURGEON_MODEL=${SURGEON_MODEL:-claude-opus-5.5}
+    volumes:
+      # Isolated named volume ONLY for clean-room CLI auth state (zero personal hooks)
+      - surgeon_auth:/tmp/surgeon_home/.config
+      # Ephemeral scratch workspace mounted per run by runner.py
+      - ${SURGEON_WORKDIR:-./.surgeon_work}:/workspace
+
+volumes:
+  surgeon_auth:
+
+# Example host cron (every 3 days at 03:30; exits immediately if triple-AND gate is closed):
+# 30 3 */3 * * cd /srv/dreamwiki && python3 surgeon/runner.py \
+#   --hub-url http://192.168.1.16:8788 \
+#   --repo-url ssh://git@git.example.com:2222/user/personal-memory.git \
+#   --golden-queries /srv/memory-hub/index/golden_queries.json \
+#   --output-dir /srv/memory-hub/index/surgeon_runs

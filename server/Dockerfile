@@ -16,7 +16,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY embeddings.py indexer.py quarantine.py connectors.py dream_worker.py server.py ./
+COPY embeddings.py indexer.py health_xray.py quarantine.py connectors.py dream_worker.py server.py ./
 COPY static ./static
 
 EXPOSE 8788

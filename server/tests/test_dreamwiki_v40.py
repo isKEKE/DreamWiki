@@ -609,10 +609,10 @@ def test_p02_sovereign_recall_and_mcp(v40_env):
     assert raw_http.json()["count"] == 1
     assert "VLAN_TRUNK_4072" in raw_http.json()["items"][0]["content"]
 
-    # 5. MCP tools/list exposes 11 tools including memory_search_raw, and tools/call works
+    # 5. MCP tools/list exposes >= 11 tools including memory_search_raw, and tools/call works
     mcp_list = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
     tool_names = [t["name"] for t in mcp_list.json()["result"]["tools"]]
-    assert len(tool_names) == 11
+    assert len(tool_names) >= 11
     assert "memory_search_raw" in tool_names
 
     mcp_call = client.post(

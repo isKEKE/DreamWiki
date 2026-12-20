@@ -262,7 +262,7 @@ relations:
 
 ### REST Endpoints
 - `GET /` — Self-contained zero-CDN **60fps Dark Optical-Glass Knowledge Constellation UI** (`UI_LOCALE=en|zh-CN`, live PPR photon-pulse visualizer, `V2` observation-age rings & `freshness_factor` gauges, `T1` hollow rings, conditional Quarantine review modal, and slide-over Markdown/2-hop inspector).
-- `GET /health` — JSON health check (`version: "4.1.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `index_auto_pass_max_ratio`, `default_recall_format`, `recent_pulse_hours`, `auth_enabled`, `embed_status`, `l3_raw_*`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
+- `GET /health` — JSON health check (`version: "4.2.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `l3_archive_half_life_days`, `l3_archive_decay_floor`, `index_auto_pass_max_ratio`, `default_recall_format`, `recent_pulse_hours`, `auth_enabled`, `embed_status`, `l3_raw_*`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
 - `GET /l0-index` — Cached `index.md` text; optional `?include_recent=true&recent_hours=72` appends deterministic zero-LLM `recent_pulse` summary.
 - `POST /recall` — Hybrid + PPR + smooth `volatile` decay recall with Quiet Gate, `exclude_session_id`, `exclude_slugs`, `exclude_raw_refs`, `recall_format` (`pointer` | `excerpt`, server default `excerpt`), `freshness_factor`, and JIT `formatted_hint`.
 - `POST /raw/search` — Explicit full-power L3 cold-tier raw transcript search (supports `date_from`, `date_to`, `workspace`, `tier`; never excludes current session by default).
@@ -271,6 +271,10 @@ relations:
 - `GET /cards/{slug}` & `POST /cards` — Direct read or safe-YAML upsert of a wiki card (returns `409 Conflict` on cross-category slug collision; refreshes only changed card embeddings).
 - `POST /cards/{slug}/verify` — Optional 1-click verify: refreshes `verified_at` to today and upgrades `trust: user_verified` while preserving card body and `relations:` verbatim.
 - `GET /audit/stale` — Lists `volatile` cards exceeding `VOLATILE_STALE_DAYS` (default `60`) with `age_days` and live `freshness_factor`.
+- `GET /audit/health` — Runs the zero-LLM quantile-adaptive full-brain X-Ray (`server/health_xray.py`): P98 unlinked cosine duplicate candidates, IQR/P90 bloated L1 cards, orphan/cold cards, L0 drift/line budget, L0 section audit bundles, and the triple-AND Deep Dream trigger gate (`cooldown >= 3d`, `touched L1 >= 8`, `findings >= 1`).
+- `GET /audit/telemetry?days=7` — Zero-privacy SQLite recall tier shares (L1/L2/L3), card CTR (`card_usage_stats`), and P50/P95 recall latency (`recall_events`).
+- `POST /audit/baseline` — Exports (and optionally saves) an immutable, zero-privacy `dreamwiki.brain_baseline.v1` snapshot for 7-day cycle comparisons.
+- `POST /audit/surgeon-watermark` — Records the latest merged Deep Dream surgeon timestamp and base commit SHA used by the triple-AND trigger gate.
 - `GET /quarantine`, `POST /quarantine/{id}/approve`, `POST /quarantine/{id}/reject` — Inspect, approve (writing to repo + incremental reindex + Git push), or discard staged external clips and high-impact diff proposals.
 - `POST /connectors/clip` — SSRF-hardened (http/https only, DNS IP validation across every redirect hop, 2 MB body cap) Web/Text Quick-Clip routed directly into Quarantine.
 - `POST /connectors/gitea/sync` — Incremental Gitea repository metadata sync into inbox.
@@ -278,7 +282,7 @@ relations:
 - `GET /dream/status`, `POST /dream/test-llm`, `POST /dream/trigger?dry_run=true|false`.
 
 ### Native Streamable HTTP MCP Endpoint (`POST /mcp`)
-Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **11 tools**:
+Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **12 tools**:
 1. `memory_index` — Read L0 `index.md`.
 2. `memory_search` — Hybrid semantic + keyword + weighted directed `numpy` PPR search (`force=true`, bypasses Quiet Gate, includes JIT epistemic hints).
 3. `memory_search_raw` — Explicit L3 cold-tier raw transcript search by query, date range, workspace, or tier (retains current session for post-compaction detail recovery).
@@ -290,3 +294,21 @@ Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **
 9. `memory_quarantine` — List, approve, or reject pending Quarantine items.
 10. `memory_verify_card` — Refresh `verified_at` to today and upgrade `trust: user_verified` without altering card body or `relations:`.
 11. `memory_audit_stale` — List aged `volatile` cards exceeding `VOLATILE_STALE_DAYS` with live `freshness_factor`.
+12. `memory_audit_health` — Run the 0-LLM quantile-adaptive brain X-Ray and inspect the triple-AND Deep Dream trigger gate.
+
+---
+
+## 7. v4.2 Two-Layer Metabolism & Decoupled Clean-Room Deep Dream Surgeon
+
+In `v4.2`, long-term knowledge hygiene is strictly split into **Eyes** (zero-LLM server diagnostics + telemetry) and **Hands** (an optional, decoupled Clean-Room Docker surgeon capability):
+
+1. **Daily Metabolism Prevention (Server-Side, 0 Extra LLM)**:
+   - Same-day Dream batches merge into a single `episodes/YYYY-MM-DD-daily.md` (`DREAM_DAILY_EPISODE_MERGE=true`) and automatically link touched L1 cards so no orphan episodes are created.
+   - Stage 3 emits per-card `change_reason` / `supersedes_reason` written directly into the multi-line Git commit body and `log.md`.
+   - Automatic `/recall` applies smooth recency decay (`L3_ARCHIVE_HALF_LIFE_DAYS=30`, floor `0.55`) strictly to historical `raw_archive` turns (leaving `raw_pending` and explicit `memory_search_raw` undecayed at `1.0x`), while `pointer` mode reserves at least one slot for qualifying L1 cards.
+2. **0-LLM Quantile X-Ray & Triple-AND Gate (`server/health_xray.py`)**:
+   - Uses existing card embeddings and SQLite `card_usage_stats` / `recall_events` telemetry with self-calibrating quantiles (P98 cosine tail, median + 2×IQR length fence) instead of hardcoded thresholds or custom-trained ML models.
+   - Triggers Deep Dream ONLY when all three conditions hold: `cooldown >= 3d` AND `touched L1 cards >= 8` AND `actionable findings >= 1`.
+3. **Decoupled Clean-Room Surgeon (`surgeon/`) & 3 Verification Gates**:
+   - Runs an external strong agent (default `AgyClaudeDriver` targeting idle `Claude Opus 5.5` quota, pluggable to `pi` or `codex`) inside a hook-free container (`AGY_DISABLE_HOST_HOOKS=1`, `validate_clean_room_mounts`) equipped with read-only `dreamwiki-ro` and `surgeon/skills/deep-dream/SKILL.md`.
+   - Commits ONLY to an isolated `deep-dream/YYYY-MM-DD` branch alongside `gc-manifest.json`, gated before human review by **Gate 1** (structure, `<=15%` blast cap, `wiki/profile/*` lock, hard-fact anchor conservation) and **Gate 2** (shadow dual-index A/B `/recall` regression diff on sanitized real 7-day queries), followed by **Gate 3** (`client/audit_brain_cycle.py`) after 7 days in production.

@@ -94,8 +94,18 @@ Every dream cycle commits to your private `personal-memory` Git repo:
 ```bash
 # If MEMORY_API_TOKEN is configured, append: -H "Authorization: Bearer <TOKEN>"
 
-# Service health, version (4.1.0), card count, L3 raw chunks, active embedding endpoint, and v4.1 recall/pulse params
+# Service health, version (4.2.0), card count, L3 raw chunks, active embedding endpoint, and v4.2 recall/decay params
 curl -s https://memory.example.com/health
+
+# Run 0-LLM quantile-adaptive full-brain X-Ray and inspect triple-AND Deep Dream trigger gate
+curl -s https://memory.example.com/audit/health
+
+# Inspect 7-day zero-privacy recall shares (L1/L3), card CTR, and P50/P95 latency
+curl -s "https://memory.example.com/audit/telemetry?days=7"
+
+# Export and persist an immutable Day-0 baseline snapshot
+curl -s -X POST https://memory.example.com/audit/baseline \
+  -H "Content-Type: application/json" -d '{"days":7,"save":true,"label":"day0"}'
 
 # Fetch L0 cognitive map together with deterministic zero-LLM 72h recent pulse
 curl -s "https://memory.example.com/l0-index?include_recent=true"
@@ -136,6 +146,25 @@ You can also ask any connected agent (AGY / Pi / Codex) directly—it will invok
 - **`VOLATILE_STALE_DAYS`** (default `60`): Age threshold at which `/recall` attaches JIT verification guidance and `/audit/stale` includes the card.
 - **`INDEX_AUTO_PASS_MAX_CHANGE_RATIO`** (default `0.20`): Max fraction of changed lines allowed for `index.md` to auto-pass under `QUARANTINE_CORE_INDEX=true` (provided zero existing `[[slug]]` links are removed and injection risk is `none`). Set `0.0` if you want to revert to quarantining every `index.md` change.
 - **`ARCHIVE_RAW_TO_GIT`** (default `true`): Set `false` to keep redacted raw conversation logs strictly inside local `/data/inbox/archive/` without committing them to `raw/` in Git.
+
+### v4.2 Quantile Calibration & 3-Gate Anti-Corruption Verification Playbook
+
+1. **Why Quantiles Instead of Hardcoded Thresholds or Self-Trained ML?**
+   - On a 50–200 card personal brain, training a custom ML classifier overfits immediately, while fixed cosine/length cutoffs break whenever you change embedding models or writing styles.
+   - `server/health_xray.py` computes corpus-relative **P98 pairwise cosine** (excluding already-linked neighbors) and **`max(P90, median + 2×IQR)` length fencing** directly over existing embeddings, falling back to safe small-N floors (`N < 6`) on new repositories.
+2. **Pre-Merge Double Hard Gates (Gate 1 + Gate 2)**:
+   - **Gate 1 (`run_structure_and_fact_gate`)** enforces 0 broken wikilinks, `index.md <= 135` lines, bidirectional `supersedes`, `wiki/profile/*` isolation, `<= 15%` L1 blast radius, and hard-fact anchor conservation (inline commands, paths, URLs/ports, version/metric constraints, and negative red-lines) unless explicitly justified in `gc-manifest.json -> dropped_facts`.
+   - **Gate 2 (`run_shadow_recall_diff`)** instantiates shadow before/after `MemoryIndex` copies and runs real sanitized 7-day queries (`golden_queries.json`) to block any surgical edit that causes previously hitting cards to vanish or drop `> 0.12` in score.
+3. **7-Day Production Cycle Audit (Gate 3)**:
+   - Seven days after deploying `v4.2` or merging a Deep Dream branch, compare live server + client metrics against your frozen Day-0 snapshot:
+     ```bash
+     python client/audit_brain_cycle.py \
+       --baseline day0_baseline.json \
+       --hub-url http://<SERVER_IP>:8788 \
+       --days 7 \
+       --out-json cycle_day7_report.json
+     ```
+   - Verify L3 pointer share decreases, L1 card CTR rises or holds steady, P95 recall latency stays flat, and orphan ratios trend down before considering any Dream model downgrade.
 
 ---
 

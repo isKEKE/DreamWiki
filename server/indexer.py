@@ -155,6 +155,21 @@ def get_l3_archive_min_score() -> float:
         return 0.52
 
 
+def get_l3_archive_half_life_days() -> float:
+    try:
+        return max(1.0, float(os.environ.get("L3_ARCHIVE_HALF_LIFE_DAYS", "30")))
+    except Exception:
+        return 30.0
+
+
+def get_l3_archive_decay_floor() -> float:
+    try:
+        val = float(os.environ.get("L3_ARCHIVE_DECAY_FLOOR", "0.55"))
+        return max(0.1, min(1.0, val))
+    except Exception:
+        return 0.55
+
+
 def get_default_recall_format() -> str:
     raw = os.environ.get("MEMORY_RECALL_FORMAT", "excerpt").strip().lower()
     return "pointer" if raw == "pointer" else "excerpt"
@@ -396,6 +411,36 @@ def compute_freshness_factor(
         return 1.0
     hl = get_volatile_half_life_days() if half_life_days is None else max(1.0, float(half_life_days))
     fl = get_volatile_decay_floor() if decay_floor is None else max(0.1, min(1.0, float(decay_floor)))
+    factor = fl + (1.0 - fl) * (0.5 ** (float(age_days) / hl))
+    return round(max(fl, min(1.0, factor)), 4)
+
+
+def compute_l3_recency_factor(
+    tier: str,
+    turn_date: str,
+    today: Optional[datetime.date] = None,
+    half_life_days: Optional[float] = None,
+    decay_floor: Optional[float] = None,
+) -> float:
+    """Compute smooth exponential recency multiplier for historical `raw_archive` L3 turns only.
+
+    Today's unconsolidated `raw_pending` turns always stay at 1.0x; explicit `search_raw()` never calls this.
+    """
+    if (tier or "").strip().lower() != "raw_archive":
+        return 1.0
+    d_str = normalize_date_str(turn_date)[:10]
+    if not d_str:
+        return 1.0
+    try:
+        d_turn = datetime.date.fromisoformat(d_str)
+    except ValueError:
+        return 1.0
+    ref_day = _resolve_as_of_date(today)
+    age_days = (ref_day - d_turn).days
+    if age_days <= 0:
+        return 1.0
+    hl = get_l3_archive_half_life_days() if half_life_days is None else max(1.0, float(half_life_days))
+    fl = get_l3_archive_decay_floor() if decay_floor is None else max(0.1, min(1.0, float(decay_floor)))
     factor = fl + (1.0 - fl) * (0.5 ** (float(age_days) / hl))
     return round(max(fl, min(1.0, factor)), 4)
 
@@ -935,6 +980,37 @@ class MemoryIndex:
                     tokenize = 'unicode61'
                 )
                 """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS card_usage_stats (
+                    slug TEXT PRIMARY KEY,
+                    recall_hits INTEGER NOT NULL DEFAULT 0,
+                    pointer_hits INTEGER NOT NULL DEFAULT 0,
+                    read_hits INTEGER NOT NULL DEFAULT 0,
+                    last_recalled_at TEXT,
+                    last_read_at TEXT
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS recall_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts TEXT NOT NULL,
+                    recall_format TEXT NOT NULL,
+                    l1_hits INTEGER NOT NULL DEFAULT 0,
+                    l2_hits INTEGER NOT NULL DEFAULT 0,
+                    l3_hits INTEGER NOT NULL DEFAULT 0,
+                    skipped INTEGER NOT NULL DEFAULT 0,
+                    latency_ms REAL NOT NULL DEFAULT 0.0,
+                    surfaced_slugs_json TEXT NOT NULL DEFAULT '[]'
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_recall_events_ts "
+                "ON recall_events (ts DESC)"
             )
             conn.commit()
 
@@ -2217,6 +2293,8 @@ class MemoryIndex:
         qvec: Optional[np.ndarray] = None,
         exclude_session_id: Optional[str] = None,
         exclude_raw_refs: Optional[Sequence[str]] = None,
+        apply_recency_decay: bool = False,
+        as_of_date: Optional[datetime.date] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[np.ndarray]]:
         if not is_l3_raw_enabled() or not self.raw_chunks:
             return [], qvec
@@ -2269,6 +2347,17 @@ class MemoryIndex:
             eligible_ids, fts_scores, vec_scores, profile, has_vec=has_vec
         )
 
+        recency_factors: Dict[str, float] = {}
+        if apply_recency_decay:
+            ref_day = _resolve_as_of_date(as_of_date)
+            for cid in list(fused.keys()):
+                ch = self.raw_chunks[cid]
+                rf = compute_l3_recency_factor(ch["tier"], ch["turn_date"], today=ref_day)
+                recency_factors[cid] = rf
+                if rf < 0.995:
+                    fused[cid] = fused[cid] * rf
+                    reasons.setdefault(cid, []).append(f"l3-decay({rf:.2f}x)")
+
         # Deduplicate multiple sub-chunks of the same turn_uid, keeping highest-scoring sub-chunk
         best_by_turn: Dict[str, Tuple[str, float]] = {}
         for cid, sc in sorted(fused.items(), key=lambda x: x[1], reverse=True):
@@ -2297,6 +2386,7 @@ class MemoryIndex:
                     "session_id": ch["session_id"],
                     "source_ref": ch["source_ref"],
                     "score": round(sc, 3),
+                    "recency_factor": recency_factors.get(cid, 1.0),
                     "reasons": reasons.get(cid, []),
                     "snippet": snippet,
                     "content": content,
@@ -2370,7 +2460,22 @@ class MemoryIndex:
             return "", [], []
 
         candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        selected = candidates[: max(1, int(max_items))]
+        limit = max(1, int(max_items))
+        has_l1_card = any(it.get("tier", "L1_card") == "L1_card" for it in items)
+        if has_l1_card and limit >= 2:
+            # L1 Sovereign Slot Protection: allow at most 1 L3 raw pointer when qualifying L1 cards exist
+            selected = []
+            raw_count = 0
+            for cand in candidates:
+                if cand[2] == "raw":
+                    if raw_count >= 1:
+                        continue
+                    raw_count += 1
+                selected.append(cand)
+                if len(selected) >= limit:
+                    break
+        else:
+            selected = candidates[:limit]
 
         lines: List[str] = []
         surfaced_cards: List[Dict[str, Any]] = []
@@ -2448,6 +2553,7 @@ class MemoryIndex:
         exclude_slugs: Optional[Sequence[str]] = None,
         exclude_raw_refs: Optional[Sequence[str]] = None,
         recall_format: Optional[str] = None,
+        record_telemetry: bool = True,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         today = _resolve_as_of_date(as_of_date)
@@ -2464,10 +2570,19 @@ class MemoryIndex:
         if not force:
             skip, reason = should_skip_recall(query)
             if skip:
+                skip_latency = round((time.perf_counter() - t0) * 1000, 1)
+                if record_telemetry:
+                    self.record_recall_telemetry(
+                        recall_format=eff_format,
+                        items=[],
+                        raw_items=[],
+                        latency_ms=skip_latency,
+                        skipped=True,
+                    )
                 return {
                     "skipped": True,
                     "skip_reason": reason,
-                    "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                    "latency_ms": skip_latency,
                     "embed_status": self.embed_status,
                     "as_of_date": today.isoformat(),
                     "items": [],
@@ -2683,10 +2798,12 @@ class MemoryIndex:
                         qvec=shared_qvec,
                         exclude_session_id=ex_sid,
                         exclude_raw_refs=ex_raw_refs,
+                        apply_recency_decay=True,
+                        as_of_date=today,
                     )
                     l3_trigger_reason = "explicit_always"
                 else:
-                    # 1. Recent unconsolidated pending turns (zero daytime amnesia window)
+                    # 1. Recent unconsolidated pending turns (zero daytime amnesia window; never decayed)
                     # In pointer mode, strictly respect requested min_score (never bypass)
                     pending_hits, shared_qvec = self._search_raw_locked(
                         query,
@@ -2696,6 +2813,8 @@ class MemoryIndex:
                         qvec=shared_qvec,
                         exclude_session_id=ex_sid,
                         exclude_raw_refs=ex_raw_refs,
+                        apply_recency_decay=False,
+                        as_of_date=today,
                     )
                     raw_items.extend(pending_hits)
 
@@ -2717,6 +2836,8 @@ class MemoryIndex:
                                 qvec=shared_qvec,
                                 exclude_session_id=ex_sid,
                                 exclude_raw_refs=ex_raw_refs,
+                                apply_recency_decay=True,
+                                as_of_date=today,
                             )
                             seen_uids = {x["turn_uid"] for x in raw_items}
                             for ah in arch_hits:
@@ -2823,10 +2944,20 @@ class MemoryIndex:
 
             formatted = "\n".join(lines)
 
+        final_latency = round((time.perf_counter() - t0) * 1000, 1)
+        if record_telemetry:
+            self.record_recall_telemetry(
+                recall_format=eff_format,
+                items=items,
+                raw_items=raw_items,
+                latency_ms=final_latency,
+                skipped=False,
+            )
+
         return {
             "skipped": False,
             "skip_reason": "",
-            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "latency_ms": final_latency,
             "embed_status": self.embed_status,
             "as_of_date": today.isoformat(),
             "items": items,
@@ -2836,6 +2967,286 @@ class MemoryIndex:
             "graph_trace": graph_trace,
             "diagnostics": diagnostics,
         }
+
+    # -------- Zero-Privacy SQLite Recall & CTR Telemetry (v4.2) --------
+
+    def record_recall_telemetry(
+        self,
+        *,
+        recall_format: str,
+        items: List[Dict[str, Any]],
+        raw_items: List[Dict[str, Any]],
+        latency_ms: float,
+        skipped: bool = False,
+        ts: Optional[str] = None,
+    ) -> None:
+        """Persist zero-privacy recall metrics and per-card exposure counts (fail-open)."""
+        now_iso = ts or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        l1_hits = sum(1 for it in items if it.get("tier") == "L1_card")
+        l2_hits = sum(1 for it in items if it.get("tier") == "L2_episode")
+        l3_hits = len(raw_items)
+        surfaced_slugs = [str(it.get("slug") or "") for it in items if it.get("slug")]
+        is_pointer = 1 if str(recall_format or "").lower() == "pointer" else 0
+        try:
+            with self.lock:
+                with sqlite3.connect(self.db_path) as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO recall_events
+                        (ts, recall_format, l1_hits, l2_hits, l3_hits, skipped, latency_ms, surfaced_slugs_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            now_iso,
+                            str(recall_format or "excerpt"),
+                            l1_hits,
+                            l2_hits,
+                            l3_hits,
+                            1 if skipped else 0,
+                            float(latency_ms),
+                            json.dumps(surfaced_slugs, ensure_ascii=False),
+                        ),
+                    )
+                    for slug in surfaced_slugs:
+                        conn.execute(
+                            """
+                            INSERT INTO card_usage_stats (slug, recall_hits, pointer_hits, read_hits, last_recalled_at)
+                            VALUES (?, 1, ?, 0, ?)
+                            ON CONFLICT(slug) DO UPDATE SET
+                                recall_hits = recall_hits + 1,
+                                pointer_hits = pointer_hits + ?,
+                                last_recalled_at = excluded.last_recalled_at
+                            """,
+                            (slug, is_pointer, now_iso, is_pointer),
+                        )
+                    conn.commit()
+        except Exception:
+            pass
+
+    def record_card_read(self, slug: str, *, ts: Optional[str] = None) -> None:
+        """Increment explicit card read hit counter in SQLite (fail-open, zero privacy)."""
+        clean_slug = Path(str(slug or "").strip().strip("[]")).stem.lower()
+        if not clean_slug:
+            return
+        now_iso = ts or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        try:
+            with self.lock:
+                with sqlite3.connect(self.db_path) as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO card_usage_stats (slug, recall_hits, pointer_hits, read_hits, last_read_at)
+                        VALUES (?, 0, 0, 1, ?)
+                        ON CONFLICT(slug) DO UPDATE SET
+                            read_hits = read_hits + 1,
+                            last_read_at = excluded.last_read_at
+                        """,
+                        (clean_slug, now_iso),
+                    )
+                    conn.commit()
+        except Exception:
+            pass
+
+    def get_card_usage_map(self) -> Dict[str, Dict[str, Any]]:
+        out: Dict[str, Dict[str, Any]] = {}
+        try:
+            with self.lock:
+                with sqlite3.connect(self.db_path) as conn:
+                    rows = conn.execute(
+                        "SELECT slug, recall_hits, pointer_hits, read_hits, last_recalled_at, last_read_at "
+                        "FROM card_usage_stats"
+                    ).fetchall()
+            for r in rows:
+                out[str(r[0])] = {
+                    "recall_hits": int(r[1] or 0),
+                    "pointer_hits": int(r[2] or 0),
+                    "read_hits": int(r[3] or 0),
+                    "last_recalled_at": r[4],
+                    "last_read_at": r[5],
+                }
+        except Exception:
+            pass
+        return out
+
+    def get_telemetry_summary(self, days: int = 7) -> Dict[str, Any]:
+        """Aggregate zero-privacy recall tier shares, latency percentiles, and card CTR."""
+        win_days = max(1, min(365, int(days)))
+        cutoff = (
+            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=win_days)
+        ).isoformat(timespec="seconds")
+
+        events: List[Tuple[Any, ...]] = []
+        usage_map = self.get_card_usage_map()
+        try:
+            with self.lock:
+                with sqlite3.connect(self.db_path) as conn:
+                    events = conn.execute(
+                        "SELECT ts, recall_format, l1_hits, l2_hits, l3_hits, skipped, latency_ms "
+                        "FROM recall_events WHERE ts >= ? ORDER BY ts DESC",
+                        (cutoff,),
+                    ).fetchall()
+        except Exception:
+            events = []
+
+        total_recalls = len(events)
+        skipped_recalls = sum(1 for e in events if int(e[5] or 0) == 1)
+        active_events = [e for e in events if int(e[5] or 0) == 0]
+        active_recalls = len(active_events)
+        pointer_recalls = sum(1 for e in active_events if str(e[1] or "") == "pointer")
+        excerpt_recalls = active_recalls - pointer_recalls
+
+        total_l1 = sum(int(e[2] or 0) for e in active_events)
+        total_l2 = sum(int(e[3] or 0) for e in active_events)
+        total_l3 = sum(int(e[4] or 0) for e in active_events)
+        total_hits = total_l1 + total_l2 + total_l3
+
+        lat_source = [float(e[6] or 0.0) for e in (active_events or events)]
+        if lat_source:
+            arr = np.array(lat_source, dtype=np.float64)
+            p50 = round(float(np.percentile(arr, 50)), 2)
+            p95 = round(float(np.percentile(arr, 95)), 2)
+            mean_ms = round(float(np.mean(arr)), 2)
+        else:
+            p50 = p95 = mean_ms = 0.0
+
+        total_recall_hits = sum(v["recall_hits"] for v in usage_map.values())
+        total_pointer_hits = sum(v["pointer_hits"] for v in usage_map.values())
+        total_read_hits = sum(v["read_hits"] for v in usage_map.values())
+        overall_ctr = round(total_read_hits / total_recall_hits, 4) if total_recall_hits > 0 else 0.0
+        pointer_ctr = round(total_read_hits / total_pointer_hits, 4) if total_pointer_hits > 0 else 0.0
+
+        ranked_cards = []
+        zero_read_high_exposure = []
+        for slug, st in usage_map.items():
+            rh = st["recall_hits"]
+            ph = st["pointer_hits"]
+            rd = st["read_hits"]
+            ctr = round(rd / rh, 4) if rh > 0 else 0.0
+            entry = {
+                "slug": slug,
+                "recall_hits": rh,
+                "pointer_hits": ph,
+                "read_hits": rd,
+                "ctr": ctr,
+                "last_recalled_at": st["last_recalled_at"],
+                "last_read_at": st["last_read_at"],
+            }
+            ranked_cards.append(entry)
+            if rh >= 3 and rd == 0:
+                zero_read_high_exposure.append(entry)
+
+        ranked_cards.sort(key=lambda x: (-x["read_hits"], -x["recall_hits"], x["slug"]))
+        zero_read_high_exposure.sort(key=lambda x: (-x["recall_hits"], x["slug"]))
+
+        return {
+            "schema_version": "dreamwiki.telemetry.v1",
+            "window_days": win_days,
+            "zero_privacy_prose": True,
+            "recalls": {
+                "total": total_recalls,
+                "active": active_recalls,
+                "skipped": skipped_recalls,
+                "pointer": pointer_recalls,
+                "excerpt": excerpt_recalls,
+                "total_l1_hits": total_l1,
+                "total_l2_hits": total_l2,
+                "total_l3_hits": total_l3,
+                "l1_share": round(total_l1 / total_hits, 4) if total_hits > 0 else 0.0,
+                "l2_share": round(total_l2 / total_hits, 4) if total_hits > 0 else 0.0,
+                "l3_share": round(total_l3 / total_hits, 4) if total_hits > 0 else 0.0,
+                "latency_p50_ms": p50,
+                "latency_p95_ms": p95,
+                "latency_mean_ms": mean_ms,
+            },
+            "card_stats": {
+                "tracked_cards": len(usage_map),
+                "total_recall_hits": total_recall_hits,
+                "total_pointer_hits": total_pointer_hits,
+                "total_read_hits": total_read_hits,
+                "overall_ctr": overall_ctr,
+                "pointer_ctr": pointer_ctr,
+                "top_cards": ranked_cards[:15],
+                "zero_read_high_exposure": zero_read_high_exposure[:15],
+            },
+        }
+
+    def export_brain_baseline(
+        self,
+        *,
+        days: int = 7,
+        xray_summary: Optional[Dict[str, Any]] = None,
+        label: str = "",
+        save_path: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        """Export an immutable, zero-privacy brain health & telemetry baseline snapshot."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        graph = self.get_graph()
+        g_stats = graph.get("stats", {})
+        with self.lock:
+            l1_lengths = [
+                len(str(d.get("body") or ""))
+                for d in self.docs.values()
+                if d.get("category") != "episodes" and d.get("status") != "abandoned" and not d.get("superseded_by")
+            ]
+            orphan_l1 = sum(
+                1
+                for s, d in self.docs.items()
+                if d.get("category") != "episodes"
+                and not d.get("superseded_by")
+                and (len(self.inbound_edges.get(s, [])) + len(self.outbound_edges.get(s, []))) == 0
+            )
+            orphan_ep = sum(
+                1
+                for s, d in self.docs.items()
+                if d.get("category") == "episodes"
+                and (len(self.inbound_edges.get(s, [])) + len(self.outbound_edges.get(s, []))) == 0
+            )
+            l0_text = self.get_l0_index()
+            l0_lines = len(l0_text.splitlines()) if l0_text else 0
+            l0_clean = CODE_SPAN_RE.sub("", l0_text or "")
+            l0_slugs = len({Path(m.strip()).stem.lower() for m in WIKILINK_RE.findall(l0_clean) if m.strip()})
+            l3_stats = self.get_l3_stats()
+
+        if l1_lengths:
+            arr = np.array(l1_lengths, dtype=np.float64)
+            med_len = int(round(float(np.median(arr))))
+            p90_len = int(round(float(np.percentile(arr, 90))))
+            total_l1_chars = int(sum(l1_lengths))
+        else:
+            med_len = p90_len = total_l1_chars = 0
+
+        snapshot: Dict[str, Any] = {
+            "schema_version": "dreamwiki.brain_baseline.v1",
+            "captured_at": now_iso,
+            "label": str(label or "").strip()[:64],
+            "window_days": max(1, int(days)),
+            "zero_privacy_prose": True,
+            "corpus": {
+                "node_count": g_stats.get("node_count", 0),
+                "active_l1_count": len(l1_lengths),
+                "episode_count": g_stats.get("category_counts", {}).get("episodes", 0),
+                "edge_count": g_stats.get("edge_count", 0),
+                "typed_edge_count": g_stats.get("typed_edge_count", 0),
+                "supersedes_count": g_stats.get("predicate_counts", {}).get("supersedes", 0),
+                "orphan_l1_count": orphan_l1,
+                "orphan_episode_count": orphan_ep,
+                "total_l1_chars": total_l1_chars,
+                "median_l1_chars": med_len,
+                "p90_l1_chars": p90_len,
+                "l0_line_count": l0_lines,
+                "l0_registered_slugs": l0_slugs,
+            },
+            "l3_stats": l3_stats,
+            "telemetry": self.get_telemetry_summary(days=days),
+        }
+        if xray_summary is not None:
+            snapshot["xray_summary"] = xray_summary
+
+        if save_path is not None:
+            p = Path(save_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+            snapshot["saved_path"] = str(p)
+        return snapshot
 
     def get_card(self, slug_or_path: str, as_of_date: Optional[datetime.date] = None) -> Optional[Dict[str, Any]]:
         key = slug_or_path.strip().strip("[]").replace("\\", "/")

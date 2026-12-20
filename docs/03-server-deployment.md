@@ -57,7 +57,7 @@ Copy **all** runtime server modules and the static Constellation UI into `/srv/m
 
 ```bash
 cp server/Dockerfile server/requirements.txt \
-   server/embeddings.py server/indexer.py server/quarantine.py server/connectors.py \
+   server/embeddings.py server/indexer.py server/health_xray.py server/quarantine.py server/connectors.py \
    server/dream_worker.py server/server.py \
    /srv/memory-hub/app/
 cp -r server/static /srv/memory-hub/app/static
@@ -230,3 +230,32 @@ For top-tier bilingual CJK+English semantic precision at **\$0 cloud cost** with
    EMBED_COOLDOWN_S=30
    ```
    When Windows is online, DreamWiki hits the RTX GPU (~3–8 ms); when Windows powers off, the 300ms fast-fail circuit-breaker routes seamlessly to `qwen3-embed-nas` (~200 ms) in the exact same vector space with zero backfill drift.
+
+---
+
+## 7. Optional v4.2 Decoupled Clean-Room Deep Dream Surgeon Container
+
+The server remains a lightweight single container with **zero** extra LLMs. To run periodic global deduplication, contradiction resolution, and anti-bloat splitting using an external strong agent (default `AGY` + idle `Claude Opus 5.5` quota, pluggable to `pi` / `codex`):
+
+1. **Build the Clean-Room image** (never copies host credentials or personal hooks; `AGY_DISABLE_HOST_HOOKS=1` is baked in):
+   ```bash
+   docker build -f surgeon/Dockerfile -t dreamwiki-surgeon:latest .
+   ```
+   Pass `--build-arg SURGEON_AGENT_INSTALL_CMD="..."` if bundling a Linux agent CLI inside the image.
+2. **Freeze a Day-0 baseline & extract sanitized 7-day golden queries**:
+   ```bash
+   curl -s -X POST http://<SERVER_IP>:8788/audit/baseline \
+     -H "Content-Type: application/json" -d '{"days":7,"save":true,"label":"day0"}' > day0_baseline.json
+   python surgeon/verify_gates.py extract-golden \
+     --brain-dir ~/.gemini/antigravity/brain --days 7 --out golden_queries.json
+   ```
+3. **Run an isolated dry-run cycle** (automatically checks the triple-AND gate, clones to `deep-dream/YYYY-MM-DD`, and runs Gate 1 + Gate 2 without touching `main`):
+   ```bash
+   python surgeon/runner.py \
+     --hub-url http://<SERVER_IP>:8788 \
+     --repo-url ssh://git@<YOUR_GIT_HOST>:2222/<USER>/personal-memory.git \
+     --golden-queries golden_queries.json \
+     --output-dir ./surgeon_runs/latest \
+     --dry-run
+   ```
+   See `surgeon/docker-compose.surgeon.example.yaml` for standalone named-volume auth (`surgeon_auth`) and 3-day cron scheduling. After manually approving and merging an isolated branch into `main`, refresh the server watermark via `POST /audit/surgeon-watermark`.

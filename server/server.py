@@ -19,12 +19,15 @@ from pydantic import BaseModel, Field
 
 from connectors import ConnectorManager, SSRFBlockedError
 from dream_worker import ALLOWED_CATEGORIES, DreamWorker
+from health_xray import HealthXRayConfig, record_surgeon_watermark, run_brain_xray
 from indexer import (
     FRONTMATTER_RE,
     PREDICATES,
     MemoryIndex,
     compute_epistemic_state,
     get_default_recall_format,
+    get_l3_archive_decay_floor,
+    get_l3_archive_half_life_days,
     get_recent_pulse_hours,
     get_ui_locale,
     get_volatile_decay_floor,
@@ -39,7 +42,7 @@ from indexer import (
 )
 from quarantine import QuarantineStore, get_index_auto_pass_max_ratio
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -91,8 +94,18 @@ def git_run(args: List[str], check: bool = False) -> Tuple[int, str, str]:
             ["git", "config", "--global", "--add", "safe.directory", str(REPO_DIR)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
-        r = subprocess.run(["git", *args], cwd=str(REPO_DIR), env=env, capture_output=True, text=True)
+        r = subprocess.run(
+            ["git", *args],
+            cwd=str(REPO_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         if check and r.returncode != 0:
             raise RuntimeError(f"git {args} failed: {r.stderr or r.stdout}")
         return r.returncode, r.stdout.strip(), r.stderr.strip()
@@ -108,7 +121,13 @@ def git_sync_push(commit_msg: str) -> Dict[str, Any]:
         _, status, _ = git_run(["status", "--porcelain"])
         if not status:
             return {"committed": False, "pushed": False, "note": "nothing_to_commit"}
-        rc_c, out_c, err_c = git_run(["commit", "-m", commit_msg])
+        msg_norm = (commit_msg or "dream: update").replace("\r\n", "\n").strip()
+        if "\n\n" in msg_norm:
+            subj, body = msg_norm.split("\n\n", 1)
+            commit_args = ["commit", "-m", subj.strip(), "-m", body.strip()]
+        else:
+            commit_args = ["commit", "-m", msg_norm]
+        rc_c, out_c, err_c = git_run(commit_args)
         if rc_c != 0:
             return {"committed": False, "pushed": False, "error": err_c or out_c}
         if not GIT_REMOTE_URL:
@@ -273,6 +292,18 @@ class ApproveQuarantineRequest(BaseModel):
 
 class RejectQuarantineRequest(BaseModel):
     reason: str = ""
+
+
+class BaselineRequest(BaseModel):
+    days: int = Field(default=7, ge=1, le=365)
+    save: bool = False
+    label: str = ""
+
+
+class SurgeonWatermarkRequest(BaseModel):
+    commit_sha: str = ""
+    note: str = ""
+    date: Optional[str] = None
 
 
 def _safe_slug(raw: str) -> str:
@@ -573,6 +604,8 @@ def health():
         "l3_raw_pending": l3_st.get("raw_pending_chunks", 0),
         "l3_raw_archive": l3_st.get("raw_archive_chunks", 0),
         "l3_raw_vectors": l3_st.get("raw_vectors_ready", 0),
+        "l3_archive_half_life_days": get_l3_archive_half_life_days(),
+        "l3_archive_decay_floor": get_l3_archive_decay_floor(),
         "default_recall_format": get_default_recall_format(),
         "recent_pulse_hours": get_recent_pulse_hours(),
         "pending_inbox": ds["pending_items"],
@@ -803,6 +836,7 @@ def read_card_http(slug: str):
     card = index.get_card(slug)
     if not card:
         return JSONResponse({"error": f"card not found: {slug}"}, status_code=404)
+    index.record_card_read(card["slug"])
     return card
 
 
@@ -818,6 +852,69 @@ def verify_card_http(slug: str, req: Optional[VerifyCardRequest] = Body(default=
 @app.get("/audit/stale")
 def audit_stale(days: Optional[int] = None):
     return index.get_stale_cards(stale_days=days)
+
+
+@app.get("/audit/health")
+def audit_health(
+    cooldown_days: Optional[int] = None,
+    min_touched_cards: Optional[int] = None,
+    as_of_date: Optional[str] = None,
+):
+    cfg = HealthXRayConfig.from_env(
+        cooldown_days=cooldown_days,
+        min_touched_l1_cards=min_touched_cards,
+    )
+    ref_date: Optional[datetime.date] = None
+    if as_of_date:
+        try:
+            ref_date = datetime.date.fromisoformat(as_of_date[:10])
+        except ValueError:
+            ref_date = None
+    return run_brain_xray(index, REPO_DIR, INDEX_DIR, cfg=cfg, as_of_date=ref_date)
+
+
+@app.get("/audit/telemetry")
+def audit_telemetry(days: int = 7):
+    return index.get_telemetry_summary(days=days)
+
+
+@app.post("/audit/baseline")
+def audit_baseline(req: Optional[BaselineRequest] = Body(default=None)):
+    opts = req or BaselineRequest()
+    xray = run_brain_xray(index, REPO_DIR, INDEX_DIR)
+    xray_summary = {
+        "actionable_findings_count": xray.get("actionable_findings_count", 0),
+        "duplicate_candidates_count": len(xray.get("duplicate_candidates", {}).get("candidates", [])),
+        "bloated_cards_count": len(xray.get("length_outliers", {}).get("bloated_cards", [])),
+        "orphan_l1_count": len(xray.get("orphan_l1_cards", [])),
+        "orphan_episode_ratio": xray.get("corpus", {}).get("orphan_episode_ratio", 0.0),
+        "trigger_should_run": xray.get("trigger_gate", {}).get("should_trigger", False),
+    }
+    save_path: Optional[Path] = None
+    if opts.save:
+        safe_lbl = _safe_slug(opts.label) or "snapshot"
+        ts_tag = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        save_path = INDEX_DIR / "baselines" / f"brain_baseline_{ts_tag}_{safe_lbl}.json"
+    return index.export_brain_baseline(
+        days=opts.days,
+        xray_summary=xray_summary,
+        label=opts.label,
+        save_path=save_path,
+    )
+
+
+@app.post("/audit/surgeon-watermark")
+def audit_surgeon_watermark(req: Optional[SurgeonWatermarkRequest] = Body(default=None)):
+    opts = req or SurgeonWatermarkRequest()
+    ref_date: Optional[datetime.date] = None
+    if opts.date:
+        try:
+            ref_date = datetime.date.fromisoformat(opts.date[:10])
+        except ValueError:
+            ref_date = None
+    commit_sha = opts.commit_sha.strip() or git_head()
+    wm = record_surgeon_watermark(INDEX_DIR, commit_sha=commit_sha, as_of_date=ref_date, note=opts.note)
+    return {"ok": True, "watermark": wm}
 
 
 # ---------------- Quarantine Governance Endpoints (/quarantine) ----------------
@@ -1055,6 +1152,17 @@ MCP_TOOLS = [
             },
         },
     },
+    {
+        "name": "memory_audit_health",
+        "description": "Run a zero-LLM quantile-adaptive full-brain X-Ray across L0/L1/L2/graph/telemetry: duplicate P98 pairs, bloated IQR cards, orphans/cold cards, L0 drift, section audit bundles, and the triple-AND Deep Dream trigger gate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cooldown_days": {"type": "integer", "minimum": 0, "description": "Optional cooldown override in days."},
+                "min_touched_cards": {"type": "integer", "minimum": 0, "description": "Optional min touched L1 cards override."},
+            },
+        },
+    },
 ]
 
 
@@ -1093,6 +1201,7 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         card = index.get_card(raw_target)
         if not card:
             return _mcp_text_result(f"Card not found: {raw_target}", is_error=True)
+        index.record_card_read(card["slug"])
         out_rels = [f"{e['type']} -> [[{e['slug']}]]" for e in card.get("outbound", [])]
         in_rels = [f"[[{e['slug']}]] -{e['type']}->" for e in card.get("inbound", [])]
         out = (
@@ -1186,6 +1295,15 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "memory_audit_stale":
         days = args.get("days")
         res = index.get_stale_cards(stale_days=int(days) if days is not None else None)
+        return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
+    if name == "memory_audit_health":
+        cd = args.get("cooldown_days")
+        mt = args.get("min_touched_cards")
+        cfg = HealthXRayConfig.from_env(
+            cooldown_days=int(cd) if cd is not None else None,
+            min_touched_l1_cards=int(mt) if mt is not None else None,
+        )
+        res = run_brain_xray(index, REPO_DIR, INDEX_DIR, cfg=cfg)
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     return _mcp_text_result(f"Unknown tool: {name}", is_error=True)
 

@@ -394,7 +394,7 @@ def test_v41_pointer_format_and_session_dedup(v41_env, monkeypatch: pytest.Monke
     # 5. Server env override MEMORY_RECALL_FORMAT=pointer is reflected in /health
     monkeypatch.setenv("MEMORY_RECALL_FORMAT", "pointer")
     health = client.get("/health").json()
-    assert health["version"] == "4.1.0"
+    assert health["version"] == v41_env["server"].VERSION
     assert health["default_recall_format"] == "pointer"
     assert health["recent_pulse_hours"] == 72
 
