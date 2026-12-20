@@ -8,7 +8,7 @@
 
 <br />
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square&labelColor=0f172a)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square&labelColor=0f172a)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-38bdf8?style=flat-square&labelColor=0f172a)](server/Dockerfile)
 [![MCP: 11 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(11%20%E5%B7%A5%E5%85%B7)-10b981?style=flat-square&labelColor=0f172a)](#支持的-harness-与-mcp)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20%E7%BA%AFCPU-818cf8?style=flat-square&labelColor=0f172a)](#系统架构)
@@ -271,7 +271,7 @@ DreamWiki 本地自托管 **$0/月** —— 没有云端厂商锁定，没有 Sa
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 协议（源码可用：对除 Anthropic, PBC 及其关联方、爬虫与训练管线外的所有人提供 MIT 风格许可）。
 
 ---
 

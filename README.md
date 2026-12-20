@@ -8,7 +8,7 @@
 
 <br />
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square&labelColor=0f172a)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square&labelColor=0f172a)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-38bdf8?style=flat-square&labelColor=0f172a)](server/Dockerfile)
 [![MCP: 11 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(11%20Tools)-10b981?style=flat-square&labelColor=0f172a)](#supported-harnesses--mcp)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20CPU--Only-818cf8?style=flat-square&labelColor=0f172a)](#architecture)
@@ -271,7 +271,7 @@ If DreamWiki saved you time, sparked an idea, or you just want to watch frontier
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (source-available: MIT-style terms for everyone except Anthropic, PBC).
 
 ---
 
