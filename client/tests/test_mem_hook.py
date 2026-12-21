@@ -571,3 +571,134 @@ def test_agy_stop_human_sends_stable_turn_key_across_async_wakeups(
     assert tk1 == tk2
     assert tk3 != tk1
     assert "Final synthesis" in calls[1][2]["assistant_output"]
+
+
+
+def test_long_session_pulse_delta_respects_cooldown_and_advances_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R8 (v4.3): Long session skips pulse_since within cooldown, piggybacks 1-line [Pulse Delta] after cooldown without re-sending L0, and advances cursor."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    monkeypatch.setattr(mod, "PULSE_DELTA_COOLDOWN_SEC", 900)
+    transcript = _write_transcript(
+        tmp_path / "long_sess.jsonl",
+        [{"type": "USER_INPUT", "step_index": 1, "content": "First turn"}],
+    )
+
+    now_box = [1_700_000_000]
+    monkeypatch.setattr(mod.time, "time", lambda: now_box[0])
+
+    recall_payloads: List[Dict[str, Any]] = []
+    l0_calls = 0
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        nonlocal l0_calls
+        if path.startswith("/l0-index"):
+            l0_calls += 1
+            return {
+                "content": "# L0 Map",
+                "recent_pulse": "[Recent 72h Pulse]\n- [2026-12-20 digest agy/DreamWiki #aaaa1111 2t] Initial",
+                "recent_pulse_cursor": "2026-12-20T10:00:00+00:00",
+            }
+        if path == "/recall":
+            recall_payloads.append(dict(payload or {}))
+            if (payload or {}).get("pulse_since") == "2026-12-20T10:00:00+00:00":
+                return {
+                    "formatted_hint": "[MemPtr] [[local-memory-hub]] (0.81) -> memory_read('local-memory-hub')",
+                    "pulse_delta": "[Pulse Delta] [2026-12-20 StoryWeave #bbbb2222] StoryWeave V3 拍板 Route C",
+                    "pulse_cursor": "2026-12-20T10:20:00+00:00",
+                }
+            return {"formatted_hint": ""}
+        return {}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    # Turn 1: injects L0 + stores initial pulse_cursor; does NOT send pulse_since on the same turn
+    out1 = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {"conversationId": "long-1", "lastUserInput": "Turn one query", "transcriptPath": transcript},
+    )
+    assert l0_calls == 1
+    assert len(out1["injectSteps"]) == 1  # only L0
+    assert "pulse_since" not in recall_payloads[0]
+    st1 = mod._load_state()
+    assert st1["pulse_cursor"]["agy:long-1"]["cursor"] == "2026-12-20T10:00:00+00:00"
+
+    # Turn 2 (+5 min < 15 min cooldown): no pulse_since, no L0 re-send
+    now_box[0] += 300
+    mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {"conversationId": "long-1", "lastUserInput": "Turn two query", "transcriptPath": transcript},
+    )
+    assert l0_calls == 1
+    assert "pulse_since" not in recall_payloads[1]
+
+    # Turn 3 (+16 min >= 15 min cooldown): piggybacks pulse_since on /recall, injects 1-line [Pulse Delta], advances cursor, zero L0 re-send
+    now_box[0] += 700
+    out3 = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {"conversationId": "long-1", "lastUserInput": "Turn three query", "transcriptPath": transcript},
+    )
+    assert l0_calls == 1
+    assert recall_payloads[2].get("pulse_since") == "2026-12-20T10:00:00+00:00"
+    assert len(out3["injectSteps"]) == 1
+    msg3 = out3["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "[MemPtr] [[local-memory-hub]]" in msg3
+    assert "[Pulse Delta] [2026-12-20 StoryWeave #bbbb2222]" in msg3
+    assert "<personal_memory_l0_index>" not in msg3
+    st3 = mod._load_state()
+    assert st3["pulse_cursor"]["agy:long-1"]["cursor"] == "2026-12-20T10:20:00+00:00"
+
+
+def test_checkpoint_resets_pulse_cursor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R8 (v4.3): Post-CHECKPOINT compaction recovery refreshes pulse_cursor to the newly fetched L0 cursor."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    t_path = tmp_path / "ckpt_pulse.jsonl"
+    _write_transcript(
+        t_path,
+        [
+            {"type": "USER_INPUT", "step_index": 1, "content": "Before compaction"},
+            {"type": "CHECKPOINT", "step_index": 250, "summary": "compacted"},
+            {"type": "PLANNER_RESPONSE", "step_index": 251, "content": "Resuming"},
+        ],
+    )
+
+    mod._save_state(
+        {
+            "recall": {},
+            "ingest": {},
+            "l0_ckpt": {},
+            "l0_init": {"agy:ckpt-1": 100},
+            "seen_coords": {"agy:ckpt-1": {"slugs": ["old-card"], "raw_refs": []}},
+            "pulse_cursor": {
+                "agy:ckpt-1": {"cursor": "2026-12-19T08:00:00+00:00", "last_check_ts": 100}
+            },
+        }
+    )
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        if path.startswith("/l0-index"):
+            return {
+                "content": "# Fresh L0",
+                "recent_pulse": "[Recent 72h Pulse]\n- fresh item",
+                "recent_pulse_cursor": "2026-12-20T14:30:00+00:00",
+            }
+        return {"formatted_hint": ""}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    out = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {"conversationId": "ckpt-1", "lastUserInput": "", "transcriptPath": str(t_path)},
+    )
+    assert len(out["injectSteps"]) == 1
+    assert "<personal_memory_l0_index>" in out["injectSteps"][0]["systemMessage"]["systemMessage"]
+    st = mod._load_state()
+    assert st["pulse_cursor"]["agy:ckpt-1"]["cursor"] == "2026-12-20T14:30:00+00:00"
+    assert "agy:ckpt-1" not in st["seen_coords"]

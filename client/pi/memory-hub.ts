@@ -12,11 +12,13 @@ interface ClientConfig {
   recallFormat: RecallFormat;
   includeRecent: boolean;
   device: string;
+  pulseDeltaCooldownSec: number;
 }
 
 interface L0Package {
   content: string;
   recentPulse: string;
+  recentPulseCursor: string;
 }
 
 function parseBool(val: unknown, fallback: boolean): boolean {
@@ -43,6 +45,7 @@ function loadConfig(): ClientConfig {
   let recallFormat: RecallFormat = "pointer";
   let includeRecent = true;
   let device = "";
+  let pulseDeltaCooldownSec = 900;
 
   const cfgPath = join(homedir(), ".memory-hub.json");
   if (existsSync(cfgPath)) {
@@ -54,6 +57,7 @@ function loadConfig(): ClientConfig {
         recall_format?: unknown;
         include_recent?: unknown;
         device?: unknown;
+        pulse_delta_cooldown_sec?: unknown;
       };
       if (Array.isArray(parsed.urls)) {
         urls = parsed.urls
@@ -77,6 +81,9 @@ function loadConfig(): ClientConfig {
       }
       if (typeof parsed.device === "string" && parsed.device.trim()) {
         device = parsed.device.trim().slice(0, 48);
+      }
+      if (typeof parsed.pulse_delta_cooldown_sec === "number" && !Number.isNaN(parsed.pulse_delta_cooldown_sec)) {
+        pulseDeltaCooldownSec = Math.max(30, Math.floor(parsed.pulse_delta_cooldown_sec));
       }
     } catch {
       // Fall through to env/defaults
@@ -107,13 +114,17 @@ function loadConfig(): ClientConfig {
   if (process.env.MEMORY_HUB_DEVICE && process.env.MEMORY_HUB_DEVICE.trim()) {
     device = process.env.MEMORY_HUB_DEVICE.trim().slice(0, 48);
   }
+  if (process.env.MEMORY_HUB_PULSE_DELTA_COOLDOWN_SEC) {
+    const n = Number(process.env.MEMORY_HUB_PULSE_DELTA_COOLDOWN_SEC);
+    if (!Number.isNaN(n)) pulseDeltaCooldownSec = Math.max(30, Math.floor(n));
+  }
   if (urls.length === 0) {
     urls = ["http://127.0.0.1:8788"];
   }
   if (!device) {
     device = detectDevice();
   }
-  return { urls, minScore, token, recallFormat, includeRecent, device };
+  return { urls, minScore, token, recallFormat, includeRecent, device, pulseDeltaCooldownSec };
 }
 
 const CLIENT_CFG = loadConfig();
@@ -169,8 +180,10 @@ function extractText(content: unknown): string {
 }
 
 export default function (pi: ExtensionAPI) {
-  let cachedL0: L0Package = { content: "", recentPulse: "" };
+  let cachedL0: L0Package = { content: "", recentPulse: "", recentPulseCursor: "" };
   let cachedL0At = 0;
+  let pulseCursor = "";
+  let lastPulseCheckAt = 0;
   let lastPrompt = "";
   let lastAssistant = "";
   const seenSlugs = new Set<string>();
@@ -182,13 +195,24 @@ export default function (pi: ExtensionAPI) {
       return cachedL0;
     }
     const path = CLIENT_CFG.includeRecent ? "/l0-index?include_recent=true" : "/l0-index";
-    const res = await hubFetch<{ content?: string; recent_pulse?: string }>("GET", path, undefined, 600);
+    const res = await hubFetch<{ content?: string; recent_pulse?: string; recent_pulse_cursor?: string }>(
+      "GET",
+      path,
+      undefined,
+      600,
+    );
     if (res?.content?.trim()) {
+      const nextCursor = CLIENT_CFG.includeRecent ? (res.recent_pulse_cursor || "").trim() : "";
       cachedL0 = {
         content: res.content.trim(),
         recentPulse: CLIENT_CFG.includeRecent ? (res.recent_pulse || "").trim() : "",
+        recentPulseCursor: nextCursor,
       };
       cachedL0At = now;
+      if (!pulseCursor && nextCursor) {
+        pulseCursor = nextCursor;
+        lastPulseCheckAt = now;
+      }
     }
     return cachedL0;
   }
@@ -196,7 +220,13 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     seenSlugs.clear();
     seenRawRefs.clear();
+    pulseCursor = "";
+    lastPulseCheckAt = 0;
     const pkg = await getL0Index();
+    if (pkg.recentPulseCursor) {
+      pulseCursor = pkg.recentPulseCursor;
+      lastPulseCheckAt = Date.now();
+    }
     if (pkg.content && ctx.hasUI) {
       ctx.ui.setStatus("memory-hub", "Memory: ready");
     }
@@ -210,11 +240,22 @@ export default function (pi: ExtensionAPI) {
     lastAssistant = "";
 
     const sessionId = ctx.sessionManager.getSessionFile() || "";
+    const now = Date.now();
+    const shouldCheckDelta =
+      CLIENT_CFG.includeRecent &&
+      Boolean(pulseCursor) &&
+      now - lastPulseCheckAt >= CLIENT_CFG.pulseDeltaCooldownSec * 1000;
+    if (shouldCheckDelta) {
+      lastPulseCheckAt = now;
+    }
+
     const [pkg, recall] = await Promise.all([
       getL0Index(),
       hubFetch<{
         skipped?: boolean;
         formatted_hint?: string;
+        pulse_delta?: string;
+        pulse_cursor?: string;
         items?: Array<{ slug?: string }>;
         raw_items?: Array<{ turn_uid?: string; chunk_id?: string }>;
       }>(
@@ -232,10 +273,15 @@ export default function (pi: ExtensionAPI) {
           exclude_slugs: Array.from(seenSlugs).slice(-40),
           exclude_raw_refs: Array.from(seenRawRefs).slice(-40),
           recall_format: CLIENT_CFG.recallFormat,
+          pulse_since: shouldCheckDelta ? pulseCursor : undefined,
         },
         800,
       ),
     ]);
+
+    if (shouldCheckDelta && recall?.pulse_cursor?.trim()) {
+      pulseCursor = recall.pulse_cursor.trim();
+    }
 
     for (const it of recall?.items || []) {
       if (it?.slug) seenSlugs.add(it.slug);
@@ -253,8 +299,10 @@ export default function (pi: ExtensionAPI) {
       }
     }
     const hint = recall?.formatted_hint?.trim() || "";
-    if (hint) {
-      blocks.push(hint);
+    const delta = shouldCheckDelta ? (recall?.pulse_delta || "").trim().split("\n")[0]?.trim() || "" : "";
+    const combinedHint = [hint, delta].filter(Boolean).join("\n");
+    if (combinedHint) {
+      blocks.push(combinedHint);
       if (ctx.hasUI) {
         const count = (recall?.items?.length || 0) + (recall?.raw_items?.length || 0);
         ctx.ui.setStatus("memory-hub", `Memory: +${count || 1} recalled`);

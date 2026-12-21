@@ -182,6 +182,245 @@ def get_recent_pulse_hours() -> int:
         return 72
 
 
+def get_recall_clause_min_chars() -> int:
+    try:
+        return max(20, min(400, int(os.environ.get("RECALL_CLAUSE_MIN_CHARS", "55"))))
+    except Exception:
+        return 55
+
+
+def get_recall_clause_max_count() -> int:
+    try:
+        return max(0, min(8, int(os.environ.get("RECALL_CLAUSE_MAX_COUNT", "4"))))
+    except Exception:
+        return 4
+
+
+def get_recall_clause_high_delta() -> float:
+    try:
+        return max(0.0, min(0.30, float(os.environ.get("RECALL_CLAUSE_HIGH_DELTA", "0.03"))))
+    except Exception:
+        return 0.03
+
+
+def get_recall_clause_min_cal_vec() -> float:
+    try:
+        return max(0.0, min(1.0, float(os.environ.get("RECALL_CLAUSE_MIN_CAL_VEC", "0.43"))))
+    except Exception:
+        return 0.43
+
+
+def is_recall_weak_hint_enabled() -> bool:
+    raw = os.environ.get("RECALL_WEAK_HINT_ENABLED", "true").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def get_recall_weak_min_score_delta() -> float:
+    try:
+        return max(0.0, min(0.30, float(os.environ.get("RECALL_WEAK_MIN_SCORE_DELTA", "0.04"))))
+    except Exception:
+        return 0.04
+
+
+def get_recall_weak_min_cal_vec() -> float:
+    try:
+        return max(0.0, min(1.0, float(os.environ.get("RECALL_WEAK_MIN_CAL_VEC", "0.35"))))
+    except Exception:
+        return 0.35
+
+
+COLLOQUIAL_STOPWORDS = frozenset(
+    {
+        # Chinese colloquial fillers, connectives, pronouns & profanity (2-3 grams)
+        "这个", "那个", "然后", "就是", "就是说", "其实", "反正", "怎么", "怎么说", "什么",
+        "什么的", "之类", "之类的", "一下", "一个", "一些", "现在", "今天", "刚才", "这里",
+        "那里", "这样", "那样", "但是", "可是", "所以", "因为", "如果", "觉得", "感觉",
+        "好像", "应该", "可能", "可以", "能不能", "有没有", "不是", "没有", "已经", "还是",
+        "或者", "还有", "东西", "事情", "问题", "地方", "时候", "大家", "咱们", "我们",
+        "你们", "他们", "自己", "他妈", "他妈的", "我操", "卧槽", "妈的", "草泥马", "垃圾",
+        "傻逼", "牛逼", "搞定", "搞一下", "弄一下", "看一下", "帮我", "给我", "看看", "请问",
+        "麻烦", "比如", "比如说", "大概", "基本上", "确实", "真的", "非常", "特别", "比较",
+        "稍微", "直接", "先看", "再看", "然后呢", "那么", "的话", "对吧", "是不是", "对不对",
+        "知道", "不知道", "意思", "那个啥", "啥的", "怎么搞", "怎么办", "干嘛", "顺便",
+        "对了", "另外", "而且", "不过", "虽然", "但是呢", "然后就", "就是这", "这个东",
+        "东西今", "今天又", "烦死", "气人", "半天", "折腾", "不行", "不好", "太烂",
+        # English spoken fillers & high-frequency noise
+        "the", "and", "for", "that", "this", "with", "from", "have", "just", "like",
+        "actually", "basically", "please", "could", "would", "should", "about", "what",
+        "when", "where", "how", "why", "really", "very", "some", "thing", "stuff",
+        "fuck", "shit", "damn", "okay", "yeah", "well", "into", "onto", "your", "ours",
+    }
+)
+
+_STRONG_CLAUSE_SPLIT_RE = re.compile(r"[。！？!?\n；;]+")
+_SOFT_CLAUSE_SPLIT_RE = re.compile(r"[，,、]+")
+_PUNCT_STRIP_RE = re.compile(r"[\s\W_]+")
+
+
+def _extract_ascii_entities(text: str) -> set:
+    """Extract lowercase ASCII alphanumeric entities (len >= 2, non-stopword, non-pure-digit)."""
+    if not text:
+        return set()
+    out = set()
+    for m in ASCII_TOKEN_RE.finditer(text.lower()):
+        w = m.group(0).strip("._:/-")
+        if len(w) >= 2 and not w.isdigit() and w not in COLLOQUIAL_STOPWORDS:
+            out.add(w)
+            if "-" in w:
+                for p in w.split("-"):
+                    if len(p) >= 2 and not p.isdigit() and p not in COLLOQUIAL_STOPWORDS:
+                        out.add(p)
+    return out
+
+
+def _filter_fts_tokens(text: str, max_tokens: int = 40) -> List[str]:
+    """Filter spoken colloquial stopwords on the query side and prioritize ASCII entities & 3-grams."""
+    raw_toks = tokenize_bilingual(text).split()
+    uniq = list(dict.fromkeys(raw_toks))
+    if not uniq:
+        return []
+    filtered = [t for t in uniq if t not in COLLOQUIAL_STOPWORDS]
+    eff = filtered if filtered else uniq
+    if len(eff) <= max_tokens:
+        return eff
+
+    # Prioritize exact ASCII entities, then CJK 3-grams, then remaining tokens (preserving relative order)
+    ascii_band: List[str] = []
+    trigram_band: List[str] = []
+    other_band: List[str] = []
+    for tok in eff:
+        if tok.isascii() and len(tok) >= 2 and not tok.isdigit():
+            ascii_band.append(tok)
+        elif not tok.isascii() and len(tok) >= 3:
+            trigram_band.append(tok)
+        else:
+            other_band.append(tok)
+    prioritized = ascii_band + trigram_band + other_band
+    return prioritized[:max_tokens]
+
+
+def _is_filler_clause(seg: str) -> bool:
+    s = seg.strip()
+    if not s:
+        return True
+    if _extract_ascii_entities(s):
+        return False
+    core = _PUNCT_STRIP_RE.sub("", s)
+    if len(core) < 6:
+        return True
+    toks = tokenize_bilingual(s).split()
+    if not toks:
+        return True
+    non_stop = [t for t in toks if t not in COLLOQUIAL_STOPWORDS]
+    return len(non_stop) == 0
+
+
+def _clause_info_score(seg: str) -> Tuple[int, int]:
+    entities = _extract_ascii_entities(seg)
+    toks = [t for t in tokenize_bilingual(seg).split() if t not in COLLOQUIAL_STOPWORDS]
+    return (len(entities), len(set(toks)))
+
+
+def split_voice_clauses(
+    query: str,
+    *,
+    min_chars: Optional[int] = None,
+    max_clauses: Optional[int] = None,
+) -> List[str]:
+    """Deterministically pack long spoken queries (> min_chars) into 2-4 semantic clauses (25-75 chars)."""
+    clean = re.sub(r"\s+", " ", str(query or "")).strip()
+    eff_min = get_recall_clause_min_chars() if min_chars is None else max(10, int(min_chars))
+    eff_max = get_recall_clause_max_count() if max_clauses is None else max(0, int(max_clauses))
+    if not clean or len(clean) <= eff_min or eff_max <= 0:
+        return []
+
+    raw_parts = [p.strip() for p in _STRONG_CLAUSE_SPLIT_RE.split(clean) if p.strip()]
+    if len(raw_parts) <= 1:
+        raw_parts = [p.strip() for p in _SOFT_CLAUSE_SPLIT_RE.split(clean) if p.strip()]
+
+    # Break any overlong segment (> 80 chars) along soft punctuation or fixed windows
+    expanded: List[str] = []
+    for part in raw_parts:
+        if len(part) <= 80:
+            expanded.append(part)
+            continue
+        sub = [p.strip() for p in _SOFT_CLAUSE_SPLIT_RE.split(part) if p.strip()]
+        if len(sub) > 1:
+            expanded.extend(sub)
+        else:
+            step = 55
+            for idx in range(0, len(part), step):
+                chunk = part[idx : idx + 70].strip()
+                if chunk:
+                    expanded.append(chunk)
+
+    meaningful = [seg for seg in expanded if not _is_filler_clause(seg)]
+    if not meaningful:
+        return []
+
+    # Greedy semantic packing toward 25-75 char clauses
+    packed: List[str] = []
+    buf = ""
+    for seg in meaningful:
+        if not buf:
+            buf = seg
+            continue
+        cand_len = len(buf) + 1 + len(seg)
+        if len(buf) < 25 and cand_len <= 85:
+            buf = f"{buf}，{seg}"
+        elif cand_len <= 75 and len(buf) < 48:
+            buf = f"{buf}，{seg}"
+        else:
+            packed.append(buf)
+            buf = seg
+    if buf:
+        if packed and len(buf) < 20 and not _extract_ascii_entities(buf) and len(packed[-1]) + 1 + len(buf) <= 90:
+            packed[-1] = f"{packed[-1]}，{buf}"
+        else:
+            packed.append(buf)
+
+    # Deduplicate and drop clauses that essentially duplicate the entire query
+    deduped: List[str] = []
+    seen = set()
+    for c in packed:
+        c_norm = c.strip()
+        if not c_norm or c_norm in seen:
+            continue
+        if len(c_norm) >= int(len(clean) * 0.92) and len(packed) == 1:
+            continue
+        seen.add(c_norm)
+        deduped.append(c_norm)
+
+    if not deduped:
+        return []
+
+    if len(deduped) > eff_max:
+        if eff_max == 1:
+            return [deduped[-1]]
+        # Always preserve the first and last clauses (tail topic!), plus highest-information middle clauses
+        first_idx = 0
+        last_idx = len(deduped) - 1
+        middle_indices = list(range(1, last_idx))
+        middle_indices.sort(key=lambda idx: (_clause_info_score(deduped[idx]), idx), reverse=True)
+        chosen = sorted([first_idx, last_idx] + middle_indices[: max(0, eff_max - 2)])
+        deduped = [deduped[idx] for idx in chosen]
+
+    return deduped
+
+
+def _cal_vec_bucket(cal_vec: Optional[float], has_vec: bool) -> str:
+    if not has_vec or cal_vec is None:
+        return "fts_only"
+    v = float(cal_vec)
+    if v < 0.35:
+        return "<0.35"
+    if v < 0.43:
+        return "0.35-0.43"
+    if v < 0.55:
+        return "0.43-0.55"
+    return ">=0.55"
+
+
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:$")
 
 
@@ -855,9 +1094,11 @@ class MemoryIndex:
         self.all_edges: List[Dict[str, Any]] = []
         self.slug_collisions: List[Dict[str, str]] = []
 
-        # L3 raw cold-tier in-memory mirrors (backed by SQLite raw_chunks + chunk_embeddings)
+        # L3 raw cold-tier & L2.5 rolling session digest in-memory mirrors
         self.raw_chunks: Dict[str, Dict[str, Any]] = {}
         self.raw_vecs: Dict[str, np.ndarray] = {}
+        self.session_digests: Dict[str, Dict[str, Any]] = {}
+        self.l25_vecs: Dict[str, np.ndarray] = {}
 
         # Numpy PPR structures
         self.slug_order: List[str] = []
@@ -1012,7 +1253,87 @@ class MemoryIndex:
                 "CREATE INDEX IF NOT EXISTS idx_recall_events_ts "
                 "ON recall_events (ts DESC)"
             )
+            self._ensure_schema(conn)
             conn.commit()
+
+    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
+        """Idempotently migrate existing SQLite databases with v4.3 telemetry and L2.5 digest schemas."""
+        # 1. recall_events v4.3 confidence/source columns
+        re_cols = {row[1] for row in conn.execute("PRAGMA table_info(recall_events)").fetchall()}
+        re_migrations = [
+            ("high_hits", "INTEGER NOT NULL DEFAULT 0"),
+            ("weak_hits", "INTEGER NOT NULL DEFAULT 0"),
+            ("clause_hits", "INTEGER NOT NULL DEFAULT 0"),
+            ("tier_buckets_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ]
+        for col_name, col_ddl in re_migrations:
+            if col_name not in re_cols:
+                conn.execute(f"ALTER TABLE recall_events ADD COLUMN {col_name} {col_ddl}")
+
+        # 2. card_usage_stats v4.3 attribution columns
+        cs_cols = {row[1] for row in conn.execute("PRAGMA table_info(card_usage_stats)").fetchall()}
+        cs_migrations = [
+            ("high_hits", "INTEGER NOT NULL DEFAULT 0"),
+            ("weak_hits", "INTEGER NOT NULL DEFAULT 0"),
+            ("clause_hits", "INTEGER NOT NULL DEFAULT 0"),
+            ("full_hits", "INTEGER NOT NULL DEFAULT 0"),
+            ("high_reads", "INTEGER NOT NULL DEFAULT 0"),
+            ("weak_reads", "INTEGER NOT NULL DEFAULT 0"),
+            ("clause_reads", "INTEGER NOT NULL DEFAULT 0"),
+            ("full_reads", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_tier", "TEXT NOT NULL DEFAULT ''"),
+            ("last_source", "TEXT NOT NULL DEFAULT ''"),
+            ("last_cal_vec_bucket", "TEXT NOT NULL DEFAULT ''"),
+        ]
+        for col_name, col_ddl in cs_migrations:
+            if col_name not in cs_cols:
+                conn.execute(f"ALTER TABLE card_usage_stats ADD COLUMN {col_name} {col_ddl}")
+
+        # 3. Zero-privacy bucketed CTR stats table (high/weak, full/clause, cal_vec bands)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS recall_bucket_stats (
+                bucket_kind TEXT NOT NULL,
+                bucket_key TEXT NOT NULL,
+                exposures INTEGER NOT NULL DEFAULT 0,
+                reads INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT,
+                PRIMARY KEY (bucket_kind, bucket_key)
+            )
+            """
+        )
+
+        # 4. L2.5 rolling session digests (zero-LLM heuristic placeholder + debounced Helium Low)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS session_digests (
+                session_id TEXT PRIMARY KEY,
+                workspace TEXT NOT NULL DEFAULT 'global',
+                harness TEXT NOT NULL DEFAULT 'unknown',
+                device TEXT NOT NULL DEFAULT '',
+                turn_count INTEGER NOT NULL DEFAULT 1,
+                digest TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'heuristic',
+                text_sha256 TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_session_digests_updated "
+            "ON session_digests (updated_at DESC)"
+        )
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS session_digests_fts USING fts5(
+                session_id UNINDEXED,
+                meta_tok,
+                digest_tok,
+                tokenize = 'unicode61'
+            )
+            """
+        )
 
     @staticmethod
     def _is_v4_provider(obj: Any) -> bool:
@@ -1042,18 +1363,30 @@ class MemoryIndex:
         return callable(getattr(self.embedder, "embed", None))
 
     def _embed_query_locked(self, text: str) -> Optional[np.ndarray]:
-        if not self._has_active_embedder():
+        vecs = self._embed_queries_locked([text])
+        return vecs[0] if vecs else None
+
+    def _embed_queries_locked(self, texts: Sequence[str]) -> Optional[List[np.ndarray]]:
+        items = [str(t or "") for t in texts]
+        if not items or not self._has_active_embedder():
             return None
         try:
             if self._is_v4_provider(self.embedder):
-                vec = self.embedder.embed_query(text)
+                batch_fn = getattr(self.embedder, "embed_queries", None)
+                if callable(batch_fn):
+                    vecs = list(batch_fn(items))
+                else:
+                    vecs = [self.embedder.embed_query(t) for t in items]
                 self.embed_status = getattr(self.embedder, "embed_status", "ready")
                 self.embed_error = getattr(self.embedder, "embed_error", "")
-                return vec
-            raw = next(self.embedder.embed([text]))
-            arr = np.asarray(raw, dtype=np.float32)
-            norm = float(np.linalg.norm(arr))
-            return (arr / norm) if norm > 0.0 else arr
+                return vecs
+            raw_list = list(self.embedder.embed(items))
+            out: List[np.ndarray] = []
+            for raw in raw_list:
+                arr = np.asarray(raw, dtype=np.float32)
+                norm = float(np.linalg.norm(arr))
+                out.append((arr / norm) if norm > 0.0 else arr)
+            return out
         except Exception as exc:
             self.embed_status = "degraded_fts_only"
             self.embed_error = str(exc)[:300]
@@ -1505,16 +1838,414 @@ class MemoryIndex:
     @staticmethod
     def _extract_raw_topic(content: str, max_len: int = 56) -> str:
         text = str(content or "").strip()
-        user_m = re.search(r"(?:^|\n)User(?:\s+context)?:\s*(.+)", text)
+        if not text:
+            return ""
+        # Drop host-injected metadata/summary blocks and unwrap prompt tags without losing user prose.
+        cleaned = re.sub(
+            r"<(ADDITIONAL_METADATA|CONTEXT_SUMMARY|SYSTEM_MESSAGE)\b[^>]*>.*?</\1>",
+            "\n",
+            text,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        cleaned = re.sub(
+            r"</?(?:USER_REQUEST|USER_QUERY|ADDITIONAL_METADATA|SYSTEM_MESSAGE|CONTEXT_SUMMARY)\b[^>]*>",
+            "\n",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+
+        def _is_meaningful_line(ln: str) -> bool:
+            s = ln.strip()
+            if not s or s.startswith("["):
+                return False
+            if re.match(r"^</?[A-Za-z_][A-Za-z0-9_:-]*(?:\s+[^>]*)?>$", s):
+                return False
+            if re.match(
+                r"^(?:User(?:\s+context|\s*\(cont\.\))?|Assistant(?:\s*\(cont\.\))?):\s*$",
+                s,
+                flags=re.IGNORECASE,
+            ):
+                return False
+            return True
+
+        user_m = re.search(
+            r"(?:^|\n)User(?:\s+context|\s*\(cont\.\))?:\s*(.*?)(?=\nAssistant(?:\s*\(cont\.\))?:|\Z)",
+            cleaned,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        candidate = ""
         if user_m:
-            candidate = user_m.group(1)
-        else:
-            lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("[")]
-            candidate = lines[0] if lines else text
+            block_lines = [ln.strip() for ln in user_m.group(1).splitlines() if _is_meaningful_line(ln)]
+            if block_lines:
+                candidate = block_lines[0]
+        if not candidate:
+            lines = [ln.strip() for ln in cleaned.splitlines() if _is_meaningful_line(ln)]
+            if lines:
+                candidate = re.sub(
+                    r"^(?:User(?:\s+context|\s*\(cont\.\))?|Assistant(?:\s*\(cont\.\))?):\s*",
+                    "",
+                    lines[0],
+                    flags=re.IGNORECASE,
+                )
         candidate = re.sub(r"\s+", " ", candidate).strip()
         if len(candidate) > max_len:
             candidate = candidate[: max_len - 3].rstrip() + "..."
         return candidate
+
+    @staticmethod
+    def _raw_chunk_has_human_user(content: str) -> bool:
+        """Return False for assistant-only / subagent raw chunks with no real human User prompt."""
+        text = str(content or "").strip()
+        if not text:
+            return False
+        cleaned = re.sub(
+            r"<(ADDITIONAL_METADATA|CONTEXT_SUMMARY|SYSTEM_MESSAGE)\b[^>]*>.*?</\1>",
+            "\n",
+            text,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        cleaned = re.sub(
+            r"</?(?:USER_REQUEST|USER_QUERY|ADDITIONAL_METADATA|SYSTEM_MESSAGE|CONTEXT_SUMMARY)\b[^>]*>",
+            "\n",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        user_m = re.search(
+            r"(?:^|\n)User(?:\s+context|\s*\(cont\.\))?:\s*(.*?)(?=\nAssistant(?:\s*\(cont\.\))?:|\Z)",
+            cleaned,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if not user_m:
+            return False
+        u_body = re.sub(r"[\s\W_]+", "", user_m.group(1))
+        if len(u_body) < 2:
+            return False
+        low_u = user_m.group(1).strip().lower()
+        if any(
+            mk in low_u
+            for mk in (
+                "# browser session checkpoint",
+                "you are a subagent",
+                "you are an autonomous subagent",
+                "task delegated by",
+                "[swarm]",
+            )
+        ):
+            return False
+        return True
+
+    def get_session_digest(self, session_id: str) -> Optional[Dict[str, Any]]:
+        sid = str(session_id or "").strip()
+        if not sid:
+            return None
+        with self.lock:
+            rec = self.session_digests.get(sid)
+            return dict(rec) if rec is not None else None
+
+    def upsert_session_digest(
+        self,
+        *,
+        session_id: str,
+        digest: str,
+        workspace: str = "",
+        harness: str = "unknown",
+        device: str = "",
+        turn_count: int = 1,
+        source: str = "heuristic",
+        updated_at: Optional[str] = None,
+        with_embeddings: bool = True,
+    ) -> Optional[Dict[str, Any]]:
+        """Persist one L2.5 rolling session digest into SQLite, FTS5, and float16 vector cache."""
+        sid = str(session_id or "").strip()
+        clean_digest = re.sub(r"\s+", " ", str(digest or "")).strip()
+        if not sid or not clean_digest:
+            return None
+
+        ws_label = _normalize_workspace_label(workspace)
+        h_label = str(harness or "unknown").strip() or "unknown"
+        d_label = str(device or "").strip()
+        src_label = "llm" if str(source or "").strip().lower() == "llm" else "heuristic"
+        t_cnt = max(1, int(turn_count or 1))
+        now_iso = str(updated_at or "").strip() or datetime.datetime.now(
+            datetime.timezone.utc
+        ).isoformat(timespec="seconds")
+        embed_text = f"[{ws_label}] {clean_digest}"
+        t_sha = hashlib.sha256(embed_text.encode("utf-8")).hexdigest()
+
+        with self.lock:
+            existing = self.session_digests.get(sid)
+            created_at = str(existing.get("created_at") or now_iso) if existing else now_iso
+            prev_sha = str(existing.get("text_sha256") or "") if existing else ""
+            rec = {
+                "session_id": sid,
+                "workspace": ws_label,
+                "harness": h_label,
+                "device": d_label,
+                "turn_count": t_cnt,
+                "digest": clean_digest,
+                "source": src_label,
+                "text_sha256": t_sha,
+                "created_at": created_at,
+                "updated_at": now_iso,
+            }
+            self.session_digests[sid] = rec
+
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO session_digests
+                    (session_id, workspace, harness, device, turn_count, digest, source, text_sha256, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        workspace = excluded.workspace,
+                        harness = excluded.harness,
+                        device = excluded.device,
+                        turn_count = excluded.turn_count,
+                        digest = excluded.digest,
+                        source = excluded.source,
+                        text_sha256 = excluded.text_sha256,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        sid,
+                        ws_label,
+                        h_label,
+                        d_label,
+                        t_cnt,
+                        clean_digest,
+                        src_label,
+                        t_sha,
+                        created_at,
+                        now_iso,
+                    ),
+                )
+                conn.execute("DELETE FROM session_digests_fts WHERE session_id = ?", (sid,))
+                meta_tok = tokenize_bilingual(f"{now_iso[:10]} {h_label} {ws_label} {sid}")
+                digest_tok = tokenize_bilingual(clean_digest)
+                conn.execute(
+                    "INSERT INTO session_digests_fts (session_id, meta_tok, digest_tok) VALUES (?, ?, ?)",
+                    (sid, meta_tok, digest_tok),
+                )
+
+                need_embed = with_embeddings and self._has_active_embedder() and (
+                    sid not in self.l25_vecs or prev_sha != t_sha
+                )
+                if need_embed:
+                    vecs = self._embed_documents_locked([embed_text])
+                    if vecs:
+                        vec = vecs[0]
+                        model_key = self._active_embed_model_key()
+                        blob = _pack_f16_vec(vec)
+                        unpacked = _unpack_f16_vec(blob, int(vec.shape[0]))
+                        eff_vec = unpacked if unpacked is not None else vec
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO chunk_embeddings
+                            (chunk_id, tier, owner_slug, section_idx, text_sha256, model_name, dim, vector_blob, updated_at)
+                            VALUES (?, 'l25_digest', ?, 0, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                f"l25:{sid}",
+                                sid,
+                                t_sha,
+                                model_key,
+                                int(eff_vec.shape[0]),
+                                blob,
+                                now_iso,
+                            ),
+                        )
+                        self.l25_vecs[sid] = eff_vec
+                conn.commit()
+            return dict(rec)
+
+    def _sync_session_digests_locked(
+        self,
+        *,
+        with_embeddings: bool = True,
+        force_full_embeddings: bool = False,
+    ) -> int:
+        """Load persisted session_digests and synchronize their float16 embeddings into memory."""
+        loaded: Dict[str, Dict[str, Any]] = {}
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT session_id, workspace, harness, device, turn_count, digest, source, text_sha256, created_at, updated_at "
+                "FROM session_digests ORDER BY updated_at DESC"
+            ).fetchall()
+            for r in rows:
+                sid = str(r[0])
+                loaded[sid] = {
+                    "session_id": sid,
+                    "workspace": str(r[1] or "global"),
+                    "harness": str(r[2] or "unknown"),
+                    "device": str(r[3] or ""),
+                    "turn_count": int(r[4] or 1),
+                    "digest": str(r[5] or ""),
+                    "source": str(r[6] or "heuristic"),
+                    "text_sha256": str(r[7] or ""),
+                    "created_at": str(r[8] or ""),
+                    "updated_at": str(r[9] or ""),
+                }
+            self.session_digests = loaded
+
+            if not loaded:
+                self.l25_vecs.clear()
+                return 0
+
+            if with_embeddings and self._has_active_embedder():
+                model_key = self._active_embed_model_key()
+                now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+                if force_full_embeddings:
+                    conn.execute("DELETE FROM chunk_embeddings WHERE tier = 'l25_digest'")
+                    persisted: Dict[str, Tuple[str, np.ndarray]] = {}
+                else:
+                    conn.execute(
+                        "DELETE FROM chunk_embeddings WHERE tier = 'l25_digest' AND model_name != ?",
+                        (model_key,),
+                    )
+                    persisted = self._load_persisted_vectors_locked(
+                        conn, tiers=("l25_digest",), model_key=model_key
+                    )
+
+                new_vecs: Dict[str, np.ndarray] = {}
+                to_embed: List[Dict[str, Any]] = []
+                for sid, rec in loaded.items():
+                    cid = f"l25:{sid}"
+                    db_hit = persisted.get(cid)
+                    if not force_full_embeddings and db_hit is not None and db_hit[0] == rec["text_sha256"]:
+                        new_vecs[sid] = db_hit[1]
+                    else:
+                        to_embed.append(rec)
+
+                if to_embed:
+                    vecs = self._embed_documents_locked(
+                        [f"[{r['workspace']}] {r['digest']}" for r in to_embed]
+                    )
+                    if vecs is not None:
+                        for rec, vec in zip(to_embed, vecs):
+                            blob = _pack_f16_vec(vec)
+                            unpacked = _unpack_f16_vec(blob, int(vec.shape[0]))
+                            eff_vec = unpacked if unpacked is not None else vec
+                            conn.execute(
+                                """
+                                INSERT OR REPLACE INTO chunk_embeddings
+                                (chunk_id, tier, owner_slug, section_idx, text_sha256, model_name, dim, vector_blob, updated_at)
+                                VALUES (?, 'l25_digest', ?, 0, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    f"l25:{rec['session_id']}",
+                                    rec["session_id"],
+                                    rec["text_sha256"],
+                                    model_key,
+                                    int(eff_vec.shape[0]),
+                                    blob,
+                                    now_iso,
+                                ),
+                            )
+                            new_vecs[rec["session_id"]] = eff_vec
+                self.l25_vecs = new_vecs
+                conn.commit()
+        return len(loaded)
+
+    def get_latest_pulse_cursor(self) -> str:
+        """Return the latest ISO UTC timestamp across persisted L2.5 session digests."""
+        with self.lock:
+            best = ""
+            for rec in self.session_digests.values():
+                ts = str(rec.get("updated_at") or "").strip()
+                if ts > best:
+                    best = ts
+            return best
+
+    def get_pulse_delta(
+        self,
+        since: str,
+        *,
+        exclude_session_id: Optional[str] = None,
+        hours: Optional[int] = None,
+        max_chars: int = 120,
+        as_of_dt: Optional[datetime.datetime] = None,
+    ) -> Dict[str, Any]:
+        """Return at most 1 compact [Pulse Delta] line for sessions updated after `since`."""
+        since_norm = str(since or "").strip()
+        ex_sid = str(exclude_session_id or "").strip()
+        eff_hours = get_recent_pulse_hours() if hours is None else max(1, min(720, int(hours)))
+        if as_of_dt is None:
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+        elif as_of_dt.tzinfo is None:
+            now_utc = as_of_dt.replace(tzinfo=datetime.timezone.utc)
+        else:
+            now_utc = as_of_dt.astimezone(datetime.timezone.utc)
+        cutoff_dt = now_utc - datetime.timedelta(hours=eff_hours)
+
+        def _parse_iso(ts: str) -> Optional[datetime.datetime]:
+            if not ts:
+                return None
+            try:
+                dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                return dt.replace(tzinfo=datetime.timezone.utc) if dt.tzinfo is None else dt.astimezone(datetime.timezone.utc)
+            except Exception:
+                return None
+
+        since_dt = _parse_iso(since_norm)
+        candidates: List[Dict[str, Any]] = []
+        latest_cursor = since_norm
+
+        with self.lock:
+            for sid, rec in self.session_digests.items():
+                upd = str(rec.get("updated_at") or "").strip()
+                if not upd:
+                    continue
+                upd_dt = _parse_iso(upd)
+                if upd_dt is not None and upd_dt < cutoff_dt:
+                    continue
+                if upd > latest_cursor:
+                    latest_cursor = upd
+                if ex_sid and sid == ex_sid:
+                    continue
+                is_newer = False
+                if since_dt is not None and upd_dt is not None:
+                    is_newer = upd_dt > since_dt
+                elif since_norm:
+                    is_newer = upd > since_norm
+                else:
+                    is_newer = True
+                if is_newer:
+                    candidates.append(dict(rec))
+
+        if not candidates:
+            return {
+                "has_delta": False,
+                "pulse_delta": "",
+                "pulse_cursor": latest_cursor,
+                "session_id": "",
+                "workspace": "",
+                "updated_at": "",
+            }
+
+        candidates.sort(
+            key=lambda x: (str(x.get("updated_at") or ""), 1 if x.get("source") == "llm" else 0),
+            reverse=True,
+        )
+        top = candidates[0]
+        sid = str(top.get("session_id") or "")
+        sid_short = sid[:8]
+        sid_tag = f" #{sid_short}" if sid_short else ""
+        ws = _normalize_workspace_label(str(top.get("workspace") or ""))
+        d_str = str(top.get("updated_at") or "")[:10]
+        digest_txt = re.sub(r"\s+", " ", str(top.get("digest") or "")).strip()
+        line = f"[Pulse Delta] [{d_str} {ws}{sid_tag}] {digest_txt}"
+        cap = max(48, int(max_chars))
+        if len(line) > cap:
+            line = line[: cap - 1].rstrip() + "…"
+
+        return {
+            "has_delta": True,
+            "pulse_delta": line,
+            "pulse_cursor": latest_cursor or str(top.get("updated_at") or ""),
+            "session_id": sid,
+            "workspace": ws,
+            "updated_at": str(top.get("updated_at") or ""),
+        }
 
     def get_recent_pulse(
         self,
@@ -1523,7 +2254,7 @@ class MemoryIndex:
         max_chars: int = 850,
         as_of_dt: Optional[datetime.datetime] = None,
     ) -> Dict[str, Any]:
-        """Deterministically aggregate recent episodes and unconsolidated raw_pending turns (zero LLM)."""
+        """Deterministically aggregate L2.5 session digests, filtered raw_pending turns, and recent episodes."""
         eff_hours = get_recent_pulse_hours() if hours is None else max(1, min(720, int(hours)))
         if as_of_dt is None:
             now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -1536,13 +2267,58 @@ class MemoryIndex:
         line_cap = max(2, min(10, int(max_lines)))
         char_cap = max(200, min(900, int(max_chars)))
 
+        digest_entries: List[Dict[str, Any]] = []
+        digest_sids: set = set()
         pending_by_key: Dict[Tuple[str, str], Dict[str, Any]] = {}
         episode_entries: List[Dict[str, Any]] = []
+        latest_cursor = ""
 
         with self.lock:
-            # 1. Recent unconsolidated L3 pending turns (grouped per session/day)
+            # 1. L2.5 rolling session digests (cleanest primary pulse source)
+            for sid, rec in self.session_digests.items():
+                upd = str(rec.get("updated_at") or "").strip()
+                t_date = upd[:10] if len(upd) >= 10 else cutoff_date
+                in_window = False
+                if upd:
+                    try:
+                        parsed_dt = datetime.datetime.fromisoformat(upd.replace("Z", "+00:00"))
+                        if parsed_dt.tzinfo is None:
+                            parsed_dt = parsed_dt.replace(tzinfo=datetime.timezone.utc)
+                        else:
+                            parsed_dt = parsed_dt.astimezone(datetime.timezone.utc)
+                        in_window = parsed_dt >= cutoff_dt
+                    except Exception:
+                        in_window = bool(t_date and t_date >= cutoff_date)
+                else:
+                    in_window = bool(t_date and t_date >= cutoff_date)
+                if not in_window:
+                    continue
+
+                digest_sids.add(sid)
+                if upd > latest_cursor:
+                    latest_cursor = upd
+                digest_entries.append(
+                    {
+                        "kind": "session_digest",
+                        "date": t_date,
+                        "sort_key": upd or f"{t_date}T00:00:00",
+                        "harness": str(rec.get("harness") or "unknown"),
+                        "workspace": _normalize_workspace_label(str(rec.get("workspace") or "")),
+                        "session_id": sid,
+                        "turn_count": max(1, int(rec.get("turn_count") or 1)),
+                        "source": str(rec.get("source") or "heuristic"),
+                        "topic": str(rec.get("digest") or "").strip(),
+                    }
+                )
+
+            # 2. Recent unconsolidated L3 pending turns (fallback only for sessions without L2.5 digest, filtering subagents)
             for ch in self.raw_chunks.values():
                 if ch.get("tier") != "raw_pending":
+                    continue
+                sid = str(ch.get("session_id") or "").strip()
+                if sid and sid in digest_sids:
+                    continue
+                if not self._raw_chunk_has_human_user(str(ch.get("content") or "")):
                     continue
                 t_date = str(ch.get("turn_date") or "")[:10]
                 rec_at = str(ch.get("received_at") or "").strip()
@@ -1562,18 +2338,24 @@ class MemoryIndex:
                 if not in_window:
                     continue
 
-                sid = str(ch.get("session_id") or "").strip()
-                group_key = (t_date or cutoff_date, sid or str(ch.get("turn_uid") or ch.get("chunk_id") or ""))
+                chunk_id = str(ch.get("chunk_id") or "")
+                is_primary_chunk = not bool(re.search(r":c[1-9]\d*$", chunk_id))
+                group_key = (t_date or cutoff_date, sid or str(ch.get("turn_uid") or chunk_id))
                 ws_label = _normalize_workspace_label(str(ch.get("workspace") or ""))
                 harness = str(ch.get("harness") or "unknown").strip() or "unknown"
                 topic = self._extract_raw_topic(str(ch.get("content") or ""), max_len=52)
                 t_uid = str(ch.get("turn_uid") or "")
+                rec_key = rec_at or f"{t_date}T00:00:00"
+                if rec_at and rec_at > latest_cursor:
+                    latest_cursor = rec_at
+                topic_rank = (1 if is_primary_chunk else 0, rec_key)
                 existing = pending_by_key.get(group_key)
                 if existing is None:
                     pending_by_key[group_key] = {
                         "kind": "raw_pending",
                         "date": t_date or cutoff_date,
-                        "sort_key": rec_at or f"{t_date}T00:00:00",
+                        "sort_key": rec_key,
+                        "topic_rank": topic_rank if topic else (-1, ""),
                         "harness": harness,
                         "workspace": ws_label,
                         "session_id": sid,
@@ -1583,12 +2365,13 @@ class MemoryIndex:
                 else:
                     if t_uid:
                         existing["turn_uids"].add(t_uid)
-                    if (rec_at or "") >= existing["sort_key"]:
-                        existing["sort_key"] = rec_at or existing["sort_key"]
-                        if topic:
-                            existing["topic"] = topic
+                    if rec_key > existing["sort_key"]:
+                        existing["sort_key"] = rec_key
+                    if topic and topic_rank >= existing["topic_rank"]:
+                        existing["topic_rank"] = topic_rank
+                        existing["topic"] = topic
 
-            # 2. Recent consolidated episode cards
+            # 3. Recent consolidated episode cards
             for slug, doc in self.docs.items():
                 if doc.get("category") != "episodes":
                     continue
@@ -1613,12 +2396,13 @@ class MemoryIndex:
                     }
                 )
 
-        pending_entries = sorted(pending_by_key.values(), key=lambda x: x["sort_key"], reverse=True)
+        session_entries = digest_entries + list(pending_by_key.values())
+        session_entries.sort(key=lambda x: x["sort_key"], reverse=True)
         episode_entries.sort(key=lambda x: (x["date"], x["slug"]), reverse=True)
 
-        # Prioritize recent unconsolidated pending turns, then recent episodes
+        # Prioritize recent active session digests/pending turns, then recent episodes
         ordered_candidates: List[Dict[str, Any]] = []
-        ordered_candidates.extend(pending_entries[:6])
+        ordered_candidates.extend(session_entries[:6])
         ordered_candidates.extend(episode_entries[:6])
 
         header = f"[Recent {eff_hours}h Pulse]"
@@ -1628,7 +2412,23 @@ class MemoryIndex:
         for entry in ordered_candidates:
             if len(lines) >= line_cap:
                 break
-            if entry["kind"] == "raw_pending":
+            if entry["kind"] == "session_digest":
+                t_cnt = max(1, int(entry.get("turn_count") or 1))
+                sid_short = entry["session_id"][:8] if entry["session_id"] else ""
+                sid_tag = f" #{sid_short}" if sid_short else ""
+                src_badge = "digest" if entry.get("source") == "llm" else "live"
+                line = f"- [{entry['date']} {src_badge} {entry['harness']}/{entry['workspace']}{sid_tag} {t_cnt}t] {entry['topic']}"
+                clean_entry = {
+                    "kind": "session_digest",
+                    "date": entry["date"],
+                    "harness": entry["harness"],
+                    "workspace": entry["workspace"],
+                    "session_id": entry["session_id"],
+                    "turn_count": t_cnt,
+                    "source": entry.get("source", "heuristic"),
+                    "topic": entry["topic"],
+                }
+            elif entry["kind"] == "raw_pending":
                 t_cnt = max(1, len(entry["turn_uids"]))
                 sid_short = entry["session_id"][:8] if entry["session_id"] else ""
                 sid_tag = f" #{sid_short}" if sid_short else ""
@@ -1660,10 +2460,12 @@ class MemoryIndex:
         return {
             "hours": eff_hours,
             "episode_count": len(episode_entries),
-            "pending_session_count": len(pending_entries),
+            "digest_session_count": len(digest_entries),
+            "pending_session_count": len(session_entries),
             "item_count": len(selected_items),
             "items": selected_items,
             "chars": len(formatted),
+            "recent_pulse_cursor": latest_cursor,
             "formatted": formatted,
         }
 
@@ -1735,6 +2537,10 @@ class MemoryIndex:
                 with_embeddings=bool(with_embeddings and self._has_active_embedder()),
                 force_full_embeddings=force_full_embeddings,
             )
+            l25_count = self._sync_session_digests_locked(
+                with_embeddings=bool(with_embeddings and self._has_active_embedder()),
+                force_full_embeddings=force_full_embeddings,
+            )
 
         return {
             "doc_count": len(new_docs),
@@ -1748,6 +2554,7 @@ class MemoryIndex:
             "raw_chunks_total": raw_stats.get("raw_chunks_total", 0),
             "raw_chunks_recomputed": raw_stats.get("raw_chunks_recomputed", 0),
             "raw_chunks_reused": raw_stats.get("raw_chunks_reused", 0),
+            "l25_digests_total": l25_count,
             "slug_collisions": collisions,
             "rebuild_ms": round((time.perf_counter() - t0) * 1000, 1),
         }
@@ -2113,8 +2920,7 @@ class MemoryIndex:
         limit: int = 15,
         allowed_slugs: Optional[set] = None,
     ) -> Dict[str, float]:
-        toks = tokenize_bilingual(query).split()
-        uniq = list(dict.fromkeys(toks))[:40]
+        uniq = _filter_fts_tokens(query, max_tokens=40)
         if not uniq:
             return {}
         fts_query = " OR ".join(f'"{t}"' for t in uniq)
@@ -2261,8 +3067,7 @@ class MemoryIndex:
         limit: int = 30,
         allowed_chunk_ids: Optional[set] = None,
     ) -> Dict[str, float]:
-        toks = tokenize_bilingual(query).split()
-        uniq = list(dict.fromkeys(toks))[:40]
+        uniq = _filter_fts_tokens(query, max_tokens=40)
         if not uniq:
             return {}
         fts_query = " OR ".join(f'"{t}"' for t in uniq)
@@ -2280,6 +3085,134 @@ class MemoryIndex:
         except Exception:
             return {}
 
+    def _score_cards_with_clauses_locked(
+        self,
+        query_texts: Sequence[str],
+        qvecs: Optional[Sequence[np.ndarray]],
+        eligible_slugs: set,
+        profile: EmbedModelProfile,
+    ) -> Dict[str, Any]:
+        """Score L1/L2 cards across full query and optional voice clauses using MaxSim."""
+        if not query_texts or not eligible_slugs:
+            return {
+                "fused": {},
+                "full_fused": {},
+                "cal_vec": {},
+                "vec_scores": {},
+                "fts_scores": {},
+                "reasons": {},
+                "section_hits": {},
+                "match_source": {},
+                "exact_ascii_hit": {},
+                "has_vec": False,
+            }
+
+        best_fused: Dict[str, float] = {}
+        full_fused: Dict[str, float] = {}
+        best_cal_vec: Dict[str, float] = {}
+        best_vec_raw: Dict[str, float] = {}
+        best_fts: Dict[str, float] = {}
+        best_reasons: Dict[str, List[str]] = {}
+        best_sections: Dict[str, Dict[str, Any]] = {}
+        best_source: Dict[str, str] = {}
+        best_query: Dict[str, str] = {}
+        any_has_vec = False
+
+        for idx, q_text in enumerate(query_texts):
+            src_tag = "full" if idx == 0 else f"clause:{idx}"
+            qv = qvecs[idx] if (qvecs is not None and idx < len(qvecs)) else None
+            fts_i = self._fts_search_locked(q_text, limit=18, allowed_slugs=eligible_slugs)
+            vec_i, sec_i, _ = self._vec_search_locked(q_text, qvec=qv)
+            has_vec_i = bool(vec_i)
+            if has_vec_i:
+                any_has_vec = True
+            fused_i, cal_vec_i, reasons_i = self._fuse_hybrid_scores(
+                eligible_slugs, fts_i, vec_i, profile, has_vec=has_vec_i
+            )
+            if idx == 0:
+                full_fused = dict(fused_i)
+
+            for slug, sc in fused_i.items():
+                prev = best_fused.get(slug, -1.0)
+                # Prefer full query on ties within 0.005 so standard queries keep full attribution
+                should_take = (idx == 0 and sc > prev) or (idx > 0 and sc > prev + 0.005)
+                if should_take:
+                    best_fused[slug] = sc
+                    best_cal_vec[slug] = cal_vec_i.get(slug, 0.0)
+                    best_vec_raw[slug] = vec_i.get(slug, 0.0)
+                    best_fts[slug] = fts_i.get(slug, 0.0)
+                    best_reasons[slug] = list(reasons_i.get(slug, []))
+                    if idx > 0:
+                        best_reasons[slug].append(src_tag)
+                    if slug in sec_i:
+                        best_sections[slug] = sec_i[slug]
+                    best_source[slug] = src_tag
+                    best_query[slug] = q_text
+
+        exact_ascii: Dict[str, bool] = {}
+        for slug, mq in best_query.items():
+            q_ents = _extract_ascii_entities(mq)
+            if not q_ents:
+                exact_ascii[slug] = False
+                continue
+            doc = self.docs.get(slug) or {}
+            doc_text = f"{slug} {doc.get('title', '')} {' '.join(doc.get('tags') or [])} {doc.get('snippet', '')}"
+            d_ents = _extract_ascii_entities(doc_text)
+            exact_ascii[slug] = bool(q_ents & d_ents)
+
+        return {
+            "fused": best_fused,
+            "full_fused": full_fused,
+            "cal_vec": best_cal_vec,
+            "vec_scores": best_vec_raw,
+            "fts_scores": best_fts,
+            "reasons": best_reasons,
+            "section_hits": best_sections,
+            "match_source": best_source,
+            "exact_ascii_hit": exact_ascii,
+            "has_vec": any_has_vec,
+        }
+
+    @staticmethod
+    def _classify_confidence_tier(
+        *,
+        score: float,
+        min_score: float,
+        match_source: str,
+        cal_vec: float,
+        has_vec: bool,
+        exact_ascii_hit: bool = False,
+        full_score: Optional[float] = None,
+        weak_enabled: Optional[bool] = None,
+    ) -> str:
+        """Classify a recall candidate into 'high', 'weak', or 'drop' under v4.3 dual guardrails."""
+        is_clause = str(match_source or "full").startswith("clause")
+        eff_weak = is_recall_weak_hint_enabled() if weak_enabled is None else bool(weak_enabled)
+        clause_high_thresh = max(float(min_score) + get_recall_clause_high_delta(), 0.65)
+        clause_min_cal_vec = get_recall_clause_min_cal_vec()
+        weak_min_score = max(0.0, float(min_score) - get_recall_weak_min_score_delta())
+        weak_min_cal_vec = get_recall_weak_min_cal_vec()
+
+        # If the full query already cleared min_score on its own, always grant high confidence
+        if full_score is not None and float(full_score) >= float(min_score):
+            return "high"
+
+        if not is_clause:
+            if float(score) >= float(min_score):
+                return "high"
+        else:
+            if float(score) >= clause_high_thresh and (
+                (not has_vec) or float(cal_vec) >= clause_min_cal_vec or exact_ascii_hit
+            ):
+                return "high"
+
+        if eff_weak and float(score) >= weak_min_score and (
+            (not has_vec) or float(cal_vec) >= weak_min_cal_vec or exact_ascii_hit
+        ):
+            return "weak"
+
+        return "drop"
+
     def _search_raw_locked(
         self,
         query: str,
@@ -2291,6 +3224,8 @@ class MemoryIndex:
         workspace: Optional[str] = None,
         tier: Optional[str] = None,
         qvec: Optional[np.ndarray] = None,
+        clauses: Optional[Sequence[str]] = None,
+        qvecs: Optional[Sequence[np.ndarray]] = None,
         exclude_session_id: Optional[str] = None,
         exclude_raw_refs: Optional[Sequence[str]] = None,
         apply_recency_decay: bool = False,
@@ -2305,12 +3240,23 @@ class MemoryIndex:
         tier_filter = str(tier or "").strip().lower()
         ex_sid = str(exclude_session_id or "").strip()
         ex_refs = {str(r).strip() for r in (exclude_raw_refs or []) if str(r).strip()}
+        # If an L2.5 digest ref ("l25:<sid>" or "session_digest:<sid>") was already surfaced and
+        # excluded by the client, also suppress raw_pending turns from that same session_id.
+        ex_l25_sids: set = set()
+        for ref in ex_refs:
+            if ref.startswith("l25:"):
+                ex_l25_sids.add(ref[4:].strip())
+            elif ref.startswith("session_digest:"):
+                ex_l25_sids.add(ref[15:].strip())
 
         eligible_ids: set = set()
         for cid, ch in self.raw_chunks.items():
             if tier_filter and ch["tier"].lower() != tier_filter:
                 continue
-            if ex_sid and str(ch.get("session_id") or "").strip() == ex_sid:
+            ch_sid = str(ch.get("session_id") or "").strip()
+            if ex_sid and ch_sid == ex_sid:
+                continue
+            if ex_l25_sids and ch.get("tier") == "raw_pending" and ch_sid in ex_l25_sids:
                 continue
             if ex_refs and (
                 cid in ex_refs
@@ -2329,23 +3275,57 @@ class MemoryIndex:
         if not eligible_ids:
             return [], qvec
 
-        fts_scores = self._raw_fts_search_locked(query, limit=max(top_k * 5, 24), allowed_chunk_ids=eligible_ids)
-        vec_scores: Dict[str, float] = {}
-        eff_qvec = qvec
+        query_texts = [query] + [str(c).strip() for c in (clauses or []) if str(c).strip()]
+        eff_qvecs: Optional[List[np.ndarray]] = None
         if self.raw_vecs and self._has_active_embedder():
-            if eff_qvec is None:
-                eff_qvec = self._embed_query_locked(query)
-            if eff_qvec is not None:
+            if qvecs is not None and len(qvecs) >= len(query_texts):
+                eff_qvecs = list(qvecs[: len(query_texts)])
+            elif qvec is not None and len(query_texts) == 1:
+                eff_qvecs = [qvec]
+            else:
+                eff_qvecs = self._embed_queries_locked(query_texts)
+
+        eff_qvec = eff_qvecs[0] if eff_qvecs else qvec
+        profile = self._active_embed_profile()
+
+        fused: Dict[str, float] = {}
+        full_fused: Dict[str, float] = {}
+        best_cal_vec: Dict[str, float] = {}
+        reasons: Dict[str, List[str]] = {}
+        best_source: Dict[str, str] = {}
+        best_query: Dict[str, str] = {}
+        any_has_vec = False
+
+        for idx, q_text in enumerate(query_texts):
+            src_tag = "full" if idx == 0 else f"clause:{idx}"
+            fts_i = self._raw_fts_search_locked(q_text, limit=max(top_k * 5, 24), allowed_chunk_ids=eligible_ids)
+            vec_i: Dict[str, float] = {}
+            qv = eff_qvecs[idx] if (eff_qvecs is not None and idx < len(eff_qvecs)) else None
+            if qv is not None:
                 for cid in eligible_ids:
                     cvec = self.raw_vecs.get(cid)
-                    if cvec is not None and cvec.shape == eff_qvec.shape:
-                        vec_scores[cid] = float(np.dot(eff_qvec, cvec))
-
-        has_vec = bool(vec_scores)
-        profile = self._active_embed_profile()
-        fused, _, reasons = self._fuse_hybrid_scores(
-            eligible_ids, fts_scores, vec_scores, profile, has_vec=has_vec
-        )
+                    if cvec is not None and cvec.shape == qv.shape:
+                        vec_i[cid] = float(np.dot(qv, cvec))
+            has_vec_i = bool(vec_i)
+            if has_vec_i:
+                any_has_vec = True
+            fused_i, cal_vec_i, reasons_i = self._fuse_hybrid_scores(
+                eligible_ids, fts_i, vec_i, profile, has_vec=has_vec_i
+            )
+            if idx == 0:
+                full_fused = dict(fused_i)
+            for cid, sc in fused_i.items():
+                prev = fused.get(cid, -1.0)
+                should_take = (idx == 0 and sc > prev) or (idx > 0 and sc > prev + 0.005)
+                if should_take:
+                    fused[cid] = sc
+                    best_cal_vec[cid] = cal_vec_i.get(cid, 0.0)
+                    r_list = list(reasons_i.get(cid, []))
+                    if idx > 0:
+                        r_list.append(src_tag)
+                    reasons[cid] = r_list
+                    best_source[cid] = src_tag
+                    best_query[cid] = q_text
 
         recency_factors: Dict[str, float] = {}
         if apply_recency_decay:
@@ -2356,6 +3336,8 @@ class MemoryIndex:
                 recency_factors[cid] = rf
                 if rf < 0.995:
                     fused[cid] = fused[cid] * rf
+                    if cid in full_fused:
+                        full_fused[cid] = full_fused[cid] * rf
                     reasons.setdefault(cid, []).append(f"l3-decay({rf:.2f}x)")
 
         # Deduplicate multiple sub-chunks of the same turn_uid, keeping highest-scoring sub-chunk
@@ -2374,6 +3356,8 @@ class MemoryIndex:
             ch = self.raw_chunks[cid]
             content = ch["content"]
             snippet = re.sub(r"\s+", " ", content).strip()[:420]
+            q_ents = _extract_ascii_entities(best_query.get(cid, query))
+            c_ents = _extract_ascii_entities(f"{ch.get('workspace', '')} {content[:1200]}") if q_ents else set()
             items.append(
                 {
                     "chunk_id": cid,
@@ -2386,6 +3370,11 @@ class MemoryIndex:
                     "session_id": ch["session_id"],
                     "source_ref": ch["source_ref"],
                     "score": round(sc, 3),
+                    "full_score": round(full_fused.get(cid, 0.0), 3),
+                    "cal_vec": round(best_cal_vec.get(cid, 0.0), 4),
+                    "has_vec": any_has_vec,
+                    "match_source": best_source.get(cid, "full"),
+                    "exact_ascii_hit": bool(q_ents & c_ents),
                     "recency_factor": recency_factors.get(cid, 1.0),
                     "reasons": reasons.get(cid, []),
                     "snippet": snippet,
@@ -2450,32 +3439,58 @@ class MemoryIndex:
         max_items: int = 2,
         max_chars: int = 320,
     ) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]]]:
-        """Format at most `max_items` ultra-sparse coordinate pointers (<= max_chars) with compact JIT warnings."""
-        candidates: List[Tuple[float, int, str, Dict[str, Any]]] = []
+        """Format at most `max_items` ultra-sparse coordinate pointers (<= max_chars) with High/Weak tiers."""
+        high_cands: List[Tuple[float, int, str, Dict[str, Any]]] = []
+        weak_cands: List[Tuple[float, int, str, Dict[str, Any]]] = []
+
         for it in items:
-            candidates.append((float(it.get("score") or 0.0), 1, "card", it))
+            tier = str(it.get("confidence_tier") or "high").lower()
+            entry = (float(it.get("score") or 0.0), 2, "card", it)
+            if tier == "weak":
+                weak_cands.append(entry)
+            else:
+                high_cands.append(entry)
         for rit in raw_items:
-            candidates.append((float(rit.get("score") or 0.0), 0, "raw", rit))
-        if not candidates:
+            tier = str(rit.get("confidence_tier") or "high").lower()
+            kind_prio = 1 if rit.get("tier") == "l25_digest" else 0
+            entry = (float(rit.get("score") or 0.0), kind_prio, "raw", rit)
+            if tier == "weak":
+                weak_cands.append(entry)
+            else:
+                high_cands.append(entry)
+
+        if not high_cands and not weak_cands:
             return "", [], []
 
-        candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        high_cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        weak_cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
         limit = max(1, int(max_items))
-        has_l1_card = any(it.get("tier", "L1_card") == "L1_card" for it in items)
-        if has_l1_card and limit >= 2:
-            # L1 Sovereign Slot Protection: allow at most 1 L3 raw pointer when qualifying L1 cards exist
-            selected = []
-            raw_count = 0
-            for cand in candidates:
-                if cand[2] == "raw":
-                    if raw_count >= 1:
-                        continue
-                    raw_count += 1
-                selected.append(cand)
-                if len(selected) >= limit:
-                    break
-        else:
-            selected = candidates[:limit]
+
+        has_high_l1 = any(
+            c[2] == "card" and c[3].get("tier", "L1_card") == "L1_card" for c in high_cands
+        )
+        selected: List[Tuple[float, int, str, Dict[str, Any]]] = []
+        raw_count = 0
+        for cand in high_cands:
+            if has_high_l1 and limit >= 2 and cand[2] == "raw":
+                if raw_count >= 1:
+                    continue
+                raw_count += 1
+            selected.append(cand)
+            if len(selected) >= limit:
+                break
+
+        # Fill at most 1 remaining empty slot with a single Weak gray-zone hint ([MemPtr?])
+        if len(selected) < limit and weak_cands and is_recall_weak_hint_enabled():
+            chosen_weak = None
+            if raw_count >= 1:
+                for wc in weak_cands:
+                    if wc[2] == "card":
+                        chosen_weak = wc
+                        break
+            if chosen_weak is None:
+                chosen_weak = weak_cands[0]
+            selected.append(chosen_weak)
 
         lines: List[str] = []
         surfaced_cards: List[Dict[str, Any]] = []
@@ -2483,6 +3498,9 @@ class MemoryIndex:
         per_line_budget = max(90, (max_chars - max(0, len(selected) - 1)) // max(1, len(selected)))
 
         for _, _, kind, obj in selected:
+            is_weak = str(obj.get("confidence_tier") or "high").lower() == "weak"
+            tag = "[MemPtr?]" if is_weak else "[MemPtr]"
+            weak_note = " weak" if is_weak else ""
             if kind == "card":
                 slug = str(obj.get("slug") or "")
                 title = re.sub(r"\s+", " ", str(obj.get("title") or slug)).strip()[:34]
@@ -2499,8 +3517,8 @@ class MemoryIndex:
                         flags.append("⚠T1")
                 flag_part = (" " + " ".join(flags)) if flags else ""
                 score_val = float(obj.get("score") or 0.0)
-                suffix = f" ({score_val:.2f}{date_part}{flag_part}) -> memory_read('{slug}')"
-                prefix = f"[MemPtr] [[{slug}]]"
+                suffix = f" ({score_val:.2f}{weak_note}{date_part}{flag_part}) -> memory_read('{slug}')"
+                prefix = f"{tag} [[{slug}]]"
                 line = f"{prefix} {title}{sec_part}{suffix}" if title else f"{prefix}{sec_part}{suffix}"
                 if len(line) > per_line_budget and sec_part:
                     line = f"{prefix} {title}{suffix}" if title else f"{prefix}{suffix}"
@@ -2512,11 +3530,17 @@ class MemoryIndex:
                         line = f"{prefix}{suffix}"
             else:
                 ws_label = _normalize_workspace_label(str(obj.get("workspace") or ""))
-                label = "L3-pending" if obj.get("tier") == "raw_pending" else "L3-raw"
-                topic = self._extract_raw_topic(str(obj.get("content") or ""), max_len=36)
                 score_val = float(obj.get("score") or 0.0)
                 t_date = str(obj.get("turn_date") or "")[:10]
-                line = f"[MemPtr] [{label} {t_date} {ws_label}] {topic} ({score_val:.2f}) -> memory_search_raw"
+                if obj.get("tier") == "l25_digest":
+                    sid_short = str(obj.get("session_id") or "")[:8]
+                    sid_tag = f" #{sid_short}" if sid_short else ""
+                    topic = re.sub(r"\s+", " ", str(obj.get("snippet") or obj.get("content") or "")).strip()[:45]
+                    line = f"{tag} [L2.5 {t_date} {ws_label}{sid_tag}] {topic} ({score_val:.2f}{weak_note}) -> memory_search_raw"
+                else:
+                    label = "L3-pending" if obj.get("tier") == "raw_pending" else "L3-raw"
+                    topic = self._extract_raw_topic(str(obj.get("content") or ""), max_len=36)
+                    line = f"{tag} [{label} {t_date} {ws_label}] {topic} ({score_val:.2f}{weak_note}) -> memory_search_raw"
 
             if len(line) > per_line_budget:
                 line = line[: per_line_budget - 3].rstrip() + "..."
@@ -2534,6 +3558,189 @@ class MemoryIndex:
                 surfaced_raws.append(obj)
 
         return "\n".join(lines), surfaced_cards, surfaced_raws
+
+    def _l25_fts_search_locked(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        allowed_sids: Optional[set] = None,
+    ) -> Dict[str, float]:
+        uniq = _filter_fts_tokens(query, max_tokens=40)
+        if not uniq:
+            return {}
+        fts_query = " OR ".join(f'"{t}"' for t in uniq)
+        fetch_limit = max(limit * 3, 60) if allowed_sids is not None else limit
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                rows = conn.execute(
+                    "SELECT session_id, bm25(session_digests_fts, 1.2, 2.0) AS rank FROM session_digests_fts "
+                    "WHERE session_digests_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (fts_query, fetch_limit),
+                ).fetchall()
+            if allowed_sids is not None:
+                rows = [(sid, r) for sid, r in rows if sid in allowed_sids][:limit]
+            return self._normalize_fts_rows(rows)
+        except Exception:
+            return {}
+
+    def _search_l25_digests_locked(
+        self,
+        query: str,
+        *,
+        top_k: int = 4,
+        min_score: float = 0.45,
+        clauses: Optional[Sequence[str]] = None,
+        qvecs: Optional[Sequence[np.ndarray]] = None,
+        qvec: Optional[np.ndarray] = None,
+        exclude_session_id: Optional[str] = None,
+        exclude_raw_refs: Optional[Sequence[str]] = None,
+        hours: Optional[int] = None,
+        as_of_dt: Optional[datetime.datetime] = None,
+    ) -> List[Dict[str, Any]]:
+        """Search recent L2.5 rolling session digests with Clause-MaxSim, respecting exclude_session_id."""
+        if not self.session_digests:
+            return []
+
+        ex_sid = str(exclude_session_id or "").strip()
+        ex_refs = {str(r).strip() for r in (exclude_raw_refs or []) if str(r).strip()}
+        # Also suppress L2.5 digest if a raw_pending turn from the same session_id is already excluded
+        ex_pending_sids: set = set()
+        if ex_refs:
+            for cid, ch in self.raw_chunks.items():
+                if ch.get("tier") != "raw_pending":
+                    continue
+                if (
+                    cid in ex_refs
+                    or str(ch.get("turn_uid") or "") in ex_refs
+                    or str(ch.get("source_ref") or "") in ex_refs
+                ):
+                    sid_p = str(ch.get("session_id") or "").strip()
+                    if sid_p:
+                        ex_pending_sids.add(sid_p)
+        eff_hours = get_recent_pulse_hours() if hours is None else max(1, min(720, int(hours)))
+        if as_of_dt is None:
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+        elif as_of_dt.tzinfo is None:
+            now_utc = as_of_dt.replace(tzinfo=datetime.timezone.utc)
+        else:
+            now_utc = as_of_dt.astimezone(datetime.timezone.utc)
+        cutoff_dt = now_utc - datetime.timedelta(hours=eff_hours)
+
+        eligible_sids: set = set()
+        for sid, rec in self.session_digests.items():
+            if ex_sid and sid == ex_sid:
+                continue
+            l25_ref = f"l25:{sid}"
+            if ex_refs and (
+                sid in ex_refs
+                or l25_ref in ex_refs
+                or f"session_digest:{sid}" in ex_refs
+                or sid in ex_pending_sids
+            ):
+                continue
+            upd = str(rec.get("updated_at") or "").strip()
+            if upd:
+                try:
+                    dt = datetime.datetime.fromisoformat(upd.replace("Z", "+00:00"))
+                    dt = dt.replace(tzinfo=datetime.timezone.utc) if dt.tzinfo is None else dt.astimezone(datetime.timezone.utc)
+                    if dt < cutoff_dt:
+                        continue
+                except Exception:
+                    pass
+            eligible_sids.add(sid)
+
+        if not eligible_sids:
+            return []
+
+        query_texts = [query] + [str(c).strip() for c in (clauses or []) if str(c).strip()]
+        eff_qvecs: Optional[List[np.ndarray]] = None
+        if self.l25_vecs and self._has_active_embedder():
+            if qvecs is not None and len(qvecs) >= len(query_texts):
+                eff_qvecs = list(qvecs[: len(query_texts)])
+            elif qvec is not None and len(query_texts) == 1:
+                eff_qvecs = [qvec]
+            else:
+                eff_qvecs = self._embed_queries_locked(query_texts)
+
+        profile = self._active_embed_profile()
+        fused: Dict[str, float] = {}
+        full_fused: Dict[str, float] = {}
+        best_cal_vec: Dict[str, float] = {}
+        reasons: Dict[str, List[str]] = {}
+        best_source: Dict[str, str] = {}
+        best_query: Dict[str, str] = {}
+        any_has_vec = False
+
+        for idx, q_text in enumerate(query_texts):
+            src_tag = "full" if idx == 0 else f"clause:{idx}"
+            fts_i = self._l25_fts_search_locked(q_text, limit=max(top_k * 4, 16), allowed_sids=eligible_sids)
+            vec_i: Dict[str, float] = {}
+            qv = eff_qvecs[idx] if (eff_qvecs is not None and idx < len(eff_qvecs)) else None
+            if qv is not None:
+                for sid in eligible_sids:
+                    cvec = self.l25_vecs.get(sid)
+                    if cvec is not None and cvec.shape == qv.shape:
+                        vec_i[sid] = float(np.dot(qv, cvec))
+            has_vec_i = bool(vec_i)
+            if has_vec_i:
+                any_has_vec = True
+            fused_i, cal_vec_i, reasons_i = self._fuse_hybrid_scores(
+                eligible_sids, fts_i, vec_i, profile, has_vec=has_vec_i
+            )
+            if idx == 0:
+                full_fused = dict(fused_i)
+            for sid, sc in fused_i.items():
+                prev = fused.get(sid, -1.0)
+                should_take = (idx == 0 and sc > prev) or (idx > 0 and sc > prev + 0.005)
+                if should_take:
+                    fused[sid] = sc
+                    best_cal_vec[sid] = cal_vec_i.get(sid, 0.0)
+                    r_list = list(reasons_i.get(sid, []))
+                    if idx > 0:
+                        r_list.append(src_tag)
+                    r_list.append("l25-digest")
+                    reasons[sid] = r_list
+                    best_source[sid] = src_tag
+                    best_query[sid] = q_text
+
+        items: List[Dict[str, Any]] = []
+        for sid, sc in sorted(fused.items(), key=lambda x: x[1], reverse=True):
+            if sc < min_score:
+                continue
+            rec = self.session_digests[sid]
+            digest_text = str(rec.get("digest") or "")
+            q_ents = _extract_ascii_entities(best_query.get(sid, query))
+            c_ents = _extract_ascii_entities(f"{rec.get('workspace', '')} {digest_text}") if q_ents else set()
+            upd = str(rec.get("updated_at") or "")
+            items.append(
+                {
+                    "chunk_id": f"l25:{sid}",
+                    "turn_uid": f"l25:{sid}",
+                    "tier": "l25_digest",
+                    "turn_date": upd[:10],
+                    "received_at": upd,
+                    "harness": rec.get("harness", "unknown"),
+                    "workspace": rec.get("workspace", "global"),
+                    "session_id": sid,
+                    "source_ref": f"session_digest:{sid}",
+                    "digest_source": rec.get("source", "heuristic"),
+                    "turn_count": int(rec.get("turn_count") or 1),
+                    "score": round(sc, 3),
+                    "full_score": round(full_fused.get(sid, 0.0), 3),
+                    "cal_vec": round(best_cal_vec.get(sid, 0.0), 4),
+                    "has_vec": any_has_vec,
+                    "match_source": best_source.get(sid, "full"),
+                    "exact_ascii_hit": bool(q_ents & c_ents),
+                    "recency_factor": 1.0,
+                    "reasons": reasons.get(sid, []),
+                    "snippet": digest_text,
+                    "content": digest_text,
+                }
+            )
+            if len(items) >= top_k:
+                break
+        return items
 
     def recall(
         self,
@@ -2554,6 +3761,7 @@ class MemoryIndex:
         exclude_raw_refs: Optional[Sequence[str]] = None,
         recall_format: Optional[str] = None,
         record_telemetry: bool = True,
+        pulse_since: Optional[str] = None,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         today = _resolve_as_of_date(as_of_date)
@@ -2579,6 +3787,11 @@ class MemoryIndex:
                         latency_ms=skip_latency,
                         skipped=True,
                     )
+                delta_info = (
+                    self.get_pulse_delta(pulse_since, exclude_session_id=ex_sid)
+                    if pulse_since
+                    else {"pulse_delta": "", "pulse_cursor": self.get_latest_pulse_cursor()}
+                )
                 return {
                     "skipped": True,
                     "skip_reason": reason,
@@ -2589,6 +3802,8 @@ class MemoryIndex:
                     "raw_items": [],
                     "l3_fallback_used": False,
                     "formatted_hint": "",
+                    "pulse_delta": delta_info["pulse_delta"],
+                    "pulse_cursor": delta_info["pulse_cursor"],
                     "graph_trace": {"seeds": [], "ppr_heat": {}, "active_edges": [], "ppr_ms": 0.0},
                     "diagnostics": {
                         "fts_scores": {},
@@ -2623,15 +3838,27 @@ class MemoryIndex:
                 eligible_slugs.add(slug)
 
             profile = self._active_embed_profile()
-            fts_scores = self._fts_search_locked(query, limit=18, allowed_slugs=eligible_slugs)
-            vec_scores, vec_section_hits, shared_qvec = self._vec_search_locked(query)
-            has_vec = bool(vec_scores)
+            voice_clauses = split_voice_clauses(query)
+            query_texts = [query, *voice_clauses]
+            shared_qvecs = self._embed_queries_locked(query_texts) if self._has_active_embedder() else None
+            shared_qvec = shared_qvecs[0] if shared_qvecs else None
 
-            fused_direct, _, fused_reasons = self._fuse_hybrid_scores(
-                eligible_slugs, fts_scores, vec_scores, profile, has_vec=has_vec
+            scored_cards = self._score_cards_with_clauses_locked(
+                query_texts, shared_qvecs, eligible_slugs, profile
             )
+            fts_scores = scored_cards["fts_scores"]
+            vec_scores = scored_cards["vec_scores"]
+            vec_section_hits = scored_cards["section_hits"]
+            fused_direct = scored_cards["fused"]
+            full_direct_raw = scored_cards["full_fused"]
+            cal_vec_map = scored_cards["cal_vec"]
+            fused_reasons = scored_cards["reasons"]
+            match_source_map = scored_cards["match_source"]
+            exact_ascii_map = scored_cards["exact_ascii_hit"]
+            cards_has_vec = scored_cards["has_vec"]
 
             direct_scores: Dict[str, float] = {}
+            full_direct_scores: Dict[str, float] = {}
             combined: Dict[str, float] = {}
             reasons: Dict[str, List[str]] = {}
             hop_map: Dict[str, int] = {}
@@ -2650,6 +3877,7 @@ class MemoryIndex:
                     if eff_freshness < 0.995:
                         r.append(f"freshness({eff_freshness:.2f}x)")
                     direct_scores[slug] = val
+                    full_direct_scores[slug] = min(1.0, full_direct_raw.get(slug, 0.0)) * eff_freshness
                     combined[slug] = val
                     reasons[slug] = r
                     hop_map[slug] = 0
@@ -2723,14 +3951,44 @@ class MemoryIndex:
 
             ppr_ms = round((time.perf_counter() - t_ppr0) * 1000, 2)
 
-            ranked = [
-                (slug, score)
-                for slug, score in sorted(combined.items(), key=lambda x: x[1], reverse=True)
-                if score >= min_score and slug not in ex_slugs
-            ][:top_k]
+            weak_enabled = is_recall_weak_hint_enabled()
+            weak_delta = get_recall_weak_min_score_delta()
+            card_floor = max(0.0, min_score - weak_delta) if (eff_format == "pointer" and weak_enabled) else min_score
+
+            ranked_with_tier: List[Tuple[str, float, str, str, float, bool]] = []
+            for slug, score in sorted(combined.items(), key=lambda x: x[1], reverse=True):
+                if slug in ex_slugs or score < card_floor:
+                    continue
+                is_ppr_only = hop_map.get(slug, 0) > 0 and direct_scores.get(slug, 0.0) <= 0.0
+                m_src = "ppr" if is_ppr_only else match_source_map.get(slug, "full")
+                c_vec = cal_vec_map.get(slug, 0.0)
+                ex_ascii = bool(exact_ascii_map.get(slug, False))
+                f_score = None if is_ppr_only else full_direct_scores.get(slug, 0.0)
+
+                if eff_format == "pointer":
+                    c_tier = self._classify_confidence_tier(
+                        score=score,
+                        min_score=min_score,
+                        match_source=m_src,
+                        cal_vec=c_vec,
+                        has_vec=cards_has_vec and not is_ppr_only,
+                        exact_ascii_hit=ex_ascii,
+                        full_score=f_score,
+                        weak_enabled=weak_enabled,
+                    )
+                    if c_tier == "drop":
+                        continue
+                else:
+                    if score < min_score:
+                        continue
+                    c_tier = "high"
+
+                ranked_with_tier.append((slug, score, c_tier, m_src, c_vec, ex_ascii))
+                if len(ranked_with_tier) >= max(top_k, 4 if eff_format == "pointer" else top_k):
+                    break
 
             items = []
-            for slug, score in ranked:
+            for slug, score, c_tier, m_src, c_vec, ex_ascii in ranked_with_tier:
                 d = self.docs[slug]
                 ep = ep_cache.get(slug) or compute_epistemic_state(d, stale_days=stale_threshold, today=today)
                 eff_freshness = ep["freshness_factor"] if apply_freshness_decay else 1.0
@@ -2769,6 +4027,11 @@ class MemoryIndex:
                         "freshness_factor": eff_freshness,
                         "updated": d["updated"],
                         "score": round(score, 3),
+                        "confidence_tier": c_tier,
+                        "match_source": m_src,
+                        "cal_vec": round(c_vec, 4),
+                        "has_vec": cards_has_vec,
+                        "exact_ascii_hit": ex_ascii,
                         "hop": hop_map.get(slug, 0),
                         "ppr_heat": ppr_heat.get(slug, 0.0),
                         "reasons": reasons.get(slug, []),
@@ -2780,60 +4043,147 @@ class MemoryIndex:
                     }
                 )
 
-            # -------- Sovereign Tiered L3 Cold-Tier Fallback (CD-03) --------
+            # -------- Sovereign Tiered L2.5 Session Digests & L3 Cold-Tier Fallback (CD-02 / CD-03) --------
             raw_items: List[Dict[str, Any]] = []
             l3_trigger_reason = "disabled"
-            if raw_mode != "never" and is_l3_raw_enabled() and self.raw_chunks:
+            if raw_mode != "never" and ((is_l3_raw_enabled() and self.raw_chunks) or self.session_digests):
                 max_fb = get_l3_auto_fallback_max_items()
-                l3_pending_thresh = (
+                l3_pending_base = (
                     max(min_score, get_l3_pending_min_score())
                     if eff_format == "pointer"
                     else min(min_score, get_l3_pending_min_score())
                 )
-                if raw_mode == "always":
-                    raw_items, shared_qvec = self._search_raw_locked(
+                l3_pending_floor = (
+                    max(0.0, l3_pending_base - weak_delta)
+                    if (eff_format == "pointer" and weak_enabled)
+                    else l3_pending_base
+                )
+                l25_hits: List[Dict[str, Any]] = []
+                if self.session_digests:
+                    l25_target = max(min_score, get_l3_pending_min_score())
+                    l25_floor = (
+                        max(0.0, l25_target - weak_delta)
+                        if (eff_format == "pointer" and weak_enabled)
+                        else l25_target
+                    )
+                    l25_hits = self._search_l25_digests_locked(
                         query,
-                        top_k=max(1, min(4, top_k)),
-                        min_score=l3_pending_thresh,
+                        top_k=max(1, min(3, max_fb or 2)),
+                        min_score=l25_floor,
+                        clauses=voice_clauses,
+                        qvecs=shared_qvecs,
                         qvec=shared_qvec,
                         exclude_session_id=ex_sid,
                         exclude_raw_refs=ex_raw_refs,
-                        apply_recency_decay=True,
-                        as_of_date=today,
                     )
+
+                def _merge_l25_and_pending(
+                    digests: List[Dict[str, Any]], pendings: List[Dict[str, Any]]
+                ) -> List[Dict[str, Any]]:
+                    """Pool L2.5 digests and L3 raw_pending, deduplicating by session_id (preferring clean L2.5)."""
+                    by_sid: Dict[str, Dict[str, Any]] = {}
+                    no_sid: List[Dict[str, Any]] = []
+                    for d_item in digests:
+                        sid_k = str(d_item.get("session_id") or "").strip()
+                        if sid_k:
+                            by_sid[sid_k] = d_item
+                        else:
+                            no_sid.append(d_item)
+                    for p_item in pendings:
+                        sid_k = str(p_item.get("session_id") or "").strip()
+                        if not sid_k:
+                            no_sid.append(p_item)
+                            continue
+                        prev = by_sid.get(sid_k)
+                        if prev is None:
+                            by_sid[sid_k] = p_item
+                        else:
+                            # Prefer clean L2.5 digest for the same session_id unless raw_pending massively outscores it
+                            if prev.get("tier") == "l25_digest":
+                                if float(p_item.get("score") or 0.0) > float(prev.get("score") or 0.0) + 0.15:
+                                    by_sid[sid_k] = p_item
+                            elif float(p_item.get("score") or 0.0) > float(prev.get("score") or 0.0):
+                                by_sid[sid_k] = p_item
+                    merged = list(by_sid.values()) + no_sid
+                    merged.sort(
+                        key=lambda x: (float(x.get("score") or 0.0), 1 if x.get("tier") == "l25_digest" else 0),
+                        reverse=True,
+                    )
+                    return merged
+
+                if raw_mode == "always":
+                    raw_all: List[Dict[str, Any]] = []
+                    if is_l3_raw_enabled() and self.raw_chunks:
+                        raw_all, shared_qvec = self._search_raw_locked(
+                            query,
+                            top_k=max(1, min(4, top_k)),
+                            min_score=l3_pending_floor,
+                            qvec=shared_qvec,
+                            clauses=voice_clauses,
+                            qvecs=shared_qvecs,
+                            exclude_session_id=ex_sid,
+                            exclude_raw_refs=ex_raw_refs,
+                            apply_recency_decay=True,
+                            as_of_date=today,
+                        )
+                    pend_part = [r for r in raw_all if r.get("tier") == "raw_pending"]
+                    arch_part = [r for r in raw_all if r.get("tier") != "raw_pending"]
+                    raw_items = _merge_l25_and_pending(l25_hits, pend_part) + arch_part
+                    raw_items.sort(key=lambda x: float(x.get("score") or 0.0), reverse=True)
+                    raw_items = raw_items[: max(1, min(4, top_k))]
                     l3_trigger_reason = "explicit_always"
                 else:
-                    # 1. Recent unconsolidated pending turns (zero daytime amnesia window; never decayed)
-                    # In pointer mode, strictly respect requested min_score (never bypass)
-                    pending_hits, shared_qvec = self._search_raw_locked(
-                        query,
-                        top_k=max(1, min(2, max_fb or 2)),
-                        min_score=max(min_score, get_l3_pending_min_score()),
-                        tier="raw_pending",
-                        qvec=shared_qvec,
-                        exclude_session_id=ex_sid,
-                        exclude_raw_refs=ex_raw_refs,
-                        apply_recency_decay=False,
-                        as_of_date=today,
-                    )
-                    raw_items.extend(pending_hits)
+                    # 1. Recent unconsolidated pending turns + L2.5 rolling session digests (deduped by session_id)
+                    pending_hits: List[Dict[str, Any]] = []
+                    if is_l3_raw_enabled() and self.raw_chunks:
+                        pending_target = max(min_score, get_l3_pending_min_score())
+                        pending_floor = (
+                            max(0.0, pending_target - weak_delta)
+                            if (eff_format == "pointer" and weak_enabled)
+                            else pending_target
+                        )
+                        pending_hits, shared_qvec = self._search_raw_locked(
+                            query,
+                            top_k=max(1, min(3, max_fb or 2)),
+                            min_score=pending_floor,
+                            tier="raw_pending",
+                            qvec=shared_qvec,
+                            clauses=voice_clauses,
+                            qvecs=shared_qvecs,
+                            exclude_session_id=ex_sid,
+                            exclude_raw_refs=ex_raw_refs,
+                            apply_recency_decay=False,
+                            as_of_date=today,
+                        )
+                    merged_recent = _merge_l25_and_pending(l25_hits, pending_hits)
+                    raw_items.extend(merged_recent[: max(1, min(3, max_fb or 2))])
 
                     # 2. Historical raw_archive conditional fallback ONLY when L1 cards lack strong authority
-                    l1_only = [it for it in items if it["tier"] == "L1_card"]
+                    l1_only = [
+                        it for it in items if it["tier"] == "L1_card" and it.get("confidence_tier", "high") == "high"
+                    ]
                     strong_l1_thresh = max(min_score + 0.08, 0.55)
                     strong_l1_count = sum(1 for it in l1_only if it["score"] >= strong_l1_thresh)
                     top_l1_score = l1_only[0]["score"] if l1_only else 0.0
                     has_authoritative_l1 = (strong_l1_count >= 2) or (top_l1_score >= 0.68)
 
-                    if not has_authoritative_l1 and max_fb > 0:
+                    if not has_authoritative_l1 and max_fb > 0 and is_l3_raw_enabled() and self.raw_chunks:
                         rem_slots = max(0, max_fb - len(raw_items))
                         if rem_slots > 0:
+                            arch_target = max(min_score, get_l3_archive_min_score())
+                            arch_floor = (
+                                max(0.0, arch_target - weak_delta)
+                                if (eff_format == "pointer" and weak_enabled)
+                                else arch_target
+                            )
                             arch_hits, shared_qvec = self._search_raw_locked(
                                 query,
                                 top_k=rem_slots,
-                                min_score=max(min_score, get_l3_archive_min_score()),
+                                min_score=arch_floor,
                                 tier="raw_archive",
                                 qvec=shared_qvec,
+                                clauses=voice_clauses,
+                                qvecs=shared_qvecs,
                                 exclude_session_id=ex_sid,
                                 exclude_raw_refs=ex_raw_refs,
                                 apply_recency_decay=True,
@@ -2846,10 +4196,37 @@ class MemoryIndex:
                                     seen_uids.add(ah["turn_uid"])
                             if arch_hits:
                                 l3_trigger_reason = "auto_archive_fallback"
-                    if pending_hits and l3_trigger_reason == "disabled":
-                        l3_trigger_reason = "auto_pending_realtime"
+                    if merged_recent and l3_trigger_reason == "disabled":
+                        l3_trigger_reason = "auto_l25_or_pending_realtime"
                     elif l3_trigger_reason == "disabled":
                         l3_trigger_reason = "suppressed_by_l1_sovereignty" if has_authoritative_l1 else "no_l3_hit"
+
+            # Classify raw_items confidence tier in pointer mode (excerpt mode stays strictly high)
+            if eff_format == "pointer":
+                classified_raw: List[Dict[str, Any]] = []
+                for rit in raw_items:
+                    tier_min = (
+                        max(min_score, get_l3_archive_min_score())
+                        if rit.get("tier") == "raw_archive"
+                        else max(min_score, get_l3_pending_min_score())
+                    )
+                    c_tier = self._classify_confidence_tier(
+                        score=float(rit.get("score") or 0.0),
+                        min_score=tier_min,
+                        match_source=str(rit.get("match_source") or "full"),
+                        cal_vec=float(rit.get("cal_vec") or 0.0),
+                        has_vec=bool(rit.get("has_vec", False)),
+                        exact_ascii_hit=bool(rit.get("exact_ascii_hit", False)),
+                        full_score=rit.get("full_score"),
+                        weak_enabled=weak_enabled,
+                    )
+                    if c_tier != "drop":
+                        rit["confidence_tier"] = c_tier
+                        classified_raw.append(rit)
+                raw_items = classified_raw
+            else:
+                for rit in raw_items:
+                    rit["confidence_tier"] = "high"
 
             graph_trace = {
                 "seeds": [{"slug": s, "score": round(sc, 3)} for s, sc in seeds],
@@ -2873,6 +4250,8 @@ class MemoryIndex:
                 "excluded_raw_refs_count": len(ex_raw_refs),
                 "l3_trigger_reason": l3_trigger_reason,
                 "l3_raw_hits": len(raw_items),
+                "clauses_count": len(voice_clauses),
+                "voice_clauses": voice_clauses,
                 "embed_profile": profile.to_dict(),
             }
 
@@ -2954,6 +4333,12 @@ class MemoryIndex:
                 skipped=False,
             )
 
+        delta_info = (
+            self.get_pulse_delta(pulse_since, exclude_session_id=ex_sid)
+            if pulse_since
+            else {"pulse_delta": "", "pulse_cursor": self.get_latest_pulse_cursor()}
+        )
+
         return {
             "skipped": False,
             "skip_reason": "",
@@ -2964,11 +4349,13 @@ class MemoryIndex:
             "raw_items": raw_items,
             "l3_fallback_used": bool(raw_items),
             "formatted_hint": formatted,
+            "pulse_delta": delta_info["pulse_delta"],
+            "pulse_cursor": delta_info["pulse_cursor"],
             "graph_trace": graph_trace,
             "diagnostics": diagnostics,
         }
 
-    # -------- Zero-Privacy SQLite Recall & CTR Telemetry (v4.2) --------
+    # -------- Zero-Privacy SQLite Recall & CTR Telemetry (v4.2 / v4.3 Tiered) --------
 
     def record_recall_telemetry(
         self,
@@ -2980,21 +4367,54 @@ class MemoryIndex:
         skipped: bool = False,
         ts: Optional[str] = None,
     ) -> None:
-        """Persist zero-privacy recall metrics and per-card exposure counts (fail-open)."""
+        """Persist zero-privacy recall metrics, tiered confidence buckets, and per-card exposure counts."""
         now_iso = ts or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         l1_hits = sum(1 for it in items if it.get("tier") == "L1_card")
         l2_hits = sum(1 for it in items if it.get("tier") == "L2_episode")
         l3_hits = len(raw_items)
+        all_surfaced = list(items) + list(raw_items)
         surfaced_slugs = [str(it.get("slug") or "") for it in items if it.get("slug")]
         is_pointer = 1 if str(recall_format or "").lower() == "pointer" else 0
+
+        high_hits = 0
+        weak_hits = 0
+        clause_hits = 0
+        by_tier: Dict[str, int] = {}
+        by_source: Dict[str, int] = {}
+        by_cal_vec: Dict[str, int] = {}
+
+        for obj in all_surfaced:
+            c_tier = "weak" if str(obj.get("confidence_tier") or "high").lower() == "weak" else "high"
+            src_raw = str(obj.get("match_source") or "full").lower()
+            src_key = "clause" if src_raw.startswith("clause") else "full"
+            cv_bucket = _cal_vec_bucket(obj.get("cal_vec"), bool(obj.get("has_vec", False)))
+
+            if c_tier == "weak":
+                weak_hits += 1
+            else:
+                high_hits += 1
+            if src_key == "clause":
+                clause_hits += 1
+
+            by_tier[c_tier] = by_tier.get(c_tier, 0) + 1
+            by_source[src_key] = by_source.get(src_key, 0) + 1
+            by_cal_vec[cv_bucket] = by_cal_vec.get(cv_bucket, 0) + 1
+
+        tier_buckets_payload = {
+            "by_tier": by_tier,
+            "by_source": by_source,
+            "by_cal_vec": by_cal_vec,
+        }
+
         try:
             with self.lock:
                 with sqlite3.connect(self.db_path) as conn:
                     conn.execute(
                         """
                         INSERT INTO recall_events
-                        (ts, recall_format, l1_hits, l2_hits, l3_hits, skipped, latency_ms, surfaced_slugs_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        (ts, recall_format, l1_hits, l2_hits, l3_hits, skipped, latency_ms, surfaced_slugs_json,
+                         high_hits, weak_hits, clause_hits, tier_buckets_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             now_iso,
@@ -3005,26 +4425,81 @@ class MemoryIndex:
                             1 if skipped else 0,
                             float(latency_ms),
                             json.dumps(surfaced_slugs, ensure_ascii=False),
+                            high_hits,
+                            weak_hits,
+                            clause_hits,
+                            json.dumps(tier_buckets_payload, ensure_ascii=False),
                         ),
                     )
-                    for slug in surfaced_slugs:
+                    for it in items:
+                        slug = str(it.get("slug") or "")
+                        if not slug:
+                            continue
+                        c_tier = "weak" if str(it.get("confidence_tier") or "high").lower() == "weak" else "high"
+                        src_key = "clause" if str(it.get("match_source") or "full").lower().startswith("clause") else "full"
+                        cv_bucket = _cal_vec_bucket(it.get("cal_vec"), bool(it.get("has_vec", False)))
+                        inc_high = 1 if c_tier == "high" else 0
+                        inc_weak = 1 if c_tier == "weak" else 0
+                        inc_clause = 1 if src_key == "clause" else 0
+                        inc_full = 1 if src_key == "full" else 0
                         conn.execute(
                             """
-                            INSERT INTO card_usage_stats (slug, recall_hits, pointer_hits, read_hits, last_recalled_at)
-                            VALUES (?, 1, ?, 0, ?)
+                            INSERT INTO card_usage_stats
+                            (slug, recall_hits, pointer_hits, read_hits, last_recalled_at,
+                             high_hits, weak_hits, clause_hits, full_hits,
+                             last_tier, last_source, last_cal_vec_bucket)
+                            VALUES (?, 1, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
                             ON CONFLICT(slug) DO UPDATE SET
                                 recall_hits = recall_hits + 1,
                                 pointer_hits = pointer_hits + ?,
-                                last_recalled_at = excluded.last_recalled_at
+                                last_recalled_at = excluded.last_recalled_at,
+                                high_hits = high_hits + ?,
+                                weak_hits = weak_hits + ?,
+                                clause_hits = clause_hits + ?,
+                                full_hits = full_hits + ?,
+                                last_tier = excluded.last_tier,
+                                last_source = excluded.last_source,
+                                last_cal_vec_bucket = excluded.last_cal_vec_bucket
                             """,
-                            (slug, is_pointer, now_iso, is_pointer),
+                            (
+                                slug,
+                                is_pointer,
+                                now_iso,
+                                inc_high,
+                                inc_weak,
+                                inc_clause,
+                                inc_full,
+                                c_tier,
+                                src_key,
+                                cv_bucket,
+                                is_pointer,
+                                inc_high,
+                                inc_weak,
+                                inc_clause,
+                                inc_full,
+                            ),
                         )
+                        for b_kind, b_key in (
+                            ("confidence", c_tier),
+                            ("source", src_key),
+                            ("cal_vec", cv_bucket),
+                        ):
+                            conn.execute(
+                                """
+                                INSERT INTO recall_bucket_stats (bucket_kind, bucket_key, exposures, reads, updated_at)
+                                VALUES (?, ?, 1, 0, ?)
+                                ON CONFLICT(bucket_kind, bucket_key) DO UPDATE SET
+                                    exposures = exposures + 1,
+                                    updated_at = excluded.updated_at
+                                """,
+                                (b_kind, b_key, now_iso),
+                            )
                     conn.commit()
         except Exception:
             pass
 
     def record_card_read(self, slug: str, *, ts: Optional[str] = None) -> None:
-        """Increment explicit card read hit counter in SQLite (fail-open, zero privacy)."""
+        """Increment explicit card read hit counter in SQLite and attribute tiered CTR (fail-open)."""
         clean_slug = Path(str(slug or "").strip().strip("[]")).stem.lower()
         if not clean_slug:
             return
@@ -3032,16 +4507,62 @@ class MemoryIndex:
         try:
             with self.lock:
                 with sqlite3.connect(self.db_path) as conn:
+                    row = conn.execute(
+                        "SELECT recall_hits, read_hits, last_tier, last_source, last_cal_vec_bucket "
+                        "FROM card_usage_stats WHERE slug = ?",
+                        (clean_slug,),
+                    ).fetchone()
+                    attr_high = 0
+                    attr_weak = 0
+                    attr_clause = 0
+                    attr_full = 0
+                    bucket_updates: List[Tuple[str, str]] = []
+                    if row is not None:
+                        rec_hits = int(row[0] or 0)
+                        rd_hits = int(row[1] or 0)
+                        l_tier = str(row[2] or "").strip().lower()
+                        l_src = str(row[3] or "").strip().lower()
+                        l_cv = str(row[4] or "").strip()
+                        # Only attribute read conversion to recall buckets when the card had unconverted exposures
+                        if rec_hits > rd_hits:
+                            if l_tier == "weak":
+                                attr_weak = 1
+                                bucket_updates.append(("confidence", "weak"))
+                            elif l_tier == "high":
+                                attr_high = 1
+                                bucket_updates.append(("confidence", "high"))
+                            if l_src == "clause":
+                                attr_clause = 1
+                                bucket_updates.append(("source", "clause"))
+                            elif l_src == "full":
+                                attr_full = 1
+                                bucket_updates.append(("source", "full"))
+                            if l_cv:
+                                bucket_updates.append(("cal_vec", l_cv))
+
                     conn.execute(
                         """
                         INSERT INTO card_usage_stats (slug, recall_hits, pointer_hits, read_hits, last_read_at)
                         VALUES (?, 0, 0, 1, ?)
                         ON CONFLICT(slug) DO UPDATE SET
                             read_hits = read_hits + 1,
-                            last_read_at = excluded.last_read_at
+                            last_read_at = excluded.last_read_at,
+                            high_reads = high_reads + ?,
+                            weak_reads = weak_reads + ?,
+                            clause_reads = clause_reads + ?,
+                            full_reads = full_reads + ?
                         """,
-                        (clean_slug, now_iso),
+                        (clean_slug, now_iso, attr_high, attr_weak, attr_clause, attr_full),
                     )
+                    for b_kind, b_key in bucket_updates:
+                        conn.execute(
+                            """
+                            UPDATE recall_bucket_stats
+                            SET reads = MIN(exposures, reads + 1), updated_at = ?
+                            WHERE bucket_kind = ? AND bucket_key = ?
+                            """,
+                            (now_iso, b_kind, b_key),
+                        )
                     conn.commit()
         except Exception:
             pass
@@ -3068,24 +4589,30 @@ class MemoryIndex:
         return out
 
     def get_telemetry_summary(self, days: int = 7) -> Dict[str, Any]:
-        """Aggregate zero-privacy recall tier shares, latency percentiles, and card CTR."""
+        """Aggregate zero-privacy recall tier shares, latency percentiles, card CTR, and tiered v4.3 CTR."""
         win_days = max(1, min(365, int(days)))
         cutoff = (
             datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=win_days)
         ).isoformat(timespec="seconds")
 
         events: List[Tuple[Any, ...]] = []
+        bucket_rows: List[Tuple[Any, ...]] = []
         usage_map = self.get_card_usage_map()
         try:
             with self.lock:
                 with sqlite3.connect(self.db_path) as conn:
                     events = conn.execute(
-                        "SELECT ts, recall_format, l1_hits, l2_hits, l3_hits, skipped, latency_ms "
+                        "SELECT ts, recall_format, l1_hits, l2_hits, l3_hits, skipped, latency_ms, "
+                        "high_hits, weak_hits, clause_hits, tier_buckets_json "
                         "FROM recall_events WHERE ts >= ? ORDER BY ts DESC",
                         (cutoff,),
                     ).fetchall()
+                    bucket_rows = conn.execute(
+                        "SELECT bucket_kind, bucket_key, exposures, reads FROM recall_bucket_stats"
+                    ).fetchall()
         except Exception:
             events = []
+            bucket_rows = []
 
         total_recalls = len(events)
         skipped_recalls = sum(1 for e in events if int(e[5] or 0) == 1)
@@ -3099,6 +4626,11 @@ class MemoryIndex:
         total_l3 = sum(int(e[4] or 0) for e in active_events)
         total_hits = total_l1 + total_l2 + total_l3
 
+        total_high = sum(int(e[7] or 0) for e in active_events)
+        total_weak = sum(int(e[8] or 0) for e in active_events)
+        total_clause = sum(int(e[9] or 0) for e in active_events)
+        total_full = max(0, (total_high + total_weak) - total_clause)
+
         lat_source = [float(e[6] or 0.0) for e in (active_events or events)]
         if lat_source:
             arr = np.array(lat_source, dtype=np.float64)
@@ -3111,8 +4643,43 @@ class MemoryIndex:
         total_recall_hits = sum(v["recall_hits"] for v in usage_map.values())
         total_pointer_hits = sum(v["pointer_hits"] for v in usage_map.values())
         total_read_hits = sum(v["read_hits"] for v in usage_map.values())
-        overall_ctr = round(total_read_hits / total_recall_hits, 4) if total_recall_hits > 0 else 0.0
-        pointer_ctr = round(total_read_hits / total_pointer_hits, 4) if total_pointer_hits > 0 else 0.0
+        surfaced_read_hits = sum(
+            min(v["read_hits"], v["recall_hits"]) for v in usage_map.values() if v["recall_hits"] > 0
+        )
+        pointer_surfaced_read_hits = sum(
+            min(v["read_hits"], v["pointer_hits"]) for v in usage_map.values() if v["pointer_hits"] > 0
+        )
+        direct_read_hits = sum(max(0, v["read_hits"] - v["recall_hits"]) for v in usage_map.values())
+        overall_ctr = round(surfaced_read_hits / total_recall_hits, 4) if total_recall_hits > 0 else 0.0
+        pointer_ctr = round(pointer_surfaced_read_hits / total_pointer_hits, 4) if total_pointer_hits > 0 else 0.0
+
+        def _fmt_bucket(exp_val: int, rd_val: int) -> Dict[str, Any]:
+            e_i = max(0, int(exp_val))
+            r_i = min(e_i, max(0, int(rd_val)))
+            return {
+                "exposures": e_i,
+                "reads": r_i,
+                "ctr": round(r_i / e_i, 4) if e_i > 0 else 0.0,
+            }
+
+        raw_buckets: Dict[str, Dict[str, Tuple[int, int]]] = {"confidence": {}, "source": {}, "cal_vec": {}}
+        for b_kind, b_key, b_exp, b_rd in bucket_rows:
+            raw_buckets.setdefault(str(b_kind), {})[str(b_key)] = (int(b_exp or 0), int(b_rd or 0))
+
+        tiered_ctr = {
+            "by_confidence": {
+                k: _fmt_bucket(*raw_buckets["confidence"].get(k, (0, 0)))
+                for k in ("high", "weak")
+            },
+            "by_source": {
+                k: _fmt_bucket(*raw_buckets["source"].get(k, (0, 0)))
+                for k in ("full", "clause")
+            },
+            "by_cal_vec": {
+                k: _fmt_bucket(*raw_buckets["cal_vec"].get(k, (0, 0)))
+                for k in ("<0.35", "0.35-0.43", "0.43-0.55", ">=0.55", "fts_only")
+            },
+        }
 
         ranked_cards = []
         zero_read_high_exposure = []
@@ -3120,7 +4687,7 @@ class MemoryIndex:
             rh = st["recall_hits"]
             ph = st["pointer_hits"]
             rd = st["read_hits"]
-            ctr = round(rd / rh, 4) if rh > 0 else 0.0
+            ctr = round(min(rd, rh) / rh, 4) if rh > 0 else 0.0
             entry = {
                 "slug": slug,
                 "recall_hits": rh,
@@ -3150,6 +4717,10 @@ class MemoryIndex:
                 "total_l1_hits": total_l1,
                 "total_l2_hits": total_l2,
                 "total_l3_hits": total_l3,
+                "total_high_hits": total_high,
+                "total_weak_hits": total_weak,
+                "total_clause_hits": total_clause,
+                "total_full_hits": total_full,
                 "l1_share": round(total_l1 / total_hits, 4) if total_hits > 0 else 0.0,
                 "l2_share": round(total_l2 / total_hits, 4) if total_hits > 0 else 0.0,
                 "l3_share": round(total_l3 / total_hits, 4) if total_hits > 0 else 0.0,
@@ -3157,11 +4728,14 @@ class MemoryIndex:
                 "latency_p95_ms": p95,
                 "latency_mean_ms": mean_ms,
             },
+            "tiered_ctr": tiered_ctr,
             "card_stats": {
                 "tracked_cards": len(usage_map),
                 "total_recall_hits": total_recall_hits,
                 "total_pointer_hits": total_pointer_hits,
                 "total_read_hits": total_read_hits,
+                "surfaced_read_hits": surfaced_read_hits,
+                "direct_read_hits": direct_read_hits,
                 "overall_ctr": overall_ctr,
                 "pointer_ctr": pointer_ctr,
                 "top_cards": ranked_cards[:15],

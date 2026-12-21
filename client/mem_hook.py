@@ -18,6 +18,7 @@ DreamWiki v4.1 Coordinate-First + Compaction-Epoch-Aware thin client:
 """
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -36,7 +37,7 @@ NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 L0_TAG = "<personal_memory_l0_index>"
 PULSE_TAG = "<personal_memory_recent_pulse>"
 BROWSER_CKPT_MARKER = "# Browser Session Checkpoint"
-STATE_BUCKETS = ("recall", "ingest", "l0_ckpt", "l0_init", "seen_coords")
+STATE_BUCKETS = ("recall", "ingest", "l0_ckpt", "l0_init", "seen_coords", "pulse_cursor")
 
 
 def _parse_bool(val: Any, default: bool) -> bool:
@@ -70,13 +71,14 @@ def _detect_device() -> str:
     return "unknown"
 
 
-def _load_client_config() -> Tuple[List[str], float, str, str, bool, str]:
+def _load_client_config() -> Tuple[List[str], float, str, str, bool, str, int]:
     urls: List[str] = []
     min_score = 0.62
     api_token = ""
     recall_format = "pointer"
     include_recent = True
     device = ""
+    pulse_delta_cooldown_sec = 900
 
     if USER_CONFIG_FILE.exists():
         try:
@@ -96,6 +98,8 @@ def _load_client_config() -> Tuple[List[str], float, str, str, bool, str]:
                     include_recent = _parse_bool(cfg.get("include_recent"), True)
                 if cfg.get("device"):
                     device = str(cfg["device"]).strip()[:48]
+                if cfg.get("pulse_delta_cooldown_sec") is not None:
+                    pulse_delta_cooldown_sec = max(30, int(cfg["pulse_delta_cooldown_sec"]))
         except Exception:
             pass
 
@@ -116,15 +120,28 @@ def _load_client_config() -> Tuple[List[str], float, str, str, bool, str]:
         include_recent = _parse_bool(os.environ.get("MEMORY_HUB_INCLUDE_RECENT"), include_recent)
     if os.environ.get("MEMORY_HUB_DEVICE", "").strip():
         device = os.environ["MEMORY_HUB_DEVICE"].strip()[:48]
+    if os.environ.get("MEMORY_HUB_PULSE_DELTA_COOLDOWN_SEC"):
+        try:
+            pulse_delta_cooldown_sec = max(30, int(os.environ["MEMORY_HUB_PULSE_DELTA_COOLDOWN_SEC"]))
+        except Exception:
+            pass
 
     if not urls:
         urls = ["http://127.0.0.1:8788"]
     if not device:
         device = _detect_device()
-    return urls, min_score, api_token, recall_format, include_recent, device
+    return urls, min_score, api_token, recall_format, include_recent, device, pulse_delta_cooldown_sec
 
 
-BASE_URLS, MIN_SCORE, API_TOKEN, RECALL_FORMAT, INCLUDE_RECENT, DEVICE_NAME = _load_client_config()
+(
+    BASE_URLS,
+    MIN_SCORE,
+    API_TOKEN,
+    RECALL_FORMAT,
+    INCLUDE_RECENT,
+    DEVICE_NAME,
+    PULSE_DELTA_COOLDOWN_SEC,
+) = _load_client_config()
 
 
 def _http_json(
@@ -335,14 +352,24 @@ def _format_l0_block(content: str, recent_pulse: str = "") -> str:
     return "\n".join(parts)
 
 
-def _fetch_l0_package() -> str:
+def _utc_now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def _fetch_l0_package_with_cursor() -> Tuple[str, str]:
     path = "/l0-index?include_recent=true" if INCLUDE_RECENT else "/l0-index"
     res = _http_json("GET", path, timeout=0.6)
     content = str((res or {}).get("content") or "").strip()
     if not content:
-        return ""
+        return "", ""
     recent_pulse = str((res or {}).get("recent_pulse") or "").strip() if INCLUDE_RECENT else ""
-    return _format_l0_block(content, recent_pulse)
+    cursor = str((res or {}).get("recent_pulse_cursor") or "").strip() if INCLUDE_RECENT else ""
+    return _format_l0_block(content, recent_pulse), cursor
+
+
+def _fetch_l0_package() -> str:
+    block, _ = _fetch_l0_package_with_cursor()
+    return block
 
 
 def _do_session_start(harness: str) -> Dict[str, Any]:
@@ -491,15 +518,23 @@ def _maybe_inject_l0_agy(
         ):
             return "", False, False
 
-        block = _fetch_l0_package()
+        block, cursor = _fetch_l0_package_with_cursor()
         if not block:
             return "", False, False
 
+        now_ts = int(time.time())
         l0_bucket[key] = ckpt_step
-        state.setdefault("l0_init", {})[key] = int(time.time())
-        # Reset dedup & current-turn recall bucket for the new compaction epoch
+        state.setdefault("l0_init", {})[key] = now_ts
+        # Reset dedup, current-turn recall bucket, and pulse_cursor for the new compaction epoch
         state.setdefault("seen_coords", {}).pop(key, None)
         state.setdefault("recall", {}).pop(key, None)
+        if INCLUDE_RECENT:
+            state.setdefault("pulse_cursor", {})[key] = {
+                "cursor": cursor or _utc_now_iso(),
+                "last_check_ts": now_ts,
+            }
+        else:
+            state.setdefault("pulse_cursor", {}).pop(key, None)
         return block, True, True
 
     # 2. Lazy first-turn L0 + 72h pulse injection strictly gated on human user_input
@@ -511,14 +546,26 @@ def _maybe_inject_l0_agy(
         return "", False, False
 
     if _transcript_has_l0(transcript_path):
-        l0_init[key] = int(time.time())
+        now_ts = int(time.time())
+        l0_init[key] = now_ts
+        if INCLUDE_RECENT and key not in state.setdefault("pulse_cursor", {}):
+            state["pulse_cursor"][key] = {
+                "cursor": _utc_now_iso(),
+                "last_check_ts": now_ts,
+            }
         return "", True, False
 
-    block = _fetch_l0_package()
+    block, cursor = _fetch_l0_package_with_cursor()
     if not block:
         return "", False, False
 
-    l0_init[key] = int(time.time())
+    now_ts = int(time.time())
+    l0_init[key] = now_ts
+    if INCLUDE_RECENT:
+        state.setdefault("pulse_cursor", {})[key] = {
+            "cursor": cursor or _utc_now_iso(),
+            "last_check_ts": now_ts,
+        }
     return block, True, False
 
 
@@ -568,25 +615,54 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
 
             ws_list = data.get("workspacePaths") or []
             workspace = str(ws_list[0]) if ws_list else str(data.get("cwd") or "")
+            recall_payload: Dict[str, Any] = {
+                "query": user_input,
+                "top_k": 2 if RECALL_FORMAT == "pointer" else 3,
+                "min_score": MIN_SCORE,
+                "harness": "antigravity" if harness == "agy" else harness,
+                "workspace": workspace,
+                "device": DEVICE_NAME,
+                "session_id": conv_id,
+                "exclude_session_id": conv_id,
+                "exclude_slugs": exclude_slugs,
+                "exclude_raw_refs": exclude_raw_refs,
+                "recall_format": RECALL_FORMAT,
+            }
+
+            pulse_bucket = state.setdefault("pulse_cursor", {})
+            p_entry = pulse_bucket.get(key)
+            now_ts = int(time.time())
+            sent_pulse_since = False
+            if (
+                INCLUDE_RECENT
+                and not l0_block
+                and isinstance(p_entry, dict)
+                and str(p_entry.get("cursor") or "").strip()
+                and (now_ts - int(p_entry.get("last_check_ts") or 0)) >= PULSE_DELTA_COOLDOWN_SEC
+            ):
+                recall_payload["pulse_since"] = str(p_entry["cursor"]).strip()
+                p_entry["last_check_ts"] = now_ts
+                sent_pulse_since = True
+                state_dirty = True
+
             res = _http_json(
                 "POST",
                 "/recall",
-                payload={
-                    "query": user_input,
-                    "top_k": 2 if RECALL_FORMAT == "pointer" else 3,
-                    "min_score": MIN_SCORE,
-                    "harness": "antigravity" if harness == "agy" else harness,
-                    "workspace": workspace,
-                    "device": DEVICE_NAME,
-                    "session_id": conv_id,
-                    "exclude_session_id": conv_id,
-                    "exclude_slugs": exclude_slugs,
-                    "exclude_raw_refs": exclude_raw_refs,
-                    "recall_format": RECALL_FORMAT,
-                },
+                payload=recall_payload,
                 timeout=0.8,
             )
             hint = str((res or {}).get("formatted_hint") or "").strip()
+
+            if sent_pulse_since and isinstance(res, dict):
+                new_cursor = str(res.get("pulse_cursor") or "").strip()
+                if new_cursor:
+                    p_entry["cursor"] = new_cursor
+                    state_dirty = True
+                delta_line = str(res.get("pulse_delta") or "").strip()
+                if delta_line:
+                    # Keep strictly 1 line [Pulse Delta] piggybacked on recall without touching L0 prefix
+                    first_delta = delta_line.splitlines()[0].strip()
+                    hint = f"{hint}\n{first_delta}" if hint else first_delta
 
             # Persist newly surfaced coordinates into the current epoch's dedup bucket
             if isinstance(res, dict):

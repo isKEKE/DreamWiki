@@ -226,6 +226,12 @@ class EmbeddingProvider:
     def embed_query(self, text: str) -> np.ndarray:
         raise NotImplementedError
 
+    def embed_queries(self, texts: Sequence[str]) -> List[np.ndarray]:
+        items = list(texts)
+        if not items:
+            return []
+        return [self.embed_query(t) for t in items]
+
     def embed_documents(self, texts: Sequence[str]) -> List[np.ndarray]:
         raise NotImplementedError
 
@@ -303,6 +309,17 @@ class FastEmbedLocalProvider(EmbeddingProvider):
         formatted = self.profile.format_query(text)
         raw = next(emb.embed([formatted]))
         return _l2_normalize(raw)
+
+    def embed_queries(self, texts: Sequence[str]) -> List[np.ndarray]:
+        items = list(texts)
+        if not items:
+            return []
+        with self._lock:
+            emb = self._embedder
+        if emb is None:
+            raise RuntimeError("FastEmbedLocalProvider is not loaded")
+        formatted = [self.profile.format_query(t) for t in items]
+        return [_l2_normalize(v) for v in emb.embed(formatted)]
 
     def embed_documents(self, texts: Sequence[str]) -> List[np.ndarray]:
         items = list(texts)
@@ -492,6 +509,16 @@ class OpenAICompatFailoverProvider(EmbeddingProvider):
     def embed_query(self, text: str) -> np.ndarray:
         formatted = self.profile.format_query(text)
         return self._embed_raw_batch([formatted])[0]
+
+    def embed_queries(self, texts: Sequence[str]) -> List[np.ndarray]:
+        items = [self.profile.format_query(t) for t in texts]
+        if not items:
+            return []
+        out: List[np.ndarray] = []
+        for start in range(0, len(items), self.batch_size):
+            batch = items[start : start + self.batch_size]
+            out.extend(self._embed_raw_batch(batch))
+        return out
 
     def embed_documents(self, texts: Sequence[str]) -> List[np.ndarray]:
         items = [self.profile.format_document(t) for t in texts]

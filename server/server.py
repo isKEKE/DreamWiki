@@ -41,8 +41,9 @@ from indexer import (
     update_card_frontmatter,
 )
 from quarantine import QuarantineStore, get_index_auto_pass_max_ratio
+from session_digester import SessionDigester
 
-VERSION = "4.2.0"
+VERSION = "4.3.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -150,6 +151,7 @@ def git_head() -> str:
 
 quarantine = QuarantineStore(INDEX_DIR)
 index = MemoryIndex(REPO_DIR, INDEX_DIR, MODELS_DIR, EMBED_MODEL, inbox_dir=INBOX_DIR)
+session_digester = SessionDigester(index)
 connectors = ConnectorManager(INBOX_DIR, INDEX_DIR, quarantine=quarantine)
 dream_worker = DreamWorker(
     REPO_DIR,
@@ -180,6 +182,7 @@ def _route_requires_auth(method: str, path: str) -> bool:
         "/audit",
         "/cards",
         "/l0-index",
+        "/pulse-delta",
         "/graph",
         "/raw",
     )
@@ -209,6 +212,11 @@ def on_startup():
     dream_worker.start_scheduler()
 
 
+@app.on_event("shutdown")
+def on_shutdown():
+    session_digester.shutdown()
+
+
 class RecallRequest(BaseModel):
     query: str
     top_k: int = Field(default=5, ge=1, le=12)
@@ -226,6 +234,7 @@ class RecallRequest(BaseModel):
     exclude_slugs: List[str] = Field(default_factory=list)
     exclude_raw_refs: List[str] = Field(default_factory=list)
     recall_format: Optional[str] = Field(default=None, pattern="^(pointer|excerpt)$")
+    pulse_since: Optional[str] = None
 
 
 class RawSearchRequest(BaseModel):
@@ -608,6 +617,8 @@ def health():
         "l3_archive_decay_floor": get_l3_archive_decay_floor(),
         "default_recall_format": get_default_recall_format(),
         "recent_pulse_hours": get_recent_pulse_hours(),
+        "l25_digests": len(index.session_digests),
+        "session_digester": session_digester.status(),
         "pending_inbox": ds["pending_items"],
         "pending_quarantine": quarantine.pending_count(),
         "dream": ds["config"],
@@ -628,14 +639,26 @@ def l0_index(include_recent: bool = False, recent_hours: Optional[int] = None):
     if include_recent:
         pulse = index.get_recent_pulse(hours=recent_hours)
         resp["recent_pulse"] = pulse["formatted"]
+        resp["recent_pulse_cursor"] = pulse.get("recent_pulse_cursor", "")
         resp["recent_pulse_meta"] = {
             "hours": pulse["hours"],
             "item_count": pulse["item_count"],
             "episode_count": pulse["episode_count"],
+            "digest_session_count": pulse.get("digest_session_count", 0),
             "pending_session_count": pulse["pending_session_count"],
+            "recent_pulse_cursor": pulse.get("recent_pulse_cursor", ""),
             "chars": pulse["chars"],
         }
     return resp
+
+
+@app.get("/pulse-delta")
+def pulse_delta_http(since: str = "", exclude_session_id: Optional[str] = None, hours: Optional[int] = None):
+    return index.get_pulse_delta(
+        since=since,
+        exclude_session_id=exclude_session_id,
+        hours=hours,
+    )
 
 
 @app.get("/graph")
@@ -666,6 +689,7 @@ def recall(req: RecallRequest):
         exclude_slugs=req.exclude_slugs,
         exclude_raw_refs=req.exclude_raw_refs,
         recall_format=req.recall_format,
+        pulse_since=req.pulse_since,
     )
 
 
@@ -802,7 +826,12 @@ def ingest(req: IngestRequest):
         except Exception as exc:
             l3_info = {"indexed": 0, "embedded": 0, "error": str(exc)[:200]}
 
-    resp: Dict[str, Any] = {"queued": True, "id": item_id, "l3": l3_info}
+        try:
+            digest_info = session_digester.submit_turn(payload, replaced=replaced)
+        except Exception as exc:
+            digest_info = {"accepted": False, "error": str(exc)[:200]}
+
+    resp: Dict[str, Any] = {"queued": True, "id": item_id, "l3": l3_info, "digest": digest_info}
     if turn_key:
         resp["replaced"] = replaced
     return resp

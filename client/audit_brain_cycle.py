@@ -59,6 +59,7 @@ def compare_brain_cycles(
     current_health: Optional[Dict[str, Any]] = None,
     baseline_client: Optional[Dict[str, Any]] = None,
     current_client: Optional[Dict[str, Any]] = None,
+    min_samples: int = 20,
 ) -> Dict[str, Any]:
     """Compute privacy-safe Before vs After 7-day cycle deltas and health verdict."""
     b_tel = baseline.get("telemetry") or {}
@@ -68,6 +69,40 @@ def compare_brain_cycles(
 
     c_rec = (current_telemetry or {}).get("recalls") or {}
     c_cs = (current_telemetry or {}).get("card_stats") or {}
+    b_tiered = b_tel.get("tiered_ctr") or {}
+    c_tiered = (current_telemetry or {}).get("tiered_ctr") or {}
+
+    def _bucket_pair(src: Dict[str, Any], group: str, key: str) -> Dict[str, Any]:
+        g = (src.get(group) or {}).get(key) or {}
+        return {
+            "exposures": int(g.get("exposures", 0) or 0),
+            "reads": int(g.get("reads", 0) or 0),
+            "ctr": float(g.get("ctr", 0.0) or 0.0),
+        }
+
+    tiered_ctr_summary = {
+        "high_before": _bucket_pair(b_tiered, "by_confidence", "high"),
+        "high_after": _bucket_pair(c_tiered, "by_confidence", "high"),
+        "weak_before": _bucket_pair(b_tiered, "by_confidence", "weak"),
+        "weak_after": _bucket_pair(c_tiered, "by_confidence", "weak"),
+        "full_before": _bucket_pair(b_tiered, "by_source", "full"),
+        "full_after": _bucket_pair(c_tiered, "by_source", "full"),
+        "clause_before": _bucket_pair(b_tiered, "by_source", "clause"),
+        "clause_after": _bucket_pair(c_tiered, "by_source", "clause"),
+        "by_cal_vec_after": {
+            band: _bucket_pair(c_tiered, "by_cal_vec", band)
+            for band in ("<0.35", "0.35-0.43", "0.43-0.55", ">=0.55", "fts_only")
+        },
+        "total_high_hits_after": int(c_rec.get("total_high_hits", 0) or 0),
+        "total_weak_hits_after": int(c_rec.get("total_weak_hits", 0) or 0),
+        "total_clause_hits_after": int(c_rec.get("total_clause_hits", 0) or 0),
+        "total_full_hits_after": int(c_rec.get("total_full_hits", 0) or 0),
+    }
+
+    min_sample_guard = max(1, int(min_samples))
+    active_before = int(b_rec.get("active", 0))
+    active_after = int(c_rec.get("active", 0))
+    telemetry_sufficient = active_before >= min_sample_guard and active_after >= min_sample_guard
 
     recall_deltas = {
         "l1_share_before": float(b_rec.get("l1_share", 0.0)),
@@ -88,7 +123,10 @@ def compare_brain_cycles(
         "latency_p95_before_ms": float(b_rec.get("latency_p95_ms", 0.0)),
         "latency_p95_after_ms": float(c_rec.get("latency_p95_ms", 0.0)),
         "latency_p95_delta_ms": _delta(c_rec.get("latency_p95_ms", 0.0), b_rec.get("latency_p95_ms", 0.0), 2),
-        "active_recalls_after": int(c_rec.get("active", 0)),
+        "active_recalls_before": active_before,
+        "active_recalls_after": active_after,
+        "min_samples": min_sample_guard,
+        "telemetry_sufficient": telemetry_sufficient,
     }
 
     corpus_deltas: Dict[str, Any] = {}
@@ -132,18 +170,33 @@ def compare_brain_cycles(
 
     signals: List[str] = []
     warnings: List[str] = []
-    if recall_deltas["l3_share_delta"] < -0.05:
-        signals.append(f"L3 pointer dominance reduced ({recall_deltas['l3_share_before']:.1%} -> {recall_deltas['l3_share_after']:.1%})")
-    if recall_deltas["overall_ctr_delta"] > 0.02:
-        signals.append(f"Card CTR improved ({recall_deltas['overall_ctr_before']:.1%} -> {recall_deltas['overall_ctr_after']:.1%})")
-    elif recall_deltas["overall_ctr_delta"] < -0.05 and recall_deltas["active_recalls_after"] >= 10:
-        warnings.append(f"Card CTR dropped ({recall_deltas['overall_ctr_before']:.1%} -> {recall_deltas['overall_ctr_after']:.1%})")
-    if recall_deltas["latency_p95_delta_ms"] > 50.0 and recall_deltas["latency_p95_after_ms"] > 120.0:
-        warnings.append(f"Recall P95 latency rose by +{recall_deltas['latency_p95_delta_ms']:.1f}ms")
+    notes: List[str] = []
+    if telemetry_sufficient:
+        if recall_deltas["l3_share_delta"] < -0.05:
+            signals.append(f"L3 pointer dominance reduced ({recall_deltas['l3_share_before']:.1%} -> {recall_deltas['l3_share_after']:.1%})")
+        if recall_deltas["overall_ctr_delta"] > 0.02:
+            signals.append(f"Card CTR improved ({recall_deltas['overall_ctr_before']:.1%} -> {recall_deltas['overall_ctr_after']:.1%})")
+        elif recall_deltas["overall_ctr_delta"] < -0.05:
+            warnings.append(f"Card CTR dropped ({recall_deltas['overall_ctr_before']:.1%} -> {recall_deltas['overall_ctr_after']:.1%})")
+        if recall_deltas["latency_p95_delta_ms"] > 50.0 and recall_deltas["latency_p95_after_ms"] > 120.0:
+            warnings.append(f"Recall P95 latency rose by +{recall_deltas['latency_p95_delta_ms']:.1f}ms")
+    else:
+        notes.append(
+            f"Telemetry sample size below minimum guard (baseline_active={active_before}, "
+            f"current_active={active_after}, min_samples={min_sample_guard}); recall share, "
+            "CTR, and P95 latency deltas are reported for observation only."
+        )
     if corpus_deltas and corpus_deltas.get("orphan_l1_delta", 0) > 2:
         warnings.append(f"Orphan L1 cards increased by +{corpus_deltas['orphan_l1_delta']}")
 
-    verdict = "regressed" if warnings else ("improved" if signals else "stable")
+    if warnings:
+        verdict = "regressed"
+    elif not telemetry_sufficient:
+        verdict = "insufficient_data"
+    elif signals:
+        verdict = "improved"
+    else:
+        verdict = "stable"
 
     md = [
         "# DreamWiki Gate 3 — 7-Day Brain Metabolism Cycle Report",
@@ -153,13 +206,35 @@ def compare_brain_cycles(
         f"- **Cycle Verdict**: `{verdict.upper()}`",
         "",
         "## Online Recall & CTR Telemetry",
+        f"- Active Recalls: {active_before} -> {active_after} (min_samples={min_sample_guard})",
         f"- L1 Hit Share: {recall_deltas['l1_share_before']:.1%} -> {recall_deltas['l1_share_after']:.1%} ({recall_deltas['l1_share_delta']:+.1%})",
         f"- L3 Hit Share: {recall_deltas['l3_share_before']:.1%} -> {recall_deltas['l3_share_after']:.1%} ({recall_deltas['l3_share_delta']:+.1%})",
-        f"- Card CTR (overall): {recall_deltas['overall_ctr_before']:.1%} -> {recall_deltas['overall_ctr_after']:.1%} ({recall_deltas['overall_ctr_delta']:+.1%})",
+        f"- Card CTR (overall / pointer): {recall_deltas['overall_ctr_before']:.1%}/{recall_deltas['pointer_ctr_before']:.1%} -> "
+        f"{recall_deltas['overall_ctr_after']:.1%}/{recall_deltas['pointer_ctr_after']:.1%} ({recall_deltas['overall_ctr_delta']:+.1%})",
         f"- Recall Latency P50 / P95: {recall_deltas['latency_p50_before_ms']:.1f}/{recall_deltas['latency_p95_before_ms']:.1f} ms -> "
         f"{recall_deltas['latency_p50_after_ms']:.1f}/{recall_deltas['latency_p95_after_ms']:.1f} ms",
         "",
     ]
+    if c_tiered or tiered_ctr_summary["total_high_hits_after"] or tiered_ctr_summary["total_weak_hits_after"]:
+        ha = tiered_ctr_summary["high_after"]
+        wa = tiered_ctr_summary["weak_after"]
+        fa = tiered_ctr_summary["full_after"]
+        ca = tiered_ctr_summary["clause_after"]
+        md.extend(
+            [
+                "## Tiered Confidence & Clause CTR (v4.3)",
+                f"- Confidence Tier CTR — High: {ha['reads']}/{ha['exposures']} ({ha['ctr']:.1%}) | "
+                f"Weak [MemPtr?]: {wa['reads']}/{wa['exposures']} ({wa['ctr']:.1%})",
+                f"- Match Source CTR — Full: {fa['reads']}/{fa['exposures']} ({fa['ctr']:.1%}) | "
+                f"Clause-MaxSim: {ca['reads']}/{ca['exposures']} ({ca['ctr']:.1%})",
+                "- Semantic `cal_vec` Bands: "
+                + ", ".join(
+                    f"`{b}`={v['reads']}/{v['exposures']} ({v['ctr']:.0%})"
+                    for b, v in tiered_ctr_summary["by_cal_vec_after"].items()
+                ),
+                "",
+            ]
+        )
     if corpus_deltas:
         md.extend(
             [
@@ -172,6 +247,10 @@ def compare_brain_cycles(
                 "",
             ]
         )
+    if notes:
+        md.append("## Sample Size / Observation Notes")
+        md.extend(f"- {n}" for n in notes)
+        md.append("")
     if signals:
         md.append("## Positive Signals")
         md.extend(f"- {s}" for s in signals)
@@ -187,8 +266,10 @@ def compare_brain_cycles(
         "verdict": verdict,
         "baseline_captured_at": baseline.get("captured_at"),
         "recall_deltas": recall_deltas,
+        "tiered_ctr_summary": tiered_ctr_summary,
         "corpus_deltas": corpus_deltas,
         "client_deltas": client_deltas,
+        "notes": notes,
         "signals": signals,
         "warnings": warnings,
         "markdown": "\n".join(md),
@@ -201,6 +282,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--hub-url", default=os.environ.get("DREAMWIKI_HUB_URL", "http://192.168.1.16:8788"))
     parser.add_argument("--api-token", default=os.environ.get("MEMORY_API_TOKEN", ""))
     parser.add_argument("--days", type=int, default=7)
+    parser.add_argument("--min-samples", type=int, default=20, help="Minimum active recalls in both baseline and current windows before judging telemetry regressions")
     parser.add_argument("--baseline-client-json", default=None)
     parser.add_argument("--current-client-json", default=None)
     parser.add_argument("--out-json", default=None)
@@ -236,6 +318,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         current_health=cur_health,
         baseline_client=b_cli,
         current_client=c_cli,
+        min_samples=args.min_samples,
     )
     if args.out_json:
         Path(args.out_json).parent.mkdir(parents=True, exist_ok=True)

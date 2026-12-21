@@ -674,3 +674,105 @@ def test_sqlite_telemetry_ctr_and_baseline(v42_env: Dict[str, Any]) -> None:
     raw_json = Path(base["saved_path"]).read_text(encoding="utf-8")
     assert "SECRET_PRIVATE_PROMPT_XYZ987" not in raw_json
     assert "Old FRP reverse proxy setup" not in raw_json
+
+
+def test_ctr_bounds_pulse_topic_hygiene_and_cycle_sample_guard(v42_env: Dict[str, Any]) -> None:
+    """Regression test for live v4.2 scan fixes: bounded CTR, clean 72h pulse topics, and Gate 3 sample guard."""
+    client: TestClient = v42_env["client"]
+    server = v42_env["server"]
+    indexer = v42_env["indexer"]
+
+    # 1. Direct reads on un-recalled cards must NOT inflate overall_ctr / pointer_ctr above 1.0
+    # Trigger 1 pointer recall hitting alpha-core, then read legacy-gateway (never recalled) 4 times
+    # and alpha-core 3 times.
+    r_ptr = client.post(
+        "/recall",
+        json={"query": "Alpha Core Engine deterministic recall", "min_score": 0.20, "force": True, "recall_format": "pointer"},
+    )
+    assert r_ptr.status_code == 200
+    for _ in range(4):
+        assert client.get("/cards/legacy-gateway").status_code == 200
+    for _ in range(3):
+        assert client.get("/cards/alpha-core").status_code == 200
+
+    tel = client.get("/audit/telemetry?days=7").json()
+    cs = tel["card_stats"]
+    assert 0.0 <= cs["overall_ctr"] <= 1.0
+    assert 0.0 <= cs["pointer_ctr"] <= 1.0
+    assert cs["surfaced_read_hits"] <= cs["total_recall_hits"]
+    assert cs["direct_read_hits"] >= 4
+    assert cs["surfaced_read_hits"] + cs["direct_read_hits"] == cs["total_read_hits"]
+    for card in cs["top_cards"]:
+        assert 0.0 <= card["ctr"] <= 1.0
+
+    # 2. _extract_raw_topic strips <USER_REQUEST> / <ADDITIONAL_METADATA> tags & get_recent_pulse prefers primary :c0 over :c1 continuation
+    wrapped = (
+        "[2026-12-20 antigravity/DreamWiki]\n"
+        "User: <USER_REQUEST>\n"
+        "<ADDITIONAL_METADATA>\nCurrent time: 2026-12-20\n</ADDITIONAL_METADATA>\n"
+        "Verify live v4.2 metabolism health\n"
+        "</USER_REQUEST>\nAssistant: Checking now."
+    )
+    assert indexer.MemoryIndex._extract_raw_topic(wrapped) == "Verify live v4.2 metabolism health"
+
+    long_user = "<USER_REQUEST>\nPrimary topic sentence for long prompt. " + ("detail words " * 120) + "\n</USER_REQUEST>"
+    server.index.index_raw_turn(
+        {
+            "id": "turn-wrapped-long",
+            "received_at": "2026-12-20T15:00:00Z",
+            "harness": "antigravity",
+            "session_id": "sess-clean-pulse",
+            "workspace": "d:/projects/DreamWiki",
+            "user_input": long_user,
+            "assistant_output": "Acknowledged long wrapped request.",
+        },
+        source_tier="raw_pending",
+        with_embeddings=False,
+    )
+    pulse = server.index.get_recent_pulse(
+        hours=72,
+        as_of_dt=datetime.datetime(2026, 12, 20, 16, 0, tzinfo=datetime.timezone.utc),
+    )
+    assert "<USER_REQUEST>" not in pulse["formatted"]
+    assert "User (cont.):" not in pulse["formatted"]
+    assert "Primary topic sentence for long prompt." in pulse["formatted"]
+
+    # 3. Gate 3 audit_brain_cycle guards against cold-start n=1 baseline false REGRESSED alarms
+    client_dir = str(Path(__file__).resolve().parents[2] / "client")
+    if client_dir not in sys.path:
+        sys.path.insert(0, client_dir)
+    import audit_brain_cycle  # noqa: E402
+
+    cold_baseline = {
+        "schema_version": "dreamwiki.brain_baseline.v1",
+        "captured_at": "2026-12-20T14:29:24+00:00",
+        "label": "v42-day0",
+        "corpus": {"active_l1_count": 60, "episode_count": 88, "orphan_l1_count": 0, "supersedes_count": 0, "l0_line_count": 104},
+        "telemetry": {
+            "recalls": {"active": 1, "l1_share": 1.0, "l3_share": 0.0, "latency_p50_ms": 51.0, "latency_p95_ms": 51.0},
+            "card_stats": {"overall_ctr": 0.0, "pointer_ctr": 0.0},
+        },
+    }
+    early_tel = {
+        "recalls": {"active": 15, "l1_share": 0.36, "l3_share": 0.55, "latency_p50_ms": 82.3, "latency_p95_ms": 145.8},
+        "card_stats": {"overall_ctr": 0.0, "pointer_ctr": 0.0},
+    }
+    healthy_corpus = {
+        "corpus": {"active_l1_cards": 60, "episodes": 88, "orphan_l1_count": 0, "orphan_episode_count": 33, "orphan_episode_ratio": 0.375, "supersedes_edge_count": 0},
+        "l0_audit": {"line_count": 104},
+        "actionable_findings_count": 0,
+    }
+    rep_low = audit_brain_cycle.compare_brain_cycles(cold_baseline, early_tel, current_health=healthy_corpus, min_samples=20)
+    assert rep_low["verdict"] == "insufficient_data"
+    assert rep_low["warnings"] == []
+    assert rep_low["notes"]
+
+    # Structural regression (orphan L1 spike) still triggers REGRESSED even during low recall traffic
+    broken_corpus = {
+        **healthy_corpus,
+        "corpus": {**healthy_corpus["corpus"], "orphan_l1_count": 4},
+    }
+    rep_struct = audit_brain_cycle.compare_brain_cycles(cold_baseline, early_tel, current_health=broken_corpus, min_samples=20)
+    assert rep_struct["verdict"] == "regressed"
+    assert any("Orphan L1" in w for w in rep_struct["warnings"])
+
