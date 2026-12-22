@@ -1,7 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const CLIENT_VERSION = "4.3.0";
+const VERSION_DRIFT_COOLDOWN_SEC = 86400;
+const DRIFT_STATE_FILE = join(tmpdir(), "memory-hub-pi-drift.json");
 
 type RecallFormat = "pointer" | "excerpt";
 
@@ -19,6 +23,71 @@ interface L0Package {
   content: string;
   recentPulse: string;
   recentPulseCursor: string;
+  driftNotice: string;
+}
+
+function parseSemver(ver: string): number[] | null {
+  const cleaned = String(ver || "").trim().replace(/^[vV]/, "");
+  const m = cleaned.match(/^(\d+(?:\.\d+)*)/);
+  if (!m) return null;
+  const parts = m[1].split(".").map((n) => Number.parseInt(n, 10));
+  while (parts.length < 3) parts.push(0);
+  return parts;
+}
+
+function isServerNewer(serverVer: string, clientVer: string): boolean {
+  const sv = parseSemver(serverVer);
+  const cv = parseSemver(clientVer);
+  if (!sv || !cv) return false;
+  const len = Math.max(sv.length, cv.length);
+  for (let i = 0; i < len; i++) {
+    const a = sv[i] ?? 0;
+    const b = cv[i] ?? 0;
+    if (a > b) return true;
+    if (a < b) return false;
+  }
+  return false;
+}
+
+function maybeBuildDriftNotice(serverVersion: string, baseUrl: string): string {
+  const cleanVer = String(serverVersion || "").trim();
+  if (!cleanVer || !isServerNewer(cleanVer, CLIENT_VERSION)) {
+    return "";
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  let state: { last_warn_ts?: number; last_server_version?: string } = {};
+  try {
+    if (existsSync(DRIFT_STATE_FILE)) {
+      const parsed = JSON.parse(readFileSync(DRIFT_STATE_FILE, "utf8"));
+      if (parsed && typeof parsed === "object") {
+        state = parsed as { last_warn_ts?: number; last_server_version?: string };
+      }
+    }
+  } catch {
+    state = {};
+  }
+  if (
+    state.last_server_version === cleanVer &&
+    typeof state.last_warn_ts === "number" &&
+    nowSec - state.last_warn_ts < VERSION_DRIFT_COOLDOWN_SEC
+  ) {
+    return "";
+  }
+  try {
+    writeFileSync(
+      DRIFT_STATE_FILE,
+      JSON.stringify({
+        last_warn_ts: nowSec,
+        last_server_version: cleanVer,
+        client_version: CLIENT_VERSION,
+      }),
+      "utf8",
+    );
+  } catch {
+    // Fail-open if temp directory is read-only
+  }
+  const hub = (baseUrl || "http://127.0.0.1:8788").replace(/\/+$/, "");
+  return `[DreamWiki Client Update] Local Pi memory-hub.ts (${CLIENT_VERSION}) lags server (${cleanVer}); upgrade: curl -fsSL ${hub}/client/install.sh | bash -s -- --hub-url ${hub} --harnesses pi`;
 }
 
 function parseBool(val: unknown, fallback: boolean): boolean {
@@ -180,12 +249,13 @@ function extractText(content: unknown): string {
 }
 
 export default function (pi: ExtensionAPI) {
-  let cachedL0: L0Package = { content: "", recentPulse: "", recentPulseCursor: "" };
+  let cachedL0: L0Package = { content: "", recentPulse: "", recentPulseCursor: "", driftNotice: "" };
   let cachedL0At = 0;
   let pulseCursor = "";
   let lastPulseCheckAt = 0;
   let lastPrompt = "";
   let lastAssistant = "";
+  let driftNoticeDelivered = false;
   const seenSlugs = new Set<string>();
   const seenRawRefs = new Set<string>();
 
@@ -195,7 +265,12 @@ export default function (pi: ExtensionAPI) {
       return cachedL0;
     }
     const path = CLIENT_CFG.includeRecent ? "/l0-index?include_recent=true" : "/l0-index";
-    const res = await hubFetch<{ content?: string; recent_pulse?: string; recent_pulse_cursor?: string }>(
+    const res = await hubFetch<{
+      content?: string;
+      recent_pulse?: string;
+      recent_pulse_cursor?: string;
+      client_version?: string;
+    }>(
       "GET",
       path,
       undefined,
@@ -203,11 +278,18 @@ export default function (pi: ExtensionAPI) {
     );
     if (res?.content?.trim()) {
       const nextCursor = CLIENT_CFG.includeRecent ? (res.recent_pulse_cursor || "").trim() : "";
+      const driftNotice = res.client_version
+        ? maybeBuildDriftNotice(res.client_version, CLIENT_CFG.urls[0] || "http://127.0.0.1:8788")
+        : "";
       cachedL0 = {
         content: res.content.trim(),
         recentPulse: CLIENT_CFG.includeRecent ? (res.recent_pulse || "").trim() : "",
         recentPulseCursor: nextCursor,
+        driftNotice,
       };
+      if (driftNotice) {
+        driftNoticeDelivered = false;
+      }
       cachedL0At = now;
       if (!pulseCursor && nextCursor) {
         pulseCursor = nextCursor;
@@ -296,6 +378,10 @@ export default function (pi: ExtensionAPI) {
       blocks.push(`<personal_memory_l0_index>\n${pkg.content}\n</personal_memory_l0_index>`);
       if (pkg.recentPulse) {
         blocks.push(`<personal_memory_recent_pulse>\n${pkg.recentPulse}\n</personal_memory_recent_pulse>`);
+      }
+      if (pkg.driftNotice && !driftNoticeDelivered) {
+        blocks.push(pkg.driftNotice);
+        driftNoticeDelivered = true;
       }
     }
     const hint = recall?.formatted_hint?.trim() || "";

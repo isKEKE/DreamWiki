@@ -9,6 +9,8 @@ services:
       #   PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
     container_name: ${DREAMWIKI_CONTAINER_NAME:-memory-hub}
     restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     environment:
       - TZ=${TZ:-UTC}
       - MEMORY_REPO_DIR=/data/repo
@@ -70,6 +72,24 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Optional automatic rolling updates for DreamWiki ONLY (strictly label-filtered).
+  # Enable with: docker compose --profile auto-update up -d
+  # Never touches any other container on the host because --label-enable is enforced.
+  watchtower:
+    profiles: ["auto-update"]
+    image: containrrr/watchtower:latest
+    container_name: ${DREAMWIKI_WATCHTOWER_NAME:-dreamwiki-watchtower}
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+    command:
+      - --label-enable
+      - --cleanup
+      - --schedule
+      - "${DREAMWIKI_AUTO_UPDATE_SCHEDULE:-0 0 4 * * *}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   dreamwiki_repo:

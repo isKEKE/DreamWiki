@@ -59,7 +59,7 @@ Agent 给你背一段千篇一律的教科书定义，对你的正在推进的�
 | :--- | :---: | :---: | :---: |
 | 人类可读与 Git 版本审计 | 是 | 否（黑盒） | **是（纯文本 Markdown Wiki）** |
 | 提问前隐式多跳联想 | 否 | 是 | **是（纯 CPU 约 6–20 ms）** |
-| 跨多套 Harness 与模型共享 | 部分 | 否（厂商锁定） | **是（AGY / Pi / Codex / MCP）** |
+| 跨多套 Harness 与模型共享 | 部分 | 否（厂商锁定） | **是（Claude Code / Codex / Pi / AGY / MCP）** |
 | 离线睡眠自动整理与审计 | 否 | 否 | **是（每次变更可见 `git diff`）** |
 | 新设备零重依赖接入 | 不适用 | 需账号登录 | **是（单条脚本一键接入）** |
 
@@ -171,20 +171,24 @@ docker compose up -d
 curl -fsS http://127.0.0.1:8788/health
 ```
 
-### 2. 在任意终端接入客户端（Linux / macOS / WSL 零克隆直装）
+### 2. 在任意终端接入客户端（macOS / Windows / Linux 三端零克隆交互式 TUI）
 
-服务端内置 `/client/*` 托管全部客户端脚本，安装器会自动**无损合并**全局配置（绝不覆盖你已有的其他 MCP 服务或 Hooks）并实测连通性：
+服务端内置 `/client/*` 托管纯标准库交互式 TUI 向导（`client/setup.py`），也可直接在浏览器打开星图 UI（`http://127.0.0.1:8788`）点击顶栏 **⌘ 接入客户端** 一键复制当前地址命令。向导会自动探测本机已装 Harness、仅配置选中项（零目录污染）、无损合并配置并实测连通性：
 
 ```bash
-# Linux / macOS / WSL —— 无需 git clone
+# macOS / Linux / WSL —— 零克隆直接唤起交互式 TUI 选装/升级
 curl -fsSL http://127.0.0.1:8788/client/install.sh | bash -s -- --hub-url http://127.0.0.1:8788
 ```
 
 ```powershell
-# Windows（PowerShell）
-git clone https://github.com/isKEKE/DreamWiki.git
-cd DreamWiki
-.\client\install.ps1 -HubUrl "http://127.0.0.1:8788"
+# Windows（PowerShell 5.1 / 7）—— 零克隆直接唤起交互式 TUI 选装/升级
+$env:DREAMWIKI_HUB_URL="http://127.0.0.1:8788"; irm "$env:DREAMWIKI_HUB_URL/client/install.ps1" | iex
+```
+
+可选启用服务端自动滚动更新（严格标签隔离，仅更新带 DreamWiki 标签的容器，绝不误碰宿主机其他服务）：
+
+```bash
+docker compose --profile auto-update up -d
 ```
 
 > 若需挂载私有 `personal-memory` Git 仓库、配置 SSH Deploy Key、反向代理 / Tailscale、可选 `--profile qwen3-cpu` 与跨机 GPU 故障转移，或了解洁净室 E2E 与 CI/CD，请参考 [03 · 服务端部署](docs/03-server-deployment.md)、[04 · 新机快速接入](docs/04-new-machine-quickstart.md) 与 [07 · CI/CD 与洁净室 E2E](docs/07-ci-and-cleanroom-e2e.md)。
@@ -195,10 +199,11 @@ cd DreamWiki
 
 | Harness | 开场注入 L0 底图 | 提问前隐式召回 | 回合结束异步采集 | 主动 MCP 工具 |
 | :--- | :--- | :--- | :--- | :--- |
+| **Claude Code** | `SessionStart`（`L0 + 72h 热脉`，0-RTT 漂移守卫） | `UserPromptSubmit`（`pointer` 指针，会话去重） | `Stop`（嵌套 JSONL 尾扫） | `~/.claude.json`（`/mcp`） |
+| **Codex CLI** | `SessionStart`（`L0 + 72h 热脉`，0-RTT 漂移守卫） | `UserPromptSubmit`（`pointer` 指针，会话去重） | `Stop` | `config.toml`（`/mcp`） |
+| **Pi Agents** | `session_start`（`L0 + 72h 热脉`，0-RTT 漂移守卫） | `before_agent_start`（`pointer` 指针，会话去重） | `agent_end` / `agent_settled` | `mcp.json`（`/mcp`） |
 | **Antigravity (AGY)** | `PreInvocation` 惰性首轮（`L0 + 72h 热脉`，子代理零注入，`CHECKPOINT` 纪元自动复活） | `PreInvocation`（`pointer` 指针，纪元去重，零自回声） | `Stop`（解除 60 行截断尾扫） | `mcp_config.json`（`/mcp`） |
-| **Pi Agents** | `session_start`（`L0 + 72h 热脉`） | `before_agent_start`（`pointer` 指针，会话去重） | `agent_end` / `agent_settled` | `mcp.json`（`/mcp`） |
-| **Codex CLI** | `SessionStart`（`L0 + 72h 热脉`） | `UserPromptSubmit`（`pointer` 指针，会话去重） | `Stop` | `config.toml`（`/mcp`） |
-| **其他 MCP 客户端** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` |
+| **其他 MCP 客户端** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp`（TUI 内置通用片段） |
 
 <details>
 <summary><strong>展开查看全部 12 个原生 Streamable HTTP MCP 工具（<code>POST /mcp</code>）</strong></summary>

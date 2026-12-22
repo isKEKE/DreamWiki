@@ -47,7 +47,7 @@ PY
 
 verify_client_assets() {
   log "Verifying /client/* whitelist hosting and path-traversal block..."
-  for asset in "mem_hook.py" "install.sh" "install.ps1" "pi/memory-hub.ts"; do
+  for asset in "mem_hook.py" "setup.py" "install.sh" "install.ps1" "pi/memory-hub.ts"; do
     local code
     code="$(curl -sS --noproxy '*' -o /dev/null -w '%{http_code}' "${HUB_URL}/client/${asset}")"
     if [[ "$code" != "200" ]]; then
@@ -63,7 +63,48 @@ verify_client_assets() {
       exit 1
     fi
   done
-  log "PASS /client/* whitelist and traversal guard"
+  log "PASS /client/* whitelist (including setup.py) and traversal guard"
+}
+
+verify_selective_isolation() {
+  log "Verifying zero-clone selective install isolation (--harnesses claude in isolated temp HOME)..."
+  local iso_home="/tmp/e2e-iso-claude"
+  rm -rf "$iso_home"
+  mkdir -p "$iso_home"
+  HOME="$iso_home" curl -fsSL --noproxy '*' "${HUB_URL}/client/install.sh" \
+    | HOME="$iso_home" bash -s -- --hub-url "${HUB_URL}" --harnesses "claude" --non-interactive --device "e2e-claude-iso"
+
+  HOME="$iso_home" python3 - <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+
+home = Path.home()
+assert (home / ".memory-hub.json").is_file()
+assert (home / ".dreamwiki" / "mem_hook.py").is_file()
+assert (home / ".claude" / "settings.json").is_file()
+assert (home / ".claude.json").is_file()
+for forbidden in (".gemini", ".codex", ".pi"):
+    assert not (home / forbidden).exists(), f"Isolation failure: unselected dir {forbidden} was created!"
+
+settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+for ev in ("SessionStart", "UserPromptSubmit", "Stop"):
+    assert ev in (settings.get("hooks") or {}), f"Missing Claude hook event {ev}"
+claude_json = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
+assert "memory-hub" in (claude_json.get("mcpServers") or {})
+
+proc = subprocess.run(
+    [sys.executable, str(home / ".dreamwiki" / "mem_hook.py"), "--harness", "claude", "--event", "SessionStart"],
+    input='{"hook_event_name":"SessionStart","session_id":"e2e-claude-1"}',
+    text=True,
+    capture_output=True,
+    check=True,
+)
+out = json.loads(proc.stdout)
+ctx = (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+assert "<personal_memory_l0_index>" in ctx, f"Claude SessionStart did not inject L0: {out}"
+print("[E2E-L2a] PASS selective --harnesses claude isolation (zero .gemini/.codex/.pi) and live L0 hook")
+PY
+  rm -rf "$iso_home"
 }
 
 run_install() {
@@ -310,18 +351,23 @@ NODE
 }
 
 verify_ui() {
-  log "Verifying Constellation UI root endpoint..."
+  log "Verifying Constellation UI root endpoint and Connect modal..."
   local html
   html="$(curl -fsS --noproxy '*' "${HUB_URL}/")"
-  if [[ "$html" != *"<canvas"* && "$html" != *"DreamWiki"* ]]; then
+  if [[ "$html" != *"<canvas"* || "$html" != *"DreamWiki"* ]]; then
     log "FAIL: Unexpected HTML returned from GET /"
     exit 1
   fi
-  log "PASS Constellation UI HTML served"
+  if [[ "$html" != *"id=\"btnOpenConnect\""* || "$html" != *"id=\"connectModal\""* ]]; then
+    log "FAIL: Constellation UI missing Connect onboarding modal (#btnOpenConnect / #connectModal)"
+    exit 1
+  fi
+  log "PASS Constellation UI HTML and Connect modal served"
 }
 
 check_health
 verify_client_assets
+verify_selective_isolation
 run_install
 verify_hooks
 verify_mcp_and_quarantine

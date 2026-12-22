@@ -1,35 +1,69 @@
 #!/usr/bin/env bash
-# One-command Linux / macOS / WSL installer for Personal Memory Hub client adapters.
-# Example:
-#   bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "http://192.168.1.100:8788"
+# Zero-clone thin launcher for DreamWiki cross-OS interactive TUI installer (macOS / Linux / WSL).
+#
+# Interactive TUI (zero-clone):
+#   curl -fsSL "http://<HUB>:8788/client/install.sh" | bash -s -- --hub-url "http://<HUB>:8788"
+# Non-interactive selective install:
+#   curl -fsSL "http://<HUB>:8788/client/install.sh" | bash -s -- --hub-url "http://<HUB>:8788" --harnesses "claude,pi"
+# Local checkout:
+#   bash ./client/install.sh
 
 set -euo pipefail
 
-HUB_URL=""
-FALLBACK_URL=""
 MIN_SCORE="0.62"
-HARNESSES="agy,pi,codex"
-API_TOKEN=""
-DEVICE_NAME=""
+HUB_URL="${DREAMWIKI_HUB_URL:-}"
+HAS_HARNESSES="false"
+FORCE_NON_INTERACTIVE="false"
+FORCE_INTERACTIVE="false"
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --hub-url) HUB_URL="$2"; shift 2 ;;
-    --fallback-url) FALLBACK_URL="$2"; shift 2 ;;
-    --min-score) MIN_SCORE="$2"; shift 2 ;;
-    --harnesses) HARNESSES="$2"; shift 2 ;;
-    --token) API_TOKEN="$2"; shift 2 ;;
-    --device) DEVICE_NAME="$2"; shift 2 ;;
-    -h|--help)
-      echo "Usage: $0 --hub-url URL [--fallback-url URL] [--min-score 0.62] [--harnesses agy,pi,codex] [--token TOKEN] [--device NAME]"
-      exit 0
+# Scan forwarded args to extract --hub-url and detect interactive vs scripted mode
+ARGS=("$@")
+i=0
+while [[ $i -lt ${#ARGS[@]} ]]; do
+  arg="${ARGS[$i]}"
+  case "$arg" in
+    --hub-url)
+      if [[ $((i + 1)) -lt ${#ARGS[@]} ]]; then HUB_URL="${ARGS[$((i + 1))]}"; fi
+      i=$((i + 2))
       ;;
-    *) echo "Unknown argument: $1" >&2; exit 1 ;;
+    --hub-url=*)
+      HUB_URL="${arg#*=}"
+      i=$((i + 1))
+      ;;
+    --min-score)
+      if [[ $((i + 1)) -lt ${#ARGS[@]} ]]; then MIN_SCORE="${ARGS[$((i + 1))]}"; fi
+      i=$((i + 2))
+      ;;
+    --harnesses|--harnesses=*)
+      HAS_HARNESSES="true"
+      if [[ "$arg" == "--harnesses" ]]; then i=$((i + 2)); else i=$((i + 1)); fi
+      ;;
+    --non-interactive|-y|--yes)
+      FORCE_NON_INTERACTIVE="true"
+      i=$((i + 1))
+      ;;
+    --interactive)
+      FORCE_INTERACTIVE="true"
+      i=$((i + 1))
+      ;;
+    *)
+      i=$((i + 1))
+      ;;
   esac
 done
 
-if [[ -z "$HUB_URL" ]]; then
-  echo "Error: --hub-url is required" >&2
+PYTHON_BIN=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+      PYTHON_BIN="$candidate"
+      break
+    fi
+  fi
+done
+
+if [[ -z "$PYTHON_BIN" ]]; then
+  echo "[DreamWiki] Error: Python 3.8+ is required to run the setup wizard." >&2
   exit 1
 fi
 
@@ -38,157 +72,54 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 
-python3 - "$HUB_URL" "$FALLBACK_URL" "$MIN_SCORE" "$HARNESSES" "$SCRIPT_DIR" "$API_TOKEN" "$DEVICE_NAME" <<'PY'
-import json
-import shutil
-import sys
-import urllib.request
-from pathlib import Path
+TMP_SETUP=""
+cleanup() {
+  if [[ -n "$TMP_SETUP" && -f "$TMP_SETUP" ]]; then
+    rm -f "$TMP_SETUP"
+  fi
+}
+trap cleanup EXIT
 
-hub_url = sys.argv[1].strip().rstrip("/")
-fallback_url = sys.argv[2].strip().rstrip("/")
-min_score = float(sys.argv[3])
-harnesses = {h.strip().lower() for h in sys.argv[4].split(",") if h.strip()}
-client_dir = Path(sys.argv[5]) if sys.argv[5] else None
-api_token = sys.argv[6].strip()
-device_name = sys.argv[7].strip()[:48]
-home = Path.home()
+SETUP_SCRIPT=""
+EXTRA_ARGS=()
+if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/setup.py" ]]; then
+  SETUP_SCRIPT="${SCRIPT_DIR}/setup.py"
+  EXTRA_ARGS+=(--client-dir "$SCRIPT_DIR")
+else
+  # Zero-clone path: prompt for Hub URL via /dev/tty if omitted
+  if [[ -z "$HUB_URL" ]]; then
+    if [[ -r /dev/tty && -w /dev/tty && "$FORCE_NON_INTERACTIVE" != "true" ]]; then
+      printf "DreamWiki Hub URL [http://127.0.0.1:8788]: " > /dev/tty
+      read -r HUB_URL < /dev/tty || true
+      HUB_URL="${HUB_URL:-http://127.0.0.1:8788}"
+      EXTRA_ARGS+=(--hub-url "$HUB_URL")
+    else
+      echo "[DreamWiki] Error: --hub-url is required for zero-clone install." >&2
+      exit 1
+    fi
+  fi
+  CLEAN_URL="${HUB_URL%/}"
+  TMP_SETUP="$(mktemp "${TMPDIR:-/tmp}/dreamwiki-setup.XXXXXX.py")"
+  if ! curl -fsSL --noproxy '*' "${CLEAN_URL}/client/setup.py" -o "$TMP_SETUP"; then
+    echo "[DreamWiki] Error: Failed to download ${CLEAN_URL}/client/setup.py" >&2
+    exit 1
+  fi
+  SETUP_SCRIPT="$TMP_SETUP"
+fi
 
-urls = [hub_url] + ([fallback_url] if fallback_url and fallback_url != hub_url else [])
-mcp_url = f"{hub_url}/mcp"
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# When piped (`curl ... | bash`), stdin is not a TTY; re-attach /dev/tty for interactive TUI
+# unless running scripted non-interactive installation.
+USE_TTY="false"
+if [[ "$FORCE_NON_INTERACTIVE" != "true" ]]; then
+  if [[ "$FORCE_INTERACTIVE" == "true" || "$HAS_HARNESSES" != "true" ]]; then
+    if [[ ! -t 0 && -r /dev/tty && -w /dev/tty ]]; then
+      USE_TTY="true"
+    fi
+  fi
+fi
 
-def install_asset(local_rel: str, remote_asset: str, dst: Path, executable: bool = False) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    local_src = (client_dir / local_rel) if client_dir is not None else None
-    if local_src is not None and local_src.is_file():
-        shutil.copyfile(local_src, dst)
-    else:
-        last_err = None
-        for base in urls:
-            try:
-                with opener.open(f"{base}/client/{remote_asset}", timeout=5) as r:
-                    dst.write_bytes(r.read())
-                last_err = None
-                break
-            except Exception as exc:
-                last_err = exc
-        if last_err is not None:
-            raise RuntimeError(f"Could not download /client/{remote_asset} from {urls}: {last_err}")
-    if executable:
-        dst.chmod(0o755)
-
-cfg_path = home / ".memory-hub.json"
-cfg_data = {}
-if cfg_path.exists():
-    try:
-        raw_cfg = cfg_path.read_text(encoding="utf-8").strip()
-        if raw_cfg:
-            parsed = json.loads(raw_cfg)
-            if isinstance(parsed, dict):
-                cfg_data = parsed
-    except Exception:
-        cfg_data = {}
-
-cfg_data["urls"] = urls
-cfg_data["min_score"] = min_score
-if api_token:
-    cfg_data["token"] = api_token
-if device_name:
-    cfg_data["device"] = device_name
-cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-print(f"[OK] Wrote {cfg_path}")
-
-hook_dir = home / ".gemini" / "config" / "memory-hub"
-hook_dst = hook_dir / "mem_hook.py"
-install_asset("mem_hook.py", "mem_hook.py", hook_dst, executable=True)
-print(f"[OK] Installed {hook_dst}")
-
-def merge_json(path: Path, updater):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = {}
-    if path.exists():
-        raw = path.read_text(encoding="utf-8").strip()
-        if raw:
-            data = json.loads(raw)
-    updater(data)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"[OK] Merged {path}")
-
-if "agy" in harnesses:
-    merge_json(home / ".gemini" / "config" / "hooks.json", lambda d: d.__setitem__("personal-memory-hub", {
-        "enabled": True,
-        "SessionStart": [{"type": "command", "command": 'python3 "./memory-hub/mem_hook.py" --harness agy --event SessionStart', "timeout": 5}],
-        "PreInvocation": [{"type": "command", "command": 'python3 "./memory-hub/mem_hook.py" --harness agy --event PreInvocation', "timeout": 5}],
-        "Stop": [{"type": "command", "command": 'python3 "./memory-hub/mem_hook.py" --harness agy --event Stop', "timeout": 5}],
-    }))
-    def _agy_mcp(d):
-        entry = {"url": mcp_url}
-        if api_token:
-            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
-        d.setdefault("mcpServers", {})["memory-hub"] = entry
-    merge_json(home / ".gemini" / "config" / "mcp_config.json", _agy_mcp)
-
-if "pi" in harnesses:
-    pi_ext_dir = home / ".pi" / "agent" / "extensions"
-    install_asset("pi/memory-hub.ts", "pi/memory-hub.ts", pi_ext_dir / "memory-hub.ts")
-    print(f"[OK] Installed {pi_ext_dir / 'memory-hub.ts'}")
-    def _pi_mcp(d):
-        entry = {"url": mcp_url, "exposure": "direct"}
-        if api_token:
-            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
-        d.setdefault("mcpServers", {})["memory_hub"] = entry
-    merge_json(home / ".pi" / "agent" / "mcp.json", _pi_mcp)
-
-if "codex" in harnesses:
-    codex_dir = home / ".codex"
-    codex_dir.mkdir(parents=True, exist_ok=True)
-    def _codex_hooks(d):
-        hooks = d.setdefault("hooks", {})
-        for ev, msg in (
-            ("SessionStart", "Loading personal memory L0 index"),
-            ("UserPromptSubmit", "Recalling personal memory hints"),
-            ("Stop", "Capturing turn to personal memory inbox"),
-        ):
-            entries = hooks.setdefault(ev, [])
-            marker = f"--harness codex --event {ev}"
-            if not any(marker in json.dumps(e) for e in entries):
-                entries.append({
-                    "hooks": [{
-                        "type": "command",
-                        "command": f'python3 "$HOME/.gemini/config/memory-hub/mem_hook.py" {marker}',
-                        "timeout": 5,
-                        "statusMessage": msg,
-                    }]
-                })
-    merge_json(codex_dir / "hooks.json", _codex_hooks)
-
-    toml_path = codex_dir / "config.toml"
-    existing = toml_path.read_text(encoding="utf-8") if toml_path.exists() else ""
-    additions = []
-    if "[features]" not in existing:
-        additions.append("[features]\nhooks = true\n")
-    elif "hooks = true" not in existing:
-        print(f"[WARN] Please ensure `hooks = true` is set under [features] in {toml_path}")
-    if "[mcp_servers.memory_hub]" not in existing:
-        additions.append(f'[mcp_servers.memory_hub]\nurl = "{mcp_url}"\n')
-    if additions:
-        sep = "\n" if existing and not existing.endswith("\n") else ""
-        toml_path.write_text(existing + sep + "\n".join(additions), encoding="utf-8")
-        print(f"[OK] Updated {toml_path}")
-    else:
-        print(f"[OK] {toml_path} already configured")
-
-ok = False
-for base in urls:
-    try:
-        with opener.open(f"{base}/health", timeout=3) as r:
-            h = json.loads(r.read().decode("utf-8"))
-            print(f"[PASS] Connected to {base} (version={h.get('version')}, docs={h.get('doc_count')}, embed={h.get('embed_status')}, head={h.get('repo_head')})")
-            ok = True
-            break
-    except Exception as e:
-        print(f"[WARN] Could not reach {base}: {e}")
-if not ok:
-    print("[WARN] Server unreachable right now. Hooks will degrade silently until your network/Tailscale connects.")
-PY
+if [[ "$USE_TTY" == "true" ]]; then
+  "$PYTHON_BIN" "$SETUP_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} ${ARGS[@]+"${ARGS[@]}"} < /dev/tty
+else
+  "$PYTHON_BIN" "$SETUP_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} ${ARGS[@]+"${ARGS[@]}"}
+fi

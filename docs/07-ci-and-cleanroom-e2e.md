@@ -66,10 +66,12 @@ When `DREAMWIKI_AUTO_BOOTSTRAP=true` (default), `ensure_bootstrap_repo()` runs b
 
 Only when `/data/repo` is genuinely empty does DreamWiki copy the bundled `/app/wiki-template/`, create the canonical subdirectories, and initialize a local Git repository on `main` (`bootstrapped: true` in `GET /health`). Existing production `personal-memory` repositories report `bootstrapped: false` and are never modified.
 
-### Server-Hosted `/client/*` & Zero-Extra-RTT Drift Guard
-- `GET /client/{asset:path}` exposes strictly four read-only whitelisted files (`mem_hook.py`, `install.sh`, `install.ps1`, `pi/memory-hub.ts`) with `X-DreamWiki-Client-Version` and strict path-traversal rejection (`404` on any non-whitelisted path or `..`).
+### Server-Hosted `/client/*`, External User CD & Zero-Extra-RTT Drift Guard
+- `GET /client/{asset:path}` exposes strictly five read-only whitelisted files (`mem_hook.py`, `setup.py`, `install.sh`, `install.ps1`, `pi/memory-hub.ts`) with `X-DreamWiki-Client-Version` and strict path-traversal rejection (`404` on any non-whitelisted path or `..`).
 - `GET /health` and `GET /l0-index` both return `client_version`.
-- `client/mem_hook.py` compares `client_version` from its normal first-turn `GET /l0-index` response against local `CLIENT_VERSION` (**zero extra HTTP requests**). When the local hook lags behind the server, it appends a 1-line `[DreamWiki Client Update]` upgrade command, throttled to once per 24 hours via the `version_check` state bucket.
+- Both `client/mem_hook.py` (Claude Code / Codex / AGY) and `client/pi/memory-hub.ts` (Pi Agents) compare `client_version` from the normal first-turn `GET /l0-index` response against local `CLIENT_VERSION` (**zero extra HTTP requests**). When the local adapter lags behind the server, it appends a 1-line `[DreamWiki Client Update]` upgrade hint, throttled to once per 24 hours.
+- Constellation UI provides a **⌘ Connect** modal (`#connectModal`) with auto-populated host commands for macOS/Linux/WSL, Windows PowerShell (`irm | iex`), and Docker Compose upgrades.
+- Root `docker-compose.yml` includes an opt-in `profiles: ["auto-update"]` Watchtower sidecar locked to `--label-enable --cleanup` so it updates **only** containers carrying `com.centurylinklabs.watchtower.enable=true` (`memory-hub`).
 
 ---
 
@@ -111,6 +113,12 @@ E2E_LLM_API_KEY="sk-..." \
 E2E_LLM_PROVIDER="openai" \
 E2E_LLM_MODEL="gpt-4o-mini" \
 bash tests/e2e/run_cleanroom_e2e.sh --mode l2b
+
+# Multi-Harness DeepSeek Clean-Room Matrix (Claude Code + Codex CLI + Pi Agents)
+# Spins up a disposable single-harness container per target, verifies selective install isolation,
+# runs two-turn cross-session canary recall via DeepSeek, and prunes temporary containers/images on EXIT.
+DEEPSEEK_API_KEY="sk-..." \
+bash tests/e2e/run_harness_matrix.sh --harness all --prune-images
 ```
 
 ---

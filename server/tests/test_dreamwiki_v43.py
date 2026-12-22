@@ -884,6 +884,7 @@ def test_client_asset_whitelist_and_traversal_block(
 
     for asset, expected_marker in (
         ("mem_hook.py", "CLIENT_VERSION"),
+        ("setup.py", "install_selected_harnesses"),
         ("install.sh", "MIN_SCORE=\"0.62\""),
         ("install.ps1", "$MinScore = 0.62"),
         ("pi/memory-hub.ts", "ExtensionAPI"),

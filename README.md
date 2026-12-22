@@ -59,7 +59,7 @@ Your session prefix carries your compact L0 worldview + 72h recent pulse, while 
 | :--- | :---: | :---: | :---: |
 | Human-readable & Git-versioned | Yes | No (Opaque) | **Yes (Markdown Wiki)** |
 | Implicit pre-prompt multi-hop recall | No | Yes | **Yes (~6–20 ms CPU)** |
-| Works across harnesses & models | Partial | No (Vendor-locked) | **Yes (AGY / Pi / Codex / MCP)** |
+| Works across harnesses & models | Partial | No (Vendor-locked) | **Yes (Claude Code / Codex / Pi / AGY / MCP)** |
 | Auditable sleep-time consolidation | No | No | **Yes (`git diff` every run)** |
 | Zero-dependency workstation setup | N/A | Login only | **Yes (One-command script)** |
 
@@ -171,20 +171,24 @@ docker compose up -d
 curl -fsS http://127.0.0.1:8788/health
 ```
 
-### 2. Attach Any Workstation (Zero-Clone on Linux / macOS / WSL)
+### 2. Attach Any Workstation (Zero-Clone Interactive TUI on macOS / Windows / Linux)
 
-DreamWiki hosts its own client scripts at `/client/*` and safely merges global harness configs (never overwriting existing MCP servers or hooks):
+DreamWiki hosts a zero-dependency interactive TUI setup wizard (`client/setup.py`) at `/client/*` — or open the Constellation UI (`http://127.0.0.1:8788`) and click **⌘ Connect** to copy the exact command for your host. It auto-detects installed harnesses, lets you pick only what you use (zero unused directories created), merges configs non-destructively, and runs a live smoke test:
 
 ```bash
-# Linux / macOS / WSL — zero git clone needed
+# macOS / Linux / WSL — zero git clone needed (launches interactive TUI)
 curl -fsSL http://127.0.0.1:8788/client/install.sh | bash -s -- --hub-url http://127.0.0.1:8788
 ```
 
 ```powershell
-# Windows (PowerShell)
-git clone https://github.com/isKEKE/DreamWiki.git
-cd DreamWiki
-.\client\install.ps1 -HubUrl "http://127.0.0.1:8788"
+# Windows (PowerShell 5.1 / 7) — zero git clone needed (launches interactive TUI)
+$env:DREAMWIKI_HUB_URL="http://127.0.0.1:8788"; irm "$env:DREAMWIKI_HUB_URL/client/install.ps1" | iex
+```
+
+Optional automatic server rolling updates (strictly label-scoped to `memory-hub`, never touching other containers):
+
+```bash
+docker compose --profile auto-update up -d
 ```
 
 > For binding a private `personal-memory` Git repository, SSH Deploy Keys, Tailscale/HTTPS reverse proxy, optional `--profile qwen3-cpu` / cross-machine GPU failover, and Clean-Room E2E CI/CD, see [03 · Server Deployment](docs/03-server-deployment.md), [04 · Workstation Onboarding](docs/04-new-machine-quickstart.md), and [07 · CI/CD & Clean-Room E2E](docs/07-ci-and-cleanroom-e2e.md).
@@ -195,10 +199,11 @@ cd DreamWiki
 
 | Harness | L0 Worldview Injection | Pre-Prompt Soft Recall | Async Turn Capture | Active MCP Tools |
 | :--- | :--- | :--- | :--- | :--- |
+| **Claude Code** | `SessionStart` (`L0 + 72h pulse`, 0-RTT drift guard) | `UserPromptSubmit` (`pointer`, session dedup) | `Stop` (nested JSONL tail scan) | `~/.claude.json` (`/mcp`) |
+| **Codex CLI** | `SessionStart` (`L0 + 72h pulse`, 0-RTT drift guard) | `UserPromptSubmit` (`pointer`, session dedup) | `Stop` | `config.toml` (`/mcp`) |
+| **Pi Agents** | `session_start` (`L0 + 72h pulse`, 0-RTT drift guard) | `before_agent_start` (`pointer`, session dedup) | `agent_end` / `agent_settled` | `mcp.json` (`/mcp`) |
 | **Antigravity (AGY)** | Lazy `PreInvocation` (`L0 + 72h pulse`, zero subagent waste, `CHECKPOINT` auto-recovery) | `PreInvocation` (`pointer`, epoch dedup, zero self-echo) | `Stop` (unbounded tail scan) | `mcp_config.json` (`/mcp`) |
-| **Pi Agents** | `session_start` (`L0 + 72h pulse`) | `before_agent_start` (`pointer`, session dedup) | `agent_end` / `agent_settled` | `mcp.json` (`/mcp`) |
-| **Codex CLI** | `SessionStart` (`L0 + 72h pulse`) | `UserPromptSubmit` (`pointer`, session dedup) | `Stop` | `config.toml` (`/mcp`) |
-| **Any MCP Client** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` |
+| **Any MCP Client** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` (generic snippet in TUI) |
 
 <details>
 <summary><strong>Inspect all 12 native Streamable HTTP MCP tools (<code>POST /mcp</code>)</strong></summary>

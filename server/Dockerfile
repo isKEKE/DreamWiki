@@ -22,7 +22,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY server/embeddings.py server/indexer.py server/session_digester.py server/health_xray.py server/quarantine.py server/connectors.py server/dream_worker.py server/server.py ./
 COPY server/static ./static
-COPY client/mem_hook.py client/install.sh client/install.ps1 ./client/
+COPY client/mem_hook.py client/setup.py client/install.sh client/install.ps1 ./client/
 COPY client/pi/memory-hub.ts ./client/pi/memory-hub.ts
 COPY wiki-template ./wiki-template
 

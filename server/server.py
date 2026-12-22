@@ -71,6 +71,7 @@ WIKI_TEMPLATE_DIR = (
 )
 ALLOWED_CLIENT_ASSETS: Dict[str, Tuple[str, str]] = {
     "mem_hook.py": ("mem_hook.py", "text/x-python; charset=utf-8"),
+    "setup.py": ("setup.py", "text/x-python; charset=utf-8"),
     "install.sh": ("install.sh", "text/x-shellscript; charset=utf-8"),
     "install.ps1": ("install.ps1", "text/plain; charset=utf-8"),
     "pi/memory-hub.ts": ("pi/memory-hub.ts", "text/typescript; charset=utf-8"),

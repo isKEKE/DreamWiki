@@ -1,0 +1,34 @@
+ARG BASE_IMAGE=node:24-bookworm-slim
+FROM ${BASE_IMAGE}
+
+ARG TARGET_HARNESS=pi
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+
+RUN if [ -n "${APT_MIRROR}" ]; then \
+      sed -i "s|http://deb.debian.org|${APT_MIRROR}|g; s|https://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+    fi \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends python3 curl git bash ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}"; fi \
+    && case "${TARGET_HARNESS}" in \
+      claude) npm install -g --no-audit --no-fund @anthropic-ai/claude-code ;; \
+      codex)  npm install -g --no-audit --no-fund @openai/codex ;; \
+      pi)     npm install -g --no-audit --no-fund @earendil-works/pi-coding-agent ;; \
+      *) echo "Unsupported TARGET_HARNESS=${TARGET_HARNESS} (expected claude|codex|pi)" >&2; exit 1 ;; \
+    esac
+
+RUN useradd -m -s /bin/bash e2euser \
+    && mkdir -p /tmp/ws1 /tmp/ws2 /opt/dreamwiki-e2e \
+    && chown -R e2euser:e2euser /tmp/ws1 /tmp/ws2
+
+COPY run_harness_inner.sh /opt/dreamwiki-e2e/run_harness_inner.sh
+RUN chmod 755 /opt/dreamwiki-e2e/run_harness_inner.sh
+
+USER e2euser
+WORKDIR /home/e2euser
+ENV HOME=/home/e2euser \
+    TERM=xterm-256color \
+    TARGET_HARNESS=${TARGET_HARNESS}

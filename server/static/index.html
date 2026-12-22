@@ -398,6 +398,31 @@
     overflow-y: auto; white-space: pre-wrap; word-break: break-word; user-select: text;
   }
 
+  /* Connect & Upgrade Modal */
+  .connect-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  .connect-tab {
+    font-family: var(--mono); font-size: 11.5px; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: rgba(15, 23, 42, 0.55); color: var(--text-dim);
+    cursor: pointer; transition: all 0.14s;
+  }
+  .connect-tab:hover { color: #f8fafc; border-color: rgba(34, 211, 238, 0.4); }
+  .connect-tab.active {
+    background: rgba(34, 211, 238, 0.14); border-color: rgba(34, 211, 238, 0.55); color: #67e8f9;
+  }
+  .connect-panel { display: none; flex-direction: column; gap: 10px; }
+  .connect-panel.active { display: flex; }
+  .cmd-card {
+    background: rgba(6, 10, 18, 0.86); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .cmd-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cmd-label { font-family: var(--mono); font-size: 11px; color: var(--text-dim); }
+  .cmd-code {
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: #e2e8f0;
+    margin: 0; white-space: pre-wrap; word-break: break-all; user-select: text;
+  }
+  .connect-note { font-size: 12px; color: var(--text-dim); line-height: 1.55; }
+
   /* Quarantine Review Cards */
   .q-card {
     background: rgba(15, 23, 42, 0.62); border: 1px solid var(--border);
@@ -481,6 +506,7 @@
   <div class="top-actions">
     <button class="btn btn-active" id="btnGraphView" title="Constellation View">✦ Graph</button>
     <button class="btn" id="btnTableView" title="Table View">☰ Table</button>
+    <button class="btn" id="btnOpenConnect" title="Connect Harness / Upgrade">⌘ Connect</button>
     <button class="btn btn-primary" id="btnOpenClip">+ Clip</button>
     <button class="btn btn-amber review-pill" id="btnOpenQuarantine">⚠ Review 0</button>
     <button class="btn" id="btnOpenOps">⟳ Ops <span class="badge-count" id="pendingBadge">0</span></button>
@@ -601,6 +627,72 @@
   </div>
 </div>
 
+<!-- Connect / Onboarding & Upgrade Modal -->
+<div class="modal-backdrop" id="connectModal">
+  <div class="modal modal-wide" style="width:620px">
+    <div class="modal-head">
+      <strong id="connectModalTitle">⌘ Connect Harness &amp; Upgrade</strong>
+      <button class="btn btn-sm" id="btnCloseConnect">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="connect-note" id="connectIntro">Run one command in your terminal to launch the zero-dependency interactive setup wizard (supports Claude Code, Codex CLI, Pi Agents, Antigravity, and generic MCP).</div>
+      <div class="connect-tabs">
+        <button class="connect-tab active" data-connect-tab="posix" id="tabConnectPosix">macOS / Linux / WSL</button>
+        <button class="connect-tab" data-connect-tab="win" id="tabConnectWin">Windows PowerShell</button>
+        <button class="connect-tab" data-connect-tab="docker" id="tabConnectDocker">Docker Compose Upgrade</button>
+      </div>
+      <div class="connect-panel active" id="panelConnectPosix">
+        <div class="cmd-card">
+          <div class="cmd-head">
+            <span class="cmd-label" id="lblCmdPosixTui">INTERACTIVE TUI SETUP / UPGRADE (ZERO-CLONE)</span>
+            <button class="btn btn-sm" data-copy-target="cmdPosixTui">Copy</button>
+          </div>
+          <pre class="cmd-code" id="cmdPosixTui"></pre>
+        </div>
+        <div class="cmd-card">
+          <div class="cmd-head">
+            <span class="cmd-label" id="lblCmdPosixScript">NON-INTERACTIVE SELECTIVE EXAMPLE</span>
+            <button class="btn btn-sm" data-copy-target="cmdPosixScript">Copy</button>
+          </div>
+          <pre class="cmd-code" id="cmdPosixScript"></pre>
+        </div>
+      </div>
+      <div class="connect-panel" id="panelConnectWin">
+        <div class="cmd-card">
+          <div class="cmd-head">
+            <span class="cmd-label" id="lblCmdWinTui">POWERSHELL 5.1 / 7 INTERACTIVE TUI (ZERO-CLONE)</span>
+            <button class="btn btn-sm" data-copy-target="cmdWinTui">Copy</button>
+          </div>
+          <pre class="cmd-code" id="cmdWinTui"></pre>
+        </div>
+        <div class="cmd-card">
+          <div class="cmd-head">
+            <span class="cmd-label" id="lblCmdWinScript">LOCAL CHECKOUT SELECTIVE EXAMPLE</span>
+            <button class="btn btn-sm" data-copy-target="cmdWinScript">Copy</button>
+          </div>
+          <pre class="cmd-code" id="cmdWinScript"></pre>
+        </div>
+      </div>
+      <div class="connect-panel" id="panelConnectDocker">
+        <div class="cmd-card">
+          <div class="cmd-head">
+            <span class="cmd-label" id="lblCmdDockerManual">MANUAL ROLLING UPGRADE (ZERO DATA LOSS)</span>
+            <button class="btn btn-sm" data-copy-target="cmdDockerManual">Copy</button>
+          </div>
+          <pre class="cmd-code" id="cmdDockerManual">docker compose pull && docker compose up -d</pre>
+        </div>
+        <div class="cmd-card">
+          <div class="cmd-head">
+            <span class="cmd-label" id="lblCmdDockerAuto">OPTIONAL AUTO-UPDATE SIDECAR (LABEL-SCOPED WATCHTOWER)</span>
+            <button class="btn btn-sm" data-copy-target="cmdDockerAuto">Copy</button>
+          </div>
+          <pre class="cmd-code" id="cmdDockerAuto">docker compose --profile auto-update up -d</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Quick Clip Modal -->
 <div class="modal-backdrop" id="clipModal">
   <div class="modal">
@@ -667,8 +759,22 @@
       searchPlaceholder: 'Search any concept or idea to watch live PPR multi-hop recall…',
       btnGraph: '✦ Graph',
       btnTable: '☰ Table',
+      btnConnect: '⌘ Connect',
       btnClip: '+ Clip',
       btnOps: '⟳ Ops',
+      connectModalTitle: '⌘ Connect Harness & Upgrade',
+      connectIntro: 'Run one command in your terminal to launch the zero-dependency interactive setup wizard (Claude Code, Codex CLI, Pi Agents, Antigravity, and generic MCP). Re-running upgrades client scripts in-place without losing custom settings.',
+      tabConnectPosix: 'macOS / Linux / WSL',
+      tabConnectWin: 'Windows PowerShell',
+      tabConnectDocker: 'Docker Compose Upgrade',
+      lblCmdPosixTui: 'INTERACTIVE TUI SETUP / UPGRADE (ZERO-CLONE)',
+      lblCmdPosixScript: 'NON-INTERACTIVE SELECTIVE EXAMPLE',
+      lblCmdWinTui: 'POWERSHELL 5.1 / 7 INTERACTIVE TUI (ZERO-CLONE)',
+      lblCmdWinScript: 'LOCAL CHECKOUT SELECTIVE EXAMPLE',
+      lblCmdDockerManual: 'MANUAL ROLLING UPGRADE (ZERO DATA LOSS)',
+      lblCmdDockerAuto: 'OPTIONAL AUTO-UPDATE SIDECAR (LABEL-SCOPED WATCHTOWER)',
+      btnCopy: 'Copy',
+      copiedToast: 'Copied command to clipboard',
       reviewPill: (n) => `⚠ Review ${n}`,
       recallTitle: 'Live Recall · Multi-Hop PPR',
       btnClose: 'Close',
@@ -732,8 +838,22 @@
       searchPlaceholder: '输入任意概念或想法，实时观察 PPR 多跳联想脉冲…',
       btnGraph: '✦ 星图',
       btnTable: '☰ 列表',
+      btnConnect: '⌘ 接入客户端',
       btnClip: '+ 剪藏',
       btnOps: '⟳ 控制台',
+      connectModalTitle: '⌘ 一键接入 Harness 与升级指南',
+      connectIntro: '在终端运行一行命令即可唤起零依赖交互式选装向导（支持 Claude Code、Codex CLI、Pi Agents、Antigravity 与通用 MCP）。重复执行可原地无损升级客户端脚本并保留自定义配置。',
+      tabConnectPosix: 'macOS / Linux / WSL',
+      tabConnectWin: 'Windows PowerShell',
+      tabConnectDocker: 'Docker 服务端升级',
+      lblCmdPosixTui: '交互式 TUI 安装 / 升级（零克隆直装）',
+      lblCmdPosixScript: '非交互按需选装示例',
+      lblCmdWinTui: 'PowerShell 5.1 / 7 交互式 TUI（零克隆直装）',
+      lblCmdWinScript: '本地仓库按需选装示例',
+      lblCmdDockerManual: '手动拉取最新镜像滚动升级（数据零丢失）',
+      lblCmdDockerAuto: '可选自动滚动更新（严格标签隔离 Watchtower）',
+      btnCopy: '复制',
+      copiedToast: '已复制命令到剪贴板',
       reviewPill: (n) => `⚠ 待审 ${n}`,
       recallTitle: 'Live Recall · 多跳联想',
       btnClose: '关闭',
@@ -876,7 +996,20 @@
     document.getElementById('searchInput').placeholder = t.searchPlaceholder;
     document.getElementById('btnGraphView').textContent = t.btnGraph;
     document.getElementById('btnTableView').textContent = t.btnTable;
+    document.getElementById('btnOpenConnect').textContent = t.btnConnect;
     document.getElementById('btnOpenClip').textContent = t.btnClip;
+    document.getElementById('connectModalTitle').textContent = t.connectModalTitle;
+    document.getElementById('connectIntro').textContent = t.connectIntro;
+    document.getElementById('tabConnectPosix').textContent = t.tabConnectPosix;
+    document.getElementById('tabConnectWin').textContent = t.tabConnectWin;
+    document.getElementById('tabConnectDocker').textContent = t.tabConnectDocker;
+    document.getElementById('lblCmdPosixTui').textContent = t.lblCmdPosixTui;
+    document.getElementById('lblCmdPosixScript').textContent = t.lblCmdPosixScript;
+    document.getElementById('lblCmdWinTui').textContent = t.lblCmdWinTui;
+    document.getElementById('lblCmdWinScript').textContent = t.lblCmdWinScript;
+    document.getElementById('lblCmdDockerManual').textContent = t.lblCmdDockerManual;
+    document.getElementById('lblCmdDockerAuto').textContent = t.lblCmdDockerAuto;
+    document.querySelectorAll('#connectModal [data-copy-target]').forEach((b) => { b.textContent = t.btnCopy; });
     document.getElementById('btnOpenOps').innerHTML = `${t.btnOps} <span class="badge-count" id="pendingBadge">${state.dream ? (state.dream.pending_items || 0) : 0}</span>`;
     document.getElementById('recallTitle').textContent = t.recallTitle;
     document.getElementById('btnCloseRecall').textContent = t.btnClose;
@@ -2136,6 +2269,61 @@
     if (state.physicsRunning) state.energy = 0.6;
   };
 
+  // Connect / Upgrade Modal
+  const connectModal = document.getElementById('connectModal');
+  function populateConnectCommands() {
+    const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+      ? window.location.origin
+      : 'http://127.0.0.1:8788';
+    document.getElementById('cmdPosixTui').textContent =
+      `curl -fsSL "${origin}/client/install.sh" | bash -s -- --hub-url "${origin}"`;
+    document.getElementById('cmdPosixScript').textContent =
+      `curl -fsSL "${origin}/client/install.sh" | bash -s -- --hub-url "${origin}" --harnesses "claude,codex,pi"`;
+    document.getElementById('cmdWinTui').textContent =
+      `$env:DREAMWIKI_HUB_URL="${origin}"; irm "${origin}/client/install.ps1" | iex`;
+    document.getElementById('cmdWinScript').textContent =
+      `.\\client\\install.ps1 -HubUrl "${origin}" -Harnesses "claude,codex,pi"`;
+  }
+  populateConnectCommands();
+  document.getElementById('btnOpenConnect').onclick = () => {
+    populateConnectCommands();
+    connectModal.classList.add('open');
+  };
+  document.getElementById('btnCloseConnect').onclick = () => connectModal.classList.remove('open');
+  document.querySelectorAll('#connectModal .connect-tab').forEach((tabBtn) => {
+    tabBtn.onclick = () => {
+      const target = tabBtn.getAttribute('data-connect-tab');
+      document.querySelectorAll('#connectModal .connect-tab').forEach((b) => b.classList.toggle('active', b === tabBtn));
+      document.getElementById('panelConnectPosix').classList.toggle('active', target === 'posix');
+      document.getElementById('panelConnectWin').classList.toggle('active', target === 'win');
+      document.getElementById('panelConnectDocker').classList.toggle('active', target === 'docker');
+    };
+  });
+  document.querySelectorAll('#connectModal [data-copy-target]').forEach((copyBtn) => {
+    copyBtn.onclick = async () => {
+      const el = document.getElementById(copyBtn.getAttribute('data-copy-target'));
+      const text = el ? el.textContent.trim() : '';
+      if (!text) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        showToast(T().copiedToast);
+      } catch (err) {
+        showToast(`Copy failed: ${err.message}`);
+      }
+    };
+  });
+
   // Quick Clip Modal
   const clipModal = document.getElementById('clipModal');
   document.getElementById('btnOpenClip').onclick = () => clipModal.classList.add('open');
@@ -2190,6 +2378,7 @@
       e.preventDefault();
       searchInput.focus();
     } else if (e.key === 'Escape') {
+      connectModal.classList.remove('open');
       clipModal.classList.remove('open');
       opsModal.classList.remove('open');
       quarantineModal.classList.remove('open');

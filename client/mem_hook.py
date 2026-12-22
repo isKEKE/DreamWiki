@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified zero-dependency lifecycle hook adapter for Antigravity (AGY) and Codex CLI.
+"""Unified zero-dependency lifecycle hook adapter for Antigravity (AGY), Codex CLI, and Claude Code.
 
 DreamWiki v4.1 Coordinate-First + Compaction-Epoch-Aware thin client:
 - Reads server URLs, min_score (default 0.62), recall_format (default 'pointer'),
@@ -226,15 +226,25 @@ def _read_tail_lines(
 def _extract_text_from_value(val: Any) -> str:
     if isinstance(val, str):
         return val.strip()
+    if isinstance(val, dict):
+        if str(val.get("type") or "").lower() in ("tool_use", "tool_result", "thinking"):
+            return ""
+        for k in ("text", "content"):
+            inner = _extract_text_from_value(val.get(k))
+            if inner:
+                return inner
+        return ""
     if isinstance(val, list):
         parts: List[str] = []
         for item in val:
             if isinstance(item, str) and item.strip():
                 parts.append(item.strip())
             elif isinstance(item, dict):
-                t = item.get("text") or item.get("content")
-                if isinstance(t, str) and t.strip():
-                    parts.append(t.strip())
+                if str(item.get("type") or "").lower() in ("tool_use", "tool_result", "thinking"):
+                    continue
+                t = _extract_text_from_value(item.get("text") if item.get("text") is not None else item.get("content"))
+                if t:
+                    parts.append(t)
         return "\n".join(parts).strip()
     return ""
 
@@ -265,8 +275,10 @@ def _scan_exchange_with_meta(lines: List[bytes]) -> Tuple[str, str, Optional[int
         if entry_type in ("CHECKPOINT", "SYSTEM_MESSAGE"):
             continue
 
+        msg_obj = obj.get("message") if isinstance(obj.get("message"), dict) else {}
         role = str(
             obj.get("role")
+            or msg_obj.get("role")
             or obj.get("type")
             or (obj.get("payload") or {}).get("role")
             or ""
@@ -423,14 +435,29 @@ def _fetch_l0_package() -> str:
     return block
 
 
-def _do_session_start(harness: str) -> Dict[str, Any]:
+def _do_session_start(harness: str, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     # AGY triggers SessionStart for every subagent/Swarm worker as well; defer AGY L0
     # injection to PreInvocation (only when a real human lastUserInput exists).
     if harness == "agy":
         return {}
     state = _load_state()
-    block, _, vc_dirty = _fetch_l0_package_with_meta(state=state)
-    if vc_dirty:
+    block, cursor, vc_dirty = _fetch_l0_package_with_meta(state=state)
+    state_dirty = vc_dirty
+    if block and INCLUDE_RECENT and isinstance(data, dict):
+        conv_id = str(
+            data.get("conversationId")
+            or data.get("session_id")
+            or data.get("sessionId")
+            or ""
+        ).strip()
+        if conv_id:
+            key = f"{harness}:{conv_id}"
+            state.setdefault("pulse_cursor", {})[key] = {
+                "cursor": cursor or _utc_now_iso(),
+                "last_check_ts": int(time.time()),
+            }
+            state_dirty = True
+    if state_dirty:
         _save_state(state)
     if not block:
         return {}
@@ -829,7 +856,7 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--harness", default="agy", choices=["agy", "codex"])
+    parser.add_argument("--harness", default="agy", choices=["agy", "codex", "claude"])
     parser.add_argument("--event", default="")
     parser.add_argument("positional_event", nargs="?", default="")
     args, _ = parser.parse_known_args()
@@ -853,7 +880,7 @@ def main() -> None:
 
     try:
         if event == "SessionStart":
-            out = _do_session_start(args.harness)
+            out = _do_session_start(args.harness, data)
         elif event in ("PreInvocation", "UserPromptSubmit"):
             out = _do_recall(args.harness, event, data)
         elif event == "Stop":

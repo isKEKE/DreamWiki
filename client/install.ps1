@@ -1,164 +1,116 @@
 <#
 .SYNOPSIS
-  One-command Windows installer to attach a new workstation to your self-hosted Personal Memory Hub.
+  Zero-clone Windows launcher for DreamWiki cross-OS interactive TUI installer (PowerShell 5.1 / 7+).
 .EXAMPLE
-  .\client\install.ps1 -HubUrl "https://memory.example.com" -FallbackUrl "http://192.168.1.100:8788"
+  # Zero-clone interactive TUI:
+  $env:DREAMWIKI_HUB_URL = "http://127.0.0.1:8788"; irm "$env:DREAMWIKI_HUB_URL/client/install.ps1" | iex
+.EXAMPLE
+  # Local checkout interactive TUI:
+  .\client\install.ps1
+.EXAMPLE
+  # Non-interactive selective install:
+  .\client\install.ps1 -HubUrl "http://127.0.0.1:8788" -Harnesses "claude,codex"
 #>
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$HubUrl,
+    [string]$HubUrl = "",
     [string]$FallbackUrl = "",
     [double]$MinScore = 0.62,
-    [string]$Harnesses = "agy,pi,codex",
+    [string]$Harnesses = "",
     [string]$Token = "",
-    [string]$Device = ""
+    [string]$Device = "",
+    [switch]$NonInteractive,
+    [switch]$Interactive,
+    [switch]$DryRun,
+    [switch]$PrintMcp
 )
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$PyInstaller = @'
-import json
-import os
-import shutil
-import sys
-import urllib.request
-from pathlib import Path
 
-hub_url = sys.argv[1].strip().rstrip("/")
-fallback_url = sys.argv[2].strip().rstrip("/")
-min_score = float(sys.argv[3])
-harnesses = {h.strip().lower() for h in sys.argv[4].split(",") if h.strip()}
-client_dir = Path(sys.argv[5])
-api_token = sys.argv[6].strip()
-device_name = sys.argv[7].strip()[:48]
-home = Path.home()
+# Resolve script directory safely (empty when executed via `irm ... | iex`)
+$ScriptDir = ""
+if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.Path) {
+    $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+}
 
-urls = [hub_url] + ([fallback_url] if fallback_url and fallback_url != hub_url else [])
-mcp_url = f"{hub_url}/mcp"
+if (-not $HubUrl -and $env:DREAMWIKI_HUB_URL) {
+    $HubUrl = $env:DREAMWIKI_HUB_URL.Trim()
+}
 
-# 1. Shared ~/.memory-hub.json (preserve existing user overrides when re-running)
-cfg_path = home / ".memory-hub.json"
-cfg_data = {}
-if cfg_path.exists():
-    try:
-        raw_cfg = cfg_path.read_text(encoding="utf-8").strip()
-        if raw_cfg:
-            parsed = json.loads(raw_cfg)
-            if isinstance(parsed, dict):
-                cfg_data = parsed
-    except Exception:
-        cfg_data = {}
-cfg_data["urls"] = urls
-cfg_data["min_score"] = min_score
-if api_token:
-    cfg_data["token"] = api_token
-if device_name:
-    cfg_data["device"] = device_name
-cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-print(f"[OK] Wrote {cfg_path}")
+# Locate a real Python 3.8+ interpreter (skipping the Windows Store stub)
+function Find-DreamWikiPython {
+    $candidates = @(
+        @("py", "-3"),
+        @("python"),
+        @("python3")
+    )
+    foreach ($cand in $candidates) {
+        $exe = $cand[0]
+        $prefix = @()
+        if ($cand.Count -gt 1) { $prefix = $cand[1..($cand.Count - 1)] }
+        $cmd = Get-Command $exe -ErrorAction SilentlyContinue
+        if (-not $cmd) { continue }
+        try {
+            & $exe @prefix -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                return @{ Exe = $exe; Prefix = $prefix }
+            }
+        } catch {
+            continue
+        }
+    }
+    return $null
+}
 
-# 2. Copy unified hook script
-hook_dir = home / ".gemini" / "config" / "memory-hub"
-hook_dir.mkdir(parents=True, exist_ok=True)
-hook_dst = hook_dir / "mem_hook.py"
-shutil.copyfile(client_dir / "mem_hook.py", hook_dst)
-print(f"[OK] Installed {hook_dst}")
+$pyInfo = Find-DreamWikiPython
+if (-not $pyInfo) {
+    Write-Error "Python 3.8+ is required to run DreamWiki setup. Install Python 3 from https://www.python.org/downloads/ and retry."
+    exit 1
+}
 
-def merge_json(path: Path, updater):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = {}
-    if path.exists():
-        raw = path.read_text(encoding="utf-8").strip()
-        if raw:
-            data = json.loads(raw)
-    updater(data)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"[OK] Merged {path}")
+$localSetup = if ($ScriptDir) { Join-Path $ScriptDir "setup.py" } else { "" }
+$tmpSetup = ""
+$setupPath = ""
+$pyArgs = @()
+$pyArgs += $pyInfo.Prefix
 
-# 3. Antigravity (AGY)
-if "agy" in harnesses:
-    merge_json(home / ".gemini" / "config" / "hooks.json", lambda d: d.__setitem__("personal-memory-hub", {
-        "enabled": True,
-        "SessionStart": [{"type": "command", "command": 'python "./memory-hub/mem_hook.py" --harness agy --event SessionStart', "timeout": 5}],
-        "PreInvocation": [{"type": "command", "command": 'python "./memory-hub/mem_hook.py" --harness agy --event PreInvocation', "timeout": 5}],
-        "Stop": [{"type": "command", "command": 'python "./memory-hub/mem_hook.py" --harness agy --event Stop', "timeout": 5}],
-    }))
-    def _agy_mcp(d):
-        entry = {"url": mcp_url}
-        if api_token:
-            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
-        d.setdefault("mcpServers", {})["memory-hub"] = entry
-    merge_json(home / ".gemini" / "config" / "mcp_config.json", _agy_mcp)
+try {
+    if ($localSetup -and (Test-Path -LiteralPath $localSetup -PathType Leaf)) {
+        $setupPath = $localSetup
+        $pyArgs += $setupPath
+        $pyArgs += @("--client-dir", $ScriptDir)
+    } else {
+        if (-not $HubUrl) {
+            if ($NonInteractive) {
+                Write-Error "HubUrl is required for zero-clone non-interactive install (pass -HubUrl or set DREAMWIKI_HUB_URL)."
+                exit 1
+            }
+            $entered = Read-Host "DreamWiki Hub URL [http://127.0.0.1:8788]"
+            $HubUrl = if ($entered -and $entered.Trim()) { $entered.Trim() } else { "http://127.0.0.1:8788" }
+        }
+        $cleanHub = $HubUrl.TrimEnd("/")
+        $tmpSetup = Join-Path ([System.IO.Path]::GetTempPath()) ("dreamwiki-setup-" + $PID + ".py")
+        $downloadUrl = "$cleanHub/client/setup.py"
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $tmpSetup -UseBasicParsing -TimeoutSec 15
+        $setupPath = $tmpSetup
+        $pyArgs += $setupPath
+    }
 
-# 4. Pi Agents
-if "pi" in harnesses:
-    pi_ext_dir = home / ".pi" / "agent" / "extensions"
-    pi_ext_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(client_dir / "pi" / "memory-hub.ts", pi_ext_dir / "memory-hub.ts")
-    print(f"[OK] Installed {pi_ext_dir / 'memory-hub.ts'}")
-    def _pi_mcp(d):
-        entry = {"url": mcp_url, "exposure": "direct"}
-        if api_token:
-            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
-        d.setdefault("mcpServers", {})["memory_hub"] = entry
-    merge_json(home / ".pi" / "agent" / "mcp.json", _pi_mcp)
+    if ($HubUrl) { $pyArgs += @("--hub-url", $HubUrl.Trim()) }
+    if ($FallbackUrl) { $pyArgs += @("--fallback-url", $FallbackUrl.Trim()) }
+    if ($PSBoundParameters.ContainsKey("MinScore")) { $pyArgs += @("--min-score", "$MinScore") }
+    if ($Harnesses) { $pyArgs += @("--harnesses", $Harnesses.Trim()) }
+    if ($Token) { $pyArgs += @("--token", $Token.Trim()) }
+    if ($Device) { $pyArgs += @("--device", $Device.Trim()) }
+    if ($NonInteractive) { $pyArgs += "--non-interactive" }
+    if ($Interactive) { $pyArgs += "--interactive" }
+    if ($DryRun) { $pyArgs += "--dry-run" }
+    if ($PrintMcp) { $pyArgs += "--print-mcp" }
 
-# 5. Codex CLI
-if "codex" in harnesses:
-    codex_dir = home / ".codex"
-    codex_dir.mkdir(parents=True, exist_ok=True)
-    hook_posix = hook_dst.as_posix()
-    def _codex_hooks(d):
-        hooks = d.setdefault("hooks", {})
-        for ev, msg in (
-            ("SessionStart", "Loading personal memory L0 index"),
-            ("UserPromptSubmit", "Recalling personal memory hints"),
-            ("Stop", "Capturing turn to personal memory inbox"),
-        ):
-            entries = hooks.setdefault(ev, [])
-            marker = f"--harness codex --event {ev}"
-            if not any(marker in json.dumps(e) for e in entries):
-                entries.append({
-                    "hooks": [{
-                        "type": "command",
-                        "command": f'python3 "$HOME/.gemini/config/memory-hub/mem_hook.py" {marker}',
-                        "commandWindows": f'python "{hook_posix}" {marker}',
-                        "timeout": 5,
-                        "statusMessage": msg,
-                    }]
-                })
-    merge_json(codex_dir / "hooks.json", _codex_hooks)
-
-    toml_path = codex_dir / "config.toml"
-    existing = toml_path.read_text(encoding="utf-8") if toml_path.exists() else ""
-    additions = []
-    if "[features]" not in existing:
-        additions.append("[features]\nhooks = true\n")
-    elif "hooks = true" not in existing:
-        print(f"[WARN] Please ensure `hooks = true` is set under [features] in {toml_path}")
-    if "[mcp_servers.memory_hub]" not in existing:
-        additions.append(f'[mcp_servers.memory_hub]\nurl = "{mcp_url}"\n')
-    if additions:
-        sep = "\n" if existing and not existing.endswith("\n") else ""
-        toml_path.write_text(existing + sep + "\n".join(additions), encoding="utf-8")
-        print(f"[OK] Updated {toml_path}")
-    else:
-        print(f"[OK] {toml_path} already configured")
-
-# 6. Connectivity check
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-ok = False
-for base in urls:
-    try:
-        with opener.open(f"{base}/health", timeout=3) as r:
-            h = json.loads(r.read().decode("utf-8"))
-            print(f"[PASS] Connected to {base} (version={h.get('version')}, docs={h.get('doc_count')}, embed={h.get('embed_status')}, head={h.get('repo_head')})")
-            ok = True
-            break
-    except Exception as e:
-        print(f"[WARN] Could not reach {base}: {e}")
-if not ok:
-    print("[WARN] Server unreachable right now. Hooks will degrade silently until your network/Tailscale connects.")
-'@
-
-$PyInstaller | python - $HubUrl $FallbackUrl $MinScore $Harnesses $ScriptDir $Token $Device
+    & $pyInfo.Exe @pyArgs
+    exit $LASTEXITCODE
+}
+finally {
+    if ($tmpSetup -and (Test-Path -LiteralPath $tmpSetup)) {
+        Remove-Item -LiteralPath $tmpSetup -Force -ErrorAction SilentlyContinue
+    }
+}

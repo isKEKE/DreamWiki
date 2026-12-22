@@ -784,3 +784,108 @@ def test_client_version_drift_notice_and_cooldown(
     out4 = mod._do_session_start("codex")
     assert "[DreamWiki Client Update]" not in out4["hookSpecificOutput"]["additionalContext"]
 
+
+def test_claude_code_lifecycle_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R10 (008 P03): Claude Code SessionStart, UserPromptSubmit, and nested-JSONL Stop hooks work end-to-end."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    calls: List[Tuple[str, str, Optional[Dict[str, Any]]]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path, payload))
+        if path.startswith("/l0-index"):
+            return {
+                "content": "# Claude L0 Map",
+                "recent_pulse": "[Recent 72h Pulse]\n- recent item",
+                "recent_pulse_cursor": "2026-12-23T01:00:00+00:00",
+                "client_version": mod.CLIENT_VERSION,
+            }
+        if path == "/recall":
+            return {
+                "formatted_hint": "[MemPtr] [[project-helix]] (0.85) -> memory_read('project-helix')",
+                "items": [{"slug": "project-helix"}],
+                "raw_items": [],
+            }
+        if path == "/ingest":
+            return {"status": "accepted"}
+        return {}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    # 1. SessionStart injects L0 + initializes pulse_cursor
+    ss = mod._do_session_start("claude", {"hook_event_name": "SessionStart", "session_id": "claude-sess-1"})
+    assert ss["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert "<personal_memory_l0_index>" in ss["hookSpecificOutput"]["additionalContext"]
+    st = mod._load_state()
+    assert st["pulse_cursor"]["claude:claude-sess-1"]["cursor"] == "2026-12-23T01:00:00+00:00"
+
+    # 2. UserPromptSubmit recalls with harness="claude" and returns hookSpecificOutput
+    rec = mod._do_recall(
+        "claude",
+        "UserPromptSubmit",
+        {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "claude-sess-1",
+            "prompt": "What port does Project Helix use?",
+            "cwd": "/tmp/ws-claude",
+        },
+    )
+    assert rec["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
+    assert "project-helix" in rec["hookSpecificOutput"]["additionalContext"]
+    recall_payload = [c[2] for c in calls if c[1] == "/recall"][0]
+    assert recall_payload["harness"] == "claude"
+    assert recall_payload["exclude_session_id"] == "claude-sess-1"
+
+    # 3. Stop extracts real human prompt and assistant text from Claude Code's nested JSONL transcript (ignoring tool_use/tool_result)
+    claude_transcript = _write_transcript(
+        tmp_path / "claude_transcript.jsonl",
+        [
+            {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Project Helix binds internal sync to port 9483."}],
+                },
+            },
+            {
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": "tu_1", "name": "memory_write", "input": {}}],
+                },
+            },
+            {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": "saved ok"}],
+                },
+            },
+            {
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Saved Project Helix port 9483 into DreamWiki memory."}],
+                },
+            },
+        ],
+    )
+    out_stop = mod._do_stop(
+        "claude",
+        {
+            "hook_event_name": "Stop",
+            "session_id": "claude-sess-1",
+            "transcript_path": claude_transcript,
+            "cwd": "/tmp/ws-claude",
+            "stop_hook_active": False,
+        },
+    )
+    assert out_stop == {}
+    ingest_payload = [c[2] for c in calls if c[1] == "/ingest"][0]
+    assert ingest_payload["harness"] == "claude"
+    assert "9483" in ingest_payload["user_input"]
+    assert "tool_result" not in ingest_payload["user_input"]
+    assert "Saved Project Helix port 9483" in ingest_payload["assistant_output"]
+
+
