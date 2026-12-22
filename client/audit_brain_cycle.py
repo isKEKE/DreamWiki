@@ -279,7 +279,7 @@ def compare_brain_cycles(
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Gate 3: 7-day DreamWiki brain metabolism cycle comparator")
     parser.add_argument("--baseline", required=True, help="Path to frozen Day-0 brain_baseline_*.json")
-    parser.add_argument("--hub-url", default=os.environ.get("DREAMWIKI_HUB_URL", "http://192.168.1.16:8788"))
+    parser.add_argument("--hub-url", default=os.environ.get("DREAMWIKI_HUB_URL", "http://192.168.1.100:8788"))
     parser.add_argument("--api-token", default=os.environ.get("MEMORY_API_TOKEN", ""))
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--min-samples", type=int, default=20, help="Minimum active recalls in both baseline and current windows before judging telemetry regressions")

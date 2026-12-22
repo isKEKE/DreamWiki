@@ -1,0 +1,46 @@
+# VCS & SDD / agent metadata
+.git/
+.gitignore
+.sdd/
+.memory/
+.agents/
+.codex/
+.pi/
+.gitea/
+.github/
+.learnings/
+AGENTS.md
+
+# Tests, docs, eval, surgeon, deploy scripts
+tests/
+server/tests/
+client/tests/
+client/embed-win/
+client/configs/
+docs/
+eval/
+surgeon/
+deploy/
+
+# Python / Node caches & local artifacts
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+dist/
+build/
+
+# Local secrets, env files, runtime data & backups
+.env
+.env.*
+**/.env
+**/.env.*
+*.bak*
+*.db
+*.sqlite
+*.sqlite3
+*.log

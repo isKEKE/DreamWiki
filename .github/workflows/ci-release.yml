@@ -1,0 +1,143 @@
+name: DreamWiki CI, Clean-Room E2E & GHCR Release
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      e2e_mode:
+        description: "Clean-Room E2E mode: l2a (zero-cost) | l2b (live Pi Agents with temp API key)"
+        required: true
+        default: "l2a"
+        type: choice
+        options:
+          - l2a
+          - l2b
+
+concurrency:
+  group: dreamwiki-gh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "server/requirements.txt"
+
+      - name: Install runtime & test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r server/requirements.txt pytest
+
+      - name: Static shell syntax check
+        run: |
+          bash -n client/install.sh deploy/nas/deploy-nas.sh tests/e2e/run_cleanroom_e2e.sh tests/e2e/run_e2e_l2a.sh tests/e2e/run_e2e_l2b_pi.sh
+
+      - name: Run full offline pytest suite
+        run: |
+          python -m pytest server/tests client/tests surgeon/tests eval/tests -q
+
+  cleanroom-e2e-l2a:
+    needs: unit-test
+    if: github.event_name != 'workflow_dispatch' || inputs.e2e_mode == 'l2a'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Decide whether L2a Clean-Room E2E is required
+        id: filter
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+          if echo "$changed" | grep -qE '^(server/|client/|wiki-template/|tests/e2e/|docker-compose\.yml|\.dockerignore)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run isolated Clean-Room E2E (L2a)
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          bash tests/e2e/run_cleanroom_e2e.sh --mode l2a
+
+  publish-ghcr:
+    needs: [unit-test, cleanroom-e2e-l2a]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/iskeke/dreamwiki
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+
+      - name: Build and push multi-arch turnkey image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  cleanroom-e2e-l2b:
+    if: github.event_name == 'workflow_dispatch' && inputs.e2e_mode == 'l2b'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run isolated Clean-Room E2E (L2b live Pi Agents)
+        env:
+          E2E_LLM_API_KEY: ${{ secrets.E2E_LLM_API_KEY }}
+          E2E_LLM_BASE_URL: ${{ vars.E2E_LLM_BASE_URL }}
+          E2E_LLM_MODEL: ${{ vars.E2E_LLM_MODEL }}
+          E2E_LLM_PROVIDER: ${{ vars.E2E_LLM_PROVIDER || 'openai' }}
+        run: |
+          bash tests/e2e/run_cleanroom_e2e.sh --mode l2b

@@ -8,8 +8,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$HubUrl,
     [string]$FallbackUrl = "",
-    [double]$MinScore = 0.52,
-    [string]$Harnesses = "agy,pi,codex"
+    [double]$MinScore = 0.62,
+    [string]$Harnesses = "agy,pi,codex",
+    [string]$Token = "",
+    [string]$Device = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,14 +29,32 @@ fallback_url = sys.argv[2].strip().rstrip("/")
 min_score = float(sys.argv[3])
 harnesses = {h.strip().lower() for h in sys.argv[4].split(",") if h.strip()}
 client_dir = Path(sys.argv[5])
+api_token = sys.argv[6].strip()
+device_name = sys.argv[7].strip()[:48]
 home = Path.home()
 
 urls = [hub_url] + ([fallback_url] if fallback_url and fallback_url != hub_url else [])
 mcp_url = f"{hub_url}/mcp"
 
-# 1. Shared ~/.memory-hub.json
+# 1. Shared ~/.memory-hub.json (preserve existing user overrides when re-running)
 cfg_path = home / ".memory-hub.json"
-cfg_path.write_text(json.dumps({"urls": urls, "min_score": min_score}, indent=2) + "\n", encoding="utf-8")
+cfg_data = {}
+if cfg_path.exists():
+    try:
+        raw_cfg = cfg_path.read_text(encoding="utf-8").strip()
+        if raw_cfg:
+            parsed = json.loads(raw_cfg)
+            if isinstance(parsed, dict):
+                cfg_data = parsed
+    except Exception:
+        cfg_data = {}
+cfg_data["urls"] = urls
+cfg_data["min_score"] = min_score
+if api_token:
+    cfg_data["token"] = api_token
+if device_name:
+    cfg_data["device"] = device_name
+cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 print(f"[OK] Wrote {cfg_path}")
 
 # 2. Copy unified hook script
@@ -64,7 +84,10 @@ if "agy" in harnesses:
         "Stop": [{"type": "command", "command": 'python "./memory-hub/mem_hook.py" --harness agy --event Stop', "timeout": 5}],
     }))
     def _agy_mcp(d):
-        d.setdefault("mcpServers", {})["memory-hub"] = {"url": mcp_url}
+        entry = {"url": mcp_url}
+        if api_token:
+            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
+        d.setdefault("mcpServers", {})["memory-hub"] = entry
     merge_json(home / ".gemini" / "config" / "mcp_config.json", _agy_mcp)
 
 # 4. Pi Agents
@@ -74,7 +97,10 @@ if "pi" in harnesses:
     shutil.copyfile(client_dir / "pi" / "memory-hub.ts", pi_ext_dir / "memory-hub.ts")
     print(f"[OK] Installed {pi_ext_dir / 'memory-hub.ts'}")
     def _pi_mcp(d):
-        d.setdefault("mcpServers", {})["memory_hub"] = {"url": mcp_url, "exposure": "direct"}
+        entry = {"url": mcp_url, "exposure": "direct"}
+        if api_token:
+            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
+        d.setdefault("mcpServers", {})["memory_hub"] = entry
     merge_json(home / ".pi" / "agent" / "mcp.json", _pi_mcp)
 
 # 5. Codex CLI
@@ -126,7 +152,7 @@ for base in urls:
     try:
         with opener.open(f"{base}/health", timeout=3) as r:
             h = json.loads(r.read().decode("utf-8"))
-            print(f"[PASS] Connected to {base} (docs={h.get('doc_count')}, embed={h.get('embed_status')}, head={h.get('repo_head')})")
+            print(f"[PASS] Connected to {base} (version={h.get('version')}, docs={h.get('doc_count')}, embed={h.get('embed_status')}, head={h.get('repo_head')})")
             ok = True
             break
     except Exception as e:
@@ -135,4 +161,4 @@ if not ok:
     print("[WARN] Server unreachable right now. Hooks will degrade silently until your network/Tailscale connects.")
 '@
 
-$PyInstaller | python - $HubUrl $FallbackUrl $MinScore $Harnesses $ScriptDir
+$PyInstaller | python - $HubUrl $FallbackUrl $MinScore $Harnesses $ScriptDir $Token $Device

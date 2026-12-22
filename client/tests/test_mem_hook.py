@@ -702,3 +702,85 @@ def test_checkpoint_resets_pulse_cursor(
     st = mod._load_state()
     assert st["pulse_cursor"]["agy:ckpt-1"]["cursor"] == "2026-12-20T14:30:00+00:00"
     assert "agy:ckpt-1" not in st["seen_coords"]
+
+
+def test_client_version_drift_notice_and_cooldown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R3 (008): Server client_version > local CLIENT_VERSION injects 1-line upgrade hint via /l0-index (0 extra RTT) and throttles 24h."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    monkeypatch.setattr(mod, "CLIENT_VERSION", "4.2.0")
+    monkeypatch.setattr(mod, "BASE_URLS", ["http://127.0.0.1:8788"])
+
+    now_box = [1_700_000_000]
+    monkeypatch.setattr(mod.time, "time", lambda: now_box[0])
+
+    http_calls: List[Tuple[str, str]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        http_calls.append((method, path))
+        if path.startswith("/l0-index"):
+            return {
+                "content": "# L0 Map",
+                "recent_pulse": "[Recent 72h Pulse]\n- item",
+                "recent_pulse_cursor": "2026-12-23T00:00:00+00:00",
+                "client_version": "4.3.0",
+            }
+        if path == "/recall":
+            return {"formatted_hint": ""}
+        return {}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    t1 = _write_transcript(
+        tmp_path / "drift_1.jsonl",
+        [{"type": "USER_INPUT", "step_index": 1, "content": "Hello"}],
+    )
+
+    # First session: injects L0 + 1-line drift upgrade notice with zero extra HTTP requests
+    out1 = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {"conversationId": "drift-c1", "lastUserInput": "Hello", "transcriptPath": t1},
+    )
+    assert http_calls == [("GET", "/l0-index?include_recent=true"), ("POST", "/recall")]
+    msg1 = out1["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "[DreamWiki Client Update]" in msg1
+    assert "4.2.0" in msg1 and "4.3.0" in msg1
+    assert "http://127.0.0.1:8788/client/mem_hook.py" in msg1
+
+    # Second session 2 hours later (< 24h cooldown): L0 injected, drift notice suppressed
+    now_box[0] += 7200
+    t2 = _write_transcript(
+        tmp_path / "drift_2.jsonl",
+        [{"type": "USER_INPUT", "step_index": 1, "content": "Second session"}],
+    )
+    out2 = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {"conversationId": "drift-c2", "lastUserInput": "Second session", "transcriptPath": t2},
+    )
+    msg2 = out2["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "<personal_memory_l0_index>" in msg2
+    assert "[DreamWiki Client Update]" not in msg2
+
+    # Third session > 24 hours later: drift notice fires again
+    now_box[0] += 86400
+    t3 = _write_transcript(
+        tmp_path / "drift_3.jsonl",
+        [{"type": "USER_INPUT", "step_index": 1, "content": "Next day"}],
+    )
+    out3 = mod._do_recall(
+        "agy",
+        "PreInvocation",
+        {"conversationId": "drift-c3", "lastUserInput": "Next day", "transcriptPath": t3},
+    )
+    msg3 = out3["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "[DreamWiki Client Update]" in msg3
+
+    # When client matches server version, no notice is ever emitted
+    monkeypatch.setattr(mod, "CLIENT_VERSION", "4.3.0")
+    now_box[0] += 90000
+    out4 = mod._do_session_start("codex")
+    assert "[DreamWiki Client Update]" not in out4["hookSpecificOutput"]["additionalContext"]
+

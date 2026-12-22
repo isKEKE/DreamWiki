@@ -817,3 +817,108 @@ def test_recent_pulse_and_pulse_delta_endpoint(v43_env: Dict[str, Any]) -> None:
     assert rec["pulse_delta"].startswith("[Pulse Delta] ")
     assert "StoryWeave V3" in rec["pulse_delta"]
     assert rec["pulse_cursor"] == t2
+
+
+# ---------------- Iteration 008 (P01): Safe Bootstrap, /client/* Whitelist & Version Fields ----------------
+
+
+def test_bootstrap_empty_repo_and_skip_nonempty(v43_env: Dict[str, Any], tmp_path: Path) -> None:
+    """R2: Empty directory bootstraps from wiki-template/ + initial git commit; non-empty dirs are never overwritten."""
+    server = v43_env["server"]
+
+    # 1. Completely empty directory (even with ext4 lost+found) bootstraps cleanly
+    empty_repo = tmp_path / "fresh_empty_repo"
+    empty_repo.mkdir()
+    (empty_repo / "lost+found").mkdir()
+    res = server.ensure_bootstrap_repo(repo_dir=empty_repo, auto_bootstrap=True)
+    assert res["bootstrapped"] is True
+    assert (empty_repo / "index.md").is_file()
+    assert (empty_repo / "SCHEMA.md").is_file()
+    assert (empty_repo / ".git").is_dir()
+    assert (empty_repo / "wiki" / "concepts" / "always-on-agents.md").is_file()
+    assert res.get("commit")
+
+    # 2. Second call on now-populated repo strictly skips
+    res_again = server.ensure_bootstrap_repo(repo_dir=empty_repo, auto_bootstrap=True)
+    assert res_again["bootstrapped"] is False
+    assert res_again["reason"] == "existing_markers"
+
+    # 3. Arbitrary non-empty directory without .git or index.md is strictly protected
+    custom_dir = tmp_path / "existing_user_dir"
+    custom_dir.mkdir()
+    sentinel = custom_dir / "notes.md"
+    sentinel.write_text("# My private notes\n", encoding="utf-8")
+    res_nonempty = server.ensure_bootstrap_repo(repo_dir=custom_dir, auto_bootstrap=True)
+    assert res_nonempty["bootstrapped"] is False
+    assert res_nonempty["reason"] == "non_empty_directory"
+    assert not (custom_dir / "index.md").exists()
+    assert sentinel.read_text(encoding="utf-8") == "# My private notes\n"
+
+    # 4. Existing repo with index.md is never overwritten
+    existing_repo = tmp_path / "existing_wiki"
+    existing_repo.mkdir()
+    (existing_repo / "index.md").write_text("# Custom Personal Index\n", encoding="utf-8")
+    res_existing = server.ensure_bootstrap_repo(repo_dir=existing_repo, auto_bootstrap=True)
+    assert res_existing["bootstrapped"] is False
+    assert (existing_repo / "index.md").read_text(encoding="utf-8") == "# Custom Personal Index\n"
+
+    # 5. Disabled switch skips empty directory
+    disabled_dir = tmp_path / "disabled_empty"
+    disabled_dir.mkdir()
+    res_disabled = server.ensure_bootstrap_repo(repo_dir=disabled_dir, auto_bootstrap=False)
+    assert res_disabled["bootstrapped"] is False
+    assert res_disabled["reason"] == "disabled"
+    assert not (disabled_dir / "index.md").exists()
+
+
+def test_client_asset_whitelist_and_traversal_block(
+    v43_env: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R3: GET /client/* serves only the 4 whitelisted scripts (bypassing Bearer auth) and blocks traversal."""
+    server = v43_env["server"]
+    client: TestClient = v43_env["client"]
+
+    # Enable Bearer auth to confirm read-only GET /client/* remains accessible while protected routes require auth
+    monkeypatch.setenv("MEMORY_API_TOKEN", "secret-test-token")
+    assert client.get("/l0-index").status_code == 401
+
+    for asset, expected_marker in (
+        ("mem_hook.py", "CLIENT_VERSION"),
+        ("install.sh", "MIN_SCORE=\"0.62\""),
+        ("install.ps1", "$MinScore = 0.62"),
+        ("pi/memory-hub.ts", "ExtensionAPI"),
+    ):
+        r = client.get(f"/client/{asset}")
+        assert r.status_code == 200, f"Expected 200 for /client/{asset}, got {r.status_code}"
+        assert expected_marker in r.text
+        assert r.headers.get("X-DreamWiki-Client-Version") == server.VERSION
+
+    # Non-whitelisted files and path traversal attempts must be rejected with 404
+    for bad_path in (
+        "/client/audit_brain_cycle.py",
+        "/client/../server/server.py",
+        "/client/%2e%2e/server/server.py",
+        "/client/..%5cserver.py",
+        "/client/nonexistent.sh",
+    ):
+        r = client.get(bad_path)
+        assert r.status_code == 404, f"Expected 404 for {bad_path}, got {r.status_code}"
+
+
+def test_health_and_l0_expose_client_version(v43_env: Dict[str, Any]) -> None:
+    """R3: /health and /l0-index both expose client_version matching server VERSION."""
+    server = v43_env["server"]
+    client: TestClient = v43_env["client"]
+
+    h = client.get("/health")
+    assert h.status_code == 200
+    h_data = h.json()
+    assert h_data["version"] == server.VERSION
+    assert h_data["client_version"] == server.VERSION
+    assert isinstance(h_data["bootstrapped"], bool)
+
+    l0 = client.get("/l0-index?include_recent=true")
+    assert l0.status_code == 200
+    l0_data = l0.json()
+    assert l0_data["client_version"] == server.VERSION
+

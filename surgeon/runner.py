@@ -206,12 +206,13 @@ class AgyClaudeDriver(SurgeonDriver):
         self,
         *,
         image: str = "dreamwiki-surgeon:latest",
-        model: str = "claude-opus-5.5",
+        model: str = "claude-opus-5-5-high",
         docker_cmd: Sequence[str] = ("docker",),
         auth_volume: str = "surgeon_auth",
         hub_url: str = "http://127.0.0.1:8788",
         api_token: str = "",
         extra_mounts: Sequence[str] = (),
+        docker_network: str = "",
         host_clean_room: bool = False,
         timeout_s: int = 600,
     ) -> None:
@@ -222,6 +223,7 @@ class AgyClaudeDriver(SurgeonDriver):
         self.hub_url = hub_url
         self.api_token = api_token
         self.extra_mounts = list(extra_mounts)
+        self.docker_network = (docker_network or os.environ.get("SURGEON_DOCKER_NETWORK", "")).strip()
         self.host_clean_room = host_clean_room
         self.timeout_s = timeout_s
 
@@ -231,7 +233,9 @@ class AgyClaudeDriver(SurgeonDriver):
             *self.extra_mounts,
         ]
         if self.auth_volume:
-            mounts.append(f"{self.auth_volume}:/tmp/surgeon_home/.config")
+            # Persist isolated container HOME (covers .config, .local, and agy CLI settings/tokens)
+            # without ever mounting host ~/.gemini or personal hooks.
+            mounts.append(f"{self.auth_volume}:/tmp/surgeon_home")
 
         env_map = {
             "AGY_DISABLE_HOST_HOOKS": "1",
@@ -241,6 +245,10 @@ class AgyClaudeDriver(SurgeonDriver):
         }
         if self.api_token:
             env_map["MEMORY_API_TOKEN"] = self.api_token
+        for proxy_key in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"):
+            val = os.environ.get(proxy_key, "").strip()
+            if val:
+                env_map[proxy_key] = val
 
         validated_mounts = validate_clean_room_mounts(mounts, extra_env=env_map)
 
@@ -254,11 +262,25 @@ class AgyClaudeDriver(SurgeonDriver):
             "--workdir",
             "/workspace",
         ]
+        if self.docker_network:
+            cmd.extend(["--network", self.docker_network])
         for k, v in env_map.items():
             cmd.extend(["-e", f"{k}={v}"])
         for m in validated_mounts:
             cmd.extend(["-v", m])
-        cmd.extend([self.image, "agy", "-p", prompt, "--model", self.model])
+        agy_cmd = [
+            "agy",
+            "-p",
+            prompt,
+            "--dangerously-skip-permissions",
+            "--output-format",
+            "json",
+            "--print-timeout",
+            f"{self.timeout_s}s",
+        ]
+        if self.model:
+            agy_cmd.extend(["--model", self.model])
+        cmd.extend([self.image, *agy_cmd])
         return cmd
 
     def execute(
@@ -288,7 +310,18 @@ class AgyClaudeDriver(SurgeonDriver):
                 env["AGY_DISABLE_HOST_HOOKS"] = "1"
                 env["DREAMWIKI_SURGEON_CLEAN_ROOM"] = "1"
                 env["DREAMWIKI_HUB_URL"] = self.hub_url
-                cmd = ["agy", "-p", prompt, "--model", self.model]
+                cmd = [
+                    "agy",
+                    "-p",
+                    prompt,
+                    "--dangerously-skip-permissions",
+                    "--output-format",
+                    "json",
+                    "--print-timeout",
+                    f"{self.timeout_s}s",
+                ]
+                if self.model:
+                    cmd.extend(["--model", self.model])
                 res = subprocess.run(
                     cmd,
                     cwd=str(work_repo),
@@ -314,15 +347,30 @@ class AgyClaudeDriver(SurgeonDriver):
         if xray_path.exists():
             xray_path.unlink(missing_ok=True)
 
-        return {
+        parsed_json: Optional[Dict[str, Any]] = None
+        raw_out = (res.stdout or "").strip()
+        if raw_out.startswith("{"):
+            try:
+                cand = json.loads(raw_out)
+                if isinstance(cand, dict):
+                    parsed_json = cand
+            except Exception:
+                parsed_json = None
+
+        out_payload: Dict[str, Any] = {
             "driver": self.driver_name,
             "mode": "host_clean_room" if self.host_clean_room else "docker_clean_room",
             "model": self.model,
             "returncode": res.returncode,
             "stdout_tail": (res.stdout or "")[-2000:],
             "stderr_tail": (res.stderr or "")[-1000:],
-            "ok": res.returncode == 0,
+            "ok": res.returncode == 0 and (parsed_json is None or parsed_json.get("status", "SUCCESS") == "SUCCESS"),
         }
+        if parsed_json:
+            for k in ("conversation_id", "status", "duration_seconds", "num_turns", "usage", "error"):
+                if k in parsed_json:
+                    out_payload[k] = parsed_json[k]
+        return out_payload
 
 
 class PluggableCliDriver(SurgeonDriver):
@@ -358,7 +406,7 @@ class PluggableCliDriver(SurgeonDriver):
     def build_docker_command(self, work_repo: Path, prompt: str) -> List[str]:
         mounts = [f"{work_repo.resolve()}:/workspace", *self.extra_mounts]
         if self.auth_volume:
-            mounts.append(f"{self.auth_volume}:/tmp/surgeon_home/.config")
+            mounts.append(f"{self.auth_volume}:/tmp/surgeon_home")
         env_map = {
             "AGY_DISABLE_HOST_HOOKS": "1",
             "DREAMWIKI_SURGEON_CLEAN_ROOM": "1",
@@ -626,8 +674,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--api-token", default=os.environ.get("MEMORY_API_TOKEN", ""))
     parser.add_argument("--repo-url", default=os.environ.get("DREAMWIKI_REPO_URL", ""))
     parser.add_argument("--driver", choices=["agy-claude", "pi", "codex", "mock"], default="agy-claude")
-    parser.add_argument("--model", default=os.environ.get("SURGEON_MODEL", "claude-opus-5.5"))
+    parser.add_argument("--model", default=os.environ.get("SURGEON_MODEL", "claude-opus-5-5-high"))
     parser.add_argument("--image", default=os.environ.get("SURGEON_IMAGE", "dreamwiki-surgeon:latest"))
+    parser.add_argument("--docker-network", default=os.environ.get("SURGEON_DOCKER_NETWORK", ""), help="Optional Docker network mode (e.g. 'host' on NAS)")
     parser.add_argument("--host-clean-room", action="store_true", help="OD-01 Option B: isolated temp-HOME host execution")
     parser.add_argument("--golden-queries", default=None, help="Path to golden_queries.json for Gate 2")
     parser.add_argument("--output-dir", default=None, help="Directory to store isolated run artifacts")
@@ -651,6 +700,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             model=args.model,
             hub_url=args.hub_url,
             api_token=args.api_token,
+            docker_network=args.docker_network,
             host_clean_room=args.host_clean_room,
         )
     elif args.driver in ("pi", "codex"):

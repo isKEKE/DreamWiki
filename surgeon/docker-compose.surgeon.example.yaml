@@ -28,7 +28,7 @@ services:
     environment:
       - AGY_DISABLE_HOST_HOOKS=1
       - DREAMWIKI_SURGEON_CLEAN_ROOM=1
-      - DREAMWIKI_HUB_URL=${DREAMWIKI_HUB_URL:-http://192.168.1.16:8788}
+      - DREAMWIKI_HUB_URL=${DREAMWIKI_HUB_URL:-http://192.168.1.100:8788}
       - MEMORY_API_TOKEN=${MEMORY_API_TOKEN:-}
       - SURGEON_DRIVER=${SURGEON_DRIVER:-agy-claude}
       - SURGEON_MODEL=${SURGEON_MODEL:-claude-opus-5.5}
@@ -43,7 +43,7 @@ volumes:
 
 # Example host cron (every 3 days at 03:30; exits immediately if triple-AND gate is closed):
 # 30 3 */3 * * cd /srv/dreamwiki && python3 surgeon/runner.py \
-#   --hub-url http://192.168.1.16:8788 \
+#   --hub-url http://192.168.1.100:8788 \
 #   --repo-url ssh://git@git.example.com:2222/user/personal-memory.git \
 #   --golden-queries /srv/memory-hub/index/golden_queries.json \
 #   --output-dir /srv/memory-hub/index/surgeon_runs

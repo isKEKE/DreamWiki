@@ -7,8 +7,10 @@ set -euo pipefail
 
 HUB_URL=""
 FALLBACK_URL=""
-MIN_SCORE="0.52"
+MIN_SCORE="0.62"
 HARNESSES="agy,pi,codex"
+API_TOKEN=""
+DEVICE_NAME=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -16,8 +18,10 @@ while [[ $# -gt 0 ]]; do
     --fallback-url) FALLBACK_URL="$2"; shift 2 ;;
     --min-score) MIN_SCORE="$2"; shift 2 ;;
     --harnesses) HARNESSES="$2"; shift 2 ;;
+    --token) API_TOKEN="$2"; shift 2 ;;
+    --device) DEVICE_NAME="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: $0 --hub-url URL [--fallback-url URL] [--min-score 0.52] [--harnesses agy,pi,codex]"
+      echo "Usage: $0 --hub-url URL [--fallback-url URL] [--min-score 0.62] [--harnesses agy,pi,codex] [--token TOKEN] [--device NAME]"
       exit 0
       ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
@@ -29,9 +33,12 @@ if [[ -z "$HUB_URL" ]]; then
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
 
-python3 - "$HUB_URL" "$FALLBACK_URL" "$MIN_SCORE" "$HARNESSES" "$SCRIPT_DIR" <<'PY'
+python3 - "$HUB_URL" "$FALLBACK_URL" "$MIN_SCORE" "$HARNESSES" "$SCRIPT_DIR" "$API_TOKEN" "$DEVICE_NAME" <<'PY'
 import json
 import shutil
 import sys
@@ -42,21 +49,59 @@ hub_url = sys.argv[1].strip().rstrip("/")
 fallback_url = sys.argv[2].strip().rstrip("/")
 min_score = float(sys.argv[3])
 harnesses = {h.strip().lower() for h in sys.argv[4].split(",") if h.strip()}
-client_dir = Path(sys.argv[5])
+client_dir = Path(sys.argv[5]) if sys.argv[5] else None
+api_token = sys.argv[6].strip()
+device_name = sys.argv[7].strip()[:48]
 home = Path.home()
 
 urls = [hub_url] + ([fallback_url] if fallback_url and fallback_url != hub_url else [])
 mcp_url = f"{hub_url}/mcp"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def install_asset(local_rel: str, remote_asset: str, dst: Path, executable: bool = False) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    local_src = (client_dir / local_rel) if client_dir is not None else None
+    if local_src is not None and local_src.is_file():
+        shutil.copyfile(local_src, dst)
+    else:
+        last_err = None
+        for base in urls:
+            try:
+                with opener.open(f"{base}/client/{remote_asset}", timeout=5) as r:
+                    dst.write_bytes(r.read())
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = exc
+        if last_err is not None:
+            raise RuntimeError(f"Could not download /client/{remote_asset} from {urls}: {last_err}")
+    if executable:
+        dst.chmod(0o755)
 
 cfg_path = home / ".memory-hub.json"
-cfg_path.write_text(json.dumps({"urls": urls, "min_score": min_score}, indent=2) + "\n", encoding="utf-8")
+cfg_data = {}
+if cfg_path.exists():
+    try:
+        raw_cfg = cfg_path.read_text(encoding="utf-8").strip()
+        if raw_cfg:
+            parsed = json.loads(raw_cfg)
+            if isinstance(parsed, dict):
+                cfg_data = parsed
+    except Exception:
+        cfg_data = {}
+
+cfg_data["urls"] = urls
+cfg_data["min_score"] = min_score
+if api_token:
+    cfg_data["token"] = api_token
+if device_name:
+    cfg_data["device"] = device_name
+cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 print(f"[OK] Wrote {cfg_path}")
 
 hook_dir = home / ".gemini" / "config" / "memory-hub"
-hook_dir.mkdir(parents=True, exist_ok=True)
 hook_dst = hook_dir / "mem_hook.py"
-shutil.copyfile(client_dir / "mem_hook.py", hook_dst)
-hook_dst.chmod(0o755)
+install_asset("mem_hook.py", "mem_hook.py", hook_dst, executable=True)
 print(f"[OK] Installed {hook_dst}")
 
 def merge_json(path: Path, updater):
@@ -78,16 +123,21 @@ if "agy" in harnesses:
         "Stop": [{"type": "command", "command": 'python3 "./memory-hub/mem_hook.py" --harness agy --event Stop', "timeout": 5}],
     }))
     def _agy_mcp(d):
-        d.setdefault("mcpServers", {})["memory-hub"] = {"url": mcp_url}
+        entry = {"url": mcp_url}
+        if api_token:
+            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
+        d.setdefault("mcpServers", {})["memory-hub"] = entry
     merge_json(home / ".gemini" / "config" / "mcp_config.json", _agy_mcp)
 
 if "pi" in harnesses:
     pi_ext_dir = home / ".pi" / "agent" / "extensions"
-    pi_ext_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(client_dir / "pi" / "memory-hub.ts", pi_ext_dir / "memory-hub.ts")
+    install_asset("pi/memory-hub.ts", "pi/memory-hub.ts", pi_ext_dir / "memory-hub.ts")
     print(f"[OK] Installed {pi_ext_dir / 'memory-hub.ts'}")
     def _pi_mcp(d):
-        d.setdefault("mcpServers", {})["memory_hub"] = {"url": mcp_url, "exposure": "direct"}
+        entry = {"url": mcp_url, "exposure": "direct"}
+        if api_token:
+            entry["headers"] = {"Authorization": f"Bearer {api_token}"}
+        d.setdefault("mcpServers", {})["memory_hub"] = entry
     merge_json(home / ".pi" / "agent" / "mcp.json", _pi_mcp)
 
 if "codex" in harnesses:
@@ -129,13 +179,12 @@ if "codex" in harnesses:
     else:
         print(f"[OK] {toml_path} already configured")
 
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 ok = False
 for base in urls:
     try:
         with opener.open(f"{base}/health", timeout=3) as r:
             h = json.loads(r.read().decode("utf-8"))
-            print(f"[PASS] Connected to {base} (docs={h.get('doc_count')}, embed={h.get('embed_status')}, head={h.get('repo_head')})")
+            print(f"[PASS] Connected to {base} (version={h.get('version')}, docs={h.get('doc_count')}, embed={h.get('embed_status')}, head={h.get('repo_head')})")
             ok = True
             break
     except Exception as e:

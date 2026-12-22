@@ -1,12 +1,21 @@
+# Advanced self-hosted Compose template (bind mounts + private .env + optional profiles).
+# For a zero-config 30-second single-container quickstart, use the repository root docker-compose.yml.
+#
+# Run from the repository root:
+#   docker compose -f server/docker-compose.example.yaml up -d --build
+# Or with optional same-host Qwen3-Embedding CPU fallback:
+#   docker compose -f server/docker-compose.example.yaml --profile qwen3-cpu up -d --build
+# For cross-machine GPU failover (e.g. Windows RTX + NAS CPU), configure EMBED_ENDPOINTS in .env.
+
 services:
   memory-hub:
     build:
-      context: ./app
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: server/Dockerfile
       # Optional build arg for regional PyPI mirrors:
       # args:
       #   PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
-    image: personal-memory-hub:4.0
+    image: ${DREAMWIKI_IMAGE:-ghcr.io/iskeke/dreamwiki:latest}
     container_name: memory-hub
     restart: unless-stopped
     env_file:
@@ -18,6 +27,7 @@ services:
       - MEMORY_INBOX_DIR=/data/inbox
       - MEMORY_MODELS_DIR=/data/models
       - SSH_MOUNT_DIR=/mnt/ssh
+      - DREAMWIKI_AUTO_BOOTSTRAP=true
     ports:
       # Bind only to private LAN / Tailscale interfaces — never expose publicly without auth
       - "192.168.1.100:8788:8788"
@@ -34,8 +44,8 @@ services:
       timeout: 5s
       retries: 3
 
-  # Optional v4.0 NAS 24/7 CPU fallback running the EXACT SAME Qwen3-Embedding-0.6B-Q8_0.gguf
-  # and `--pooling last` as your Windows GPU node (enable with: docker compose --profile qwen3-cpu up -d).
+  # Optional NAS 24/7 CPU fallback running the EXACT SAME Qwen3-Embedding-0.6B-Q8_0.gguf
+  # and `--pooling last` as your Windows GPU node (enable with: --profile qwen3-cpu).
   qwen3-embed-nas:
     profiles: ["qwen3-cpu"]
     image: ghcr.io/ggml-org/llama.cpp:server

@@ -10,6 +10,9 @@
 # Build examples:
 #   docker build -f surgeon/Dockerfile -t dreamwiki-surgeon:latest .
 #   docker build -f surgeon/Dockerfile \
+#     --build-arg SURGEON_AGENT_INSTALL_CMD="curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr/local/bin" \
+#     -t dreamwiki-surgeon:latest .
+#   docker build -f surgeon/Dockerfile \
 #     --build-arg SURGEON_AGENT_INSTALL_CMD="npm install -g @openai/codex" \
 #     -t dreamwiki-surgeon:latest .
 
@@ -34,9 +37,15 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd --system surgeon; \
     useradd --system --gid surgeon --home-dir /tmp/surgeon_home --shell /bin/bash surgeon; \
-    mkdir -p /opt/surgeon/skills/deep-dream /workspace /tmp/surgeon_home/.config /tmp/surgeon_home/.cache; \
+    mkdir -p /opt/surgeon/skills/deep-dream /workspace /tmp/surgeon_home/.config /tmp/surgeon_home/.cache /tmp/surgeon_home/.local/bin; \
     if [ -n "$SURGEON_AGENT_INSTALL_CMD" ]; then \
-      sh -c "$SURGEON_AGENT_INSTALL_CMD"; \
+      bash -lc "$SURGEON_AGENT_INSTALL_CMD"; \
+      if [ -f /root/.local/bin/agy ] && [ ! -e /usr/local/bin/agy ]; then \
+        mv /root/.local/bin/agy /usr/local/bin/agy; \
+      fi; \
+      if [ -f /usr/local/bin/agy ]; then \
+        chmod 0755 /usr/local/bin/agy; \
+      fi; \
     fi
 
 COPY surgeon/tools_cli.py /opt/surgeon/tools_cli.py
@@ -47,6 +56,7 @@ RUN chmod +x /opt/surgeon/tools_cli.py && \
     chown -R surgeon:surgeon /opt/surgeon /workspace /tmp/surgeon_home
 
 ENV HOME=/tmp/surgeon_home \
+    PATH="/tmp/surgeon_home/.local/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     XDG_CONFIG_HOME=/tmp/surgeon_home/.config \
     XDG_CACHE_HOME=/tmp/surgeon_home/.cache \
     AGY_DISABLE_HOST_HOOKS=1 \

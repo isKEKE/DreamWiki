@@ -57,7 +57,24 @@ MEMORY_OWNER_NAME = os.environ.get("MEMORY_OWNER_NAME", "user")
 MEMORY_REPO_WEB_URL = os.environ.get("MEMORY_REPO_WEB_URL", "").rstrip("/")
 SSH_MOUNT_DIR = Path(os.environ.get("SSH_MOUNT_DIR", "/mnt/ssh"))
 RUNTIME_SSH_DIR = Path("/tmp/memory-hub-ssh")
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+_BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = _BASE_DIR / "static"
+CLIENT_ASSETS_DIR = (
+    Path(os.environ["DREAMWIKI_CLIENT_DIR"])
+    if os.environ.get("DREAMWIKI_CLIENT_DIR", "").strip()
+    else (_BASE_DIR / "client" if (_BASE_DIR / "client").is_dir() else _BASE_DIR.parent / "client")
+)
+WIKI_TEMPLATE_DIR = (
+    Path(os.environ["DREAMWIKI_TEMPLATE_DIR"])
+    if os.environ.get("DREAMWIKI_TEMPLATE_DIR", "").strip()
+    else (_BASE_DIR / "wiki-template" if (_BASE_DIR / "wiki-template").is_dir() else _BASE_DIR.parent / "wiki-template")
+)
+ALLOWED_CLIENT_ASSETS: Dict[str, Tuple[str, str]] = {
+    "mem_hook.py": ("mem_hook.py", "text/x-python; charset=utf-8"),
+    "install.sh": ("install.sh", "text/x-shellscript; charset=utf-8"),
+    "install.ps1": ("install.ps1", "text/plain; charset=utf-8"),
+    "pi/memory-hub.ts": ("pi/memory-hub.ts", "text/typescript; charset=utf-8"),
+}
 
 INBOX_DIR.mkdir(parents=True, exist_ok=True)
 (INBOX_DIR / "pending").mkdir(parents=True, exist_ok=True)
@@ -149,6 +166,115 @@ def git_head() -> str:
     return out if rc == 0 else "unknown"
 
 
+def _parse_bool_env(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    val = str(raw).strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def ensure_bootstrap_repo(
+    repo_dir: Optional[Path] = None,
+    template_dir: Optional[Path] = None,
+    auto_bootstrap: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Safely initialize a completely empty memory repository from wiki-template/.
+
+    Triple empty-directory guard:
+    1. Respects DREAMWIKI_AUTO_BOOTSTRAP (default true).
+    2. Refuses if `.git`, `index.md`, or `wiki/` already exist.
+    3. Refuses if any non-system entry exists in the target directory.
+    """
+    enabled = _parse_bool_env("DREAMWIKI_AUTO_BOOTSTRAP", True) if auto_bootstrap is None else bool(auto_bootstrap)
+    if not enabled:
+        return {"bootstrapped": False, "reason": "disabled"}
+
+    target_repo = Path(repo_dir) if repo_dir is not None else REPO_DIR
+    src_template = Path(template_dir) if template_dir is not None else WIKI_TEMPLATE_DIR
+
+    with GIT_LOCK:
+        target_repo.mkdir(parents=True, exist_ok=True)
+        if (
+            (target_repo / ".git").exists()
+            or (target_repo / "index.md").exists()
+            or (target_repo / "wiki").exists()
+        ):
+            return {"bootstrapped": False, "reason": "existing_markers"}
+
+        non_ignored = [
+            p.name for p in target_repo.iterdir() if p.name not in ("lost+found", ".DS_Store")
+        ]
+        if non_ignored:
+            return {"bootstrapped": False, "reason": "non_empty_directory"}
+
+        if not src_template.is_dir() or not (src_template / "index.md").is_file():
+            return {"bootstrapped": False, "reason": "template_missing"}
+
+        shutil.copytree(src_template, target_repo, dirs_exist_ok=True)
+        for sub in ("wiki/profile", "wiki/ideas", "wiki/concepts", "wiki/projects", "wiki/decisions", "episodes", "raw"):
+            (target_repo / sub).mkdir(parents=True, exist_ok=True)
+
+        sha = ""
+        try:
+            env = prepare_ssh()
+            r_init = subprocess.run(
+                ["git", "init", "-b", "main"],
+                cwd=str(target_repo),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if r_init.returncode != 0:
+                subprocess.run(
+                    ["git", "init"],
+                    cwd=str(target_repo),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                subprocess.run(
+                    ["git", "symbolic-ref", "HEAD", "refs/heads/main"],
+                    cwd=str(target_repo),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            subprocess.run(["git", "config", "user.name", GIT_USER_NAME], cwd=str(target_repo), env=env, capture_output=True, text=True)
+            subprocess.run(["git", "config", "user.email", GIT_USER_EMAIL], cwd=str(target_repo), env=env, capture_output=True, text=True)
+            subprocess.run(["git", "add", "-A"], cwd=str(target_repo), env=env, capture_output=True, text=True)
+            subprocess.run(
+                ["git", "commit", "-m", "init: bootstrap DreamWiki from wiki-template"],
+                cwd=str(target_repo),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            r_sha = subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"],
+                cwd=str(target_repo),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            if r_sha.returncode == 0:
+                sha = r_sha.stdout.strip()
+        except Exception:
+            sha = ""
+        return {"bootstrapped": True, "reason": "bootstrapped", "commit": sha}
+
+
+BOOTSTRAP_INFO = ensure_bootstrap_repo()
 quarantine = QuarantineStore(INDEX_DIR)
 index = MemoryIndex(REPO_DIR, INDEX_DIR, MODELS_DIR, EMBED_MODEL, inbox_dir=INBOX_DIR)
 session_digester = SessionDigester(index)
@@ -169,7 +295,7 @@ def _route_requires_auth(method: str, path: str) -> bool:
     m = method.upper()
     if m == "OPTIONS":
         return False
-    if m in ("GET", "HEAD") and path in ("/health", "/"):
+    if m in ("GET", "HEAD") and (path in ("/health", "/") or path.startswith("/client/")):
         return False
     if m not in ("GET", "HEAD"):
         return True
@@ -579,6 +705,30 @@ def dashboard():
     return HTMLResponse(f"<h1>DreamWiki v{VERSION}</h1><p>UI static/index.html missing.</p>")
 
 
+@app.get("/client/{asset:path}")
+def get_client_asset(asset: str):
+    norm = (asset or "").strip().lstrip("/")
+    if "\\" in norm or ".." in norm.split("/") or norm not in ALLOWED_CLIENT_ASSETS:
+        return JSONResponse({"detail": "Client asset not found"}, status_code=404)
+    rel_file, media_type = ALLOWED_CLIENT_ASSETS[norm]
+    base_dir = CLIENT_ASSETS_DIR.resolve()
+    target = (base_dir / rel_file).resolve()
+    try:
+        target.relative_to(base_dir)
+    except ValueError:
+        return JSONResponse({"detail": "Client asset not found"}, status_code=404)
+    if not target.is_file():
+        return JSONResponse({"detail": "Client asset not found"}, status_code=404)
+    return FileResponse(
+        target,
+        media_type=media_type,
+        headers={
+            "X-DreamWiki-Client-Version": VERSION,
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
 @app.get("/health")
 def health():
     ds = dream_worker.status()
@@ -588,6 +738,8 @@ def health():
     return {
         "status": "ok",
         "version": VERSION,
+        "client_version": VERSION,
+        "bootstrapped": bool(BOOTSTRAP_INFO.get("bootstrapped", False)),
         "ui_locale": get_ui_locale(),
         "repo_head": git_head(),
         "owner": MEMORY_OWNER_NAME,
@@ -633,6 +785,7 @@ def l0_index(include_recent: bool = False, recent_hours: Optional[int] = None):
         "repo_head": git_head(),
         "owner": MEMORY_OWNER_NAME,
         "repo_web_url": MEMORY_REPO_WEB_URL,
+        "client_version": VERSION,
         "chars": len(text),
         "content": text,
     }

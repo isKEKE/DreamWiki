@@ -1,0 +1,78 @@
+services:
+  memory-hub:
+    image: ${DREAMWIKI_IMAGE:-ghcr.io/iskeke/dreamwiki:latest}
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      # Optional build arg for regional PyPI mirrors:
+      # args:
+      #   PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
+    container_name: ${DREAMWIKI_CONTAINER_NAME:-memory-hub}
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+      - MEMORY_REPO_DIR=/data/repo
+      - MEMORY_INDEX_DIR=/data/index
+      - MEMORY_INBOX_DIR=/data/inbox
+      - MEMORY_MODELS_DIR=/data/models
+      - DREAMWIKI_AUTO_BOOTSTRAP=${DREAMWIKI_AUTO_BOOTSTRAP:-true}
+      - EMBED_ENDPOINTS=${EMBED_ENDPOINTS:-}
+      - EMBED_MODEL=${EMBED_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      - MEMORY_API_TOKEN=${MEMORY_API_TOKEN:-}
+      - MEMORY_OWNER_NAME=${MEMORY_OWNER_NAME:-user}
+      - MEMORY_UI_LOCALE=${MEMORY_UI_LOCALE:-en}
+      - HF_ENDPOINT=${HF_ENDPOINT:-}
+    ports:
+      # Safe loopback default for 30-second local quickstart.
+      # For LAN / Tailscale access, set DREAMWIKI_BIND=192.168.1.100:8788 (or 100.x.y.z:8788).
+      - "${DREAMWIKI_BIND:-127.0.0.1:8788}:8788"
+    volumes:
+      - dreamwiki_repo:/data/repo
+      - dreamwiki_index:/data/index
+      - dreamwiki_inbox:/data/inbox
+      - dreamwiki_models:/data/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Optional same-host CPU embedding sidecar using Qwen3-Embedding-0.6B-Q8_0.gguf.
+  # Enable with: docker compose --profile qwen3-cpu up -d
+  # Then point EMBED_ENDPOINTS=http://qwen3-embed-nas:8790/v1 and EMBED_MODEL=Qwen3-Embedding-0.6B-Q8_0.
+  qwen3-embed-nas:
+    profiles: ["qwen3-cpu"]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: qwen3-embed-nas
+    restart: unless-stopped
+    command:
+      - --model
+      - /models/Qwen3-Embedding-0.6B-Q8_0.gguf
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8790"
+      - --embeddings
+      - --pooling
+      - last
+      - -c
+      - "4096"
+      - -b
+      - "2048"
+      - -ub
+      - "2048"
+      - -t
+      - "3"
+    volumes:
+      - dreamwiki_models:/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8790/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  dreamwiki_repo:
+  dreamwiki_index:
+  dreamwiki_inbox:
+  dreamwiki_models:

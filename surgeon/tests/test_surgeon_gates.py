@@ -192,7 +192,7 @@ def test_clean_room_mount_guard_blocks_host_hooks(tmp_path: Path) -> None:
 
     # Valid isolated mounts pass
     ok_mounts = validate_clean_room_mounts(
-        [f"{safe_work}:/workspace", "surgeon_auth:/tmp/surgeon_home/.config"],
+        [f"{safe_work}:/workspace", "surgeon_auth:/tmp/surgeon_home"],
         extra_env={"AGY_DISABLE_HOST_HOOKS": "1"},
     )
     assert len(ok_mounts) == 2
@@ -217,15 +217,20 @@ def test_clean_room_mount_guard_blocks_host_hooks(tmp_path: Path) -> None:
         validate_clean_room_mounts([f"{safe_work}:/workspace"], extra_env={"AGY_DISABLE_HOST_HOOKS": "0"})
 
     # AgyClaudeDriver and PluggableCliDriver build valid Clean-Room commands
-    agy_drv = AgyClaudeDriver(model="claude-opus-5.5", hub_url="http://192.168.1.16:8788")
+    agy_drv = AgyClaudeDriver(model="claude-opus-5-5-high", hub_url="http://192.168.1.100:8788", docker_network="host")
     agy_cmd = agy_drv.build_docker_command(safe_work, "test prompt")
     assert "AGY_DISABLE_HOST_HOOKS=1" in agy_cmd
-    assert "claude-opus-5.5" in agy_cmd
+    assert "surgeon_auth:/tmp/surgeon_home" in agy_cmd
+    assert "--network" in agy_cmd and "host" in agy_cmd
+    assert "--dangerously-skip-permissions" in agy_cmd
+    assert "--output-format" in agy_cmd and "json" in agy_cmd
+    assert "claude-opus-5-5-high" in agy_cmd
     assert "--cap-drop=ALL" in agy_cmd
 
-    pi_drv = PluggableCliDriver("pi", hub_url="http://192.168.1.16:8788")
+    pi_drv = PluggableCliDriver("pi", hub_url="http://192.168.1.100:8788")
     pi_cmd = pi_drv.build_docker_command(safe_work, "test prompt")
     assert "pi" in pi_cmd and "AGY_DISABLE_HOST_HOOKS=1" in pi_cmd
+    assert "surgeon_auth:/tmp/surgeon_home" in pi_cmd
 
 
 def test_triple_gate_skips_idle_vacation_window(tmp_path: Path) -> None:

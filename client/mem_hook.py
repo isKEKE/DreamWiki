@@ -31,13 +31,15 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+CLIENT_VERSION = "4.3.0"
+VERSION_DRIFT_COOLDOWN_SEC = 86400
 USER_CONFIG_FILE = Path.home() / ".memory-hub.json"
 STATE_FILE = Path(tempfile.gettempdir()) / "memory-hub-hook-state.json"
 NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 L0_TAG = "<personal_memory_l0_index>"
 PULSE_TAG = "<personal_memory_recent_pulse>"
 BROWSER_CKPT_MARKER = "# Browser Session Checkpoint"
-STATE_BUCKETS = ("recall", "ingest", "l0_ckpt", "l0_init", "seen_coords", "pulse_cursor")
+STATE_BUCKETS = ("recall", "ingest", "l0_ckpt", "l0_init", "seen_coords", "pulse_cursor", "version_check")
 
 
 def _parse_bool(val: Any, default: bool) -> bool:
@@ -336,7 +338,44 @@ def _compute_turn_key(user_input: str, user_step: Optional[int] = None) -> str:
     return "turn-" + hashlib.sha1(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
-def _format_l0_block(content: str, recent_pulse: str = "") -> str:
+def _parse_semver(ver: str) -> Optional[Tuple[int, ...]]:
+    """Parse a semantic version string (e.g. '4.3.0' or 'v4.4.0-rc1') into a comparable int tuple."""
+    raw = str(ver or "").strip().lstrip("vV")
+    m = re.match(r"^(\d+(?:\.\d+)*)", raw)
+    if not m:
+        return None
+    parts = [int(p) for p in m.group(1).split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _maybe_build_drift_notice(server_version: str, state: Dict[str, Any]) -> Tuple[str, bool]:
+    """Compare server client_version against local CLIENT_VERSION with 24h cooldown (zero extra RTT)."""
+    sv = _parse_semver(server_version)
+    cv = _parse_semver(CLIENT_VERSION)
+    if sv is None or cv is None or sv <= cv:
+        return "", False
+
+    vc = state.setdefault("version_check", {})
+    now_ts = int(time.time())
+    last_warn_ts = int(vc.get("last_warn_ts") or 0)
+    last_server_ver = str(vc.get("last_server_version") or "")
+    if last_server_ver == server_version and (now_ts - last_warn_ts) < VERSION_DRIFT_COOLDOWN_SEC:
+        return "", False
+
+    vc["last_warn_ts"] = now_ts
+    vc["last_server_version"] = server_version
+    vc["client_version"] = CLIENT_VERSION
+    base_url = BASE_URLS[0] if BASE_URLS else "http://127.0.0.1:8788"
+    notice = (
+        f"[DreamWiki Client Update] Local mem_hook.py ({CLIENT_VERSION}) lags server ({server_version}); "
+        f"upgrade: curl -fsSL {base_url}/client/mem_hook.py -o ~/.gemini/config/memory-hub/mem_hook.py"
+    )
+    return notice, True
+
+
+def _format_l0_block(content: str, recent_pulse: str = "", drift_notice: str = "") -> str:
     parts = [
         "<personal_memory_l0_index>",
         content.strip(),
@@ -349,6 +388,8 @@ def _format_l0_block(content: str, recent_pulse: str = "") -> str:
     parts.append(
         "(Loaded from the user's self-hosted Personal Memory Hub. Use memory-hub MCP tools if deeper detail is needed.)"
     )
+    if drift_notice and drift_notice.strip():
+        parts.append(drift_notice.strip())
     return "\n".join(parts)
 
 
@@ -356,15 +397,25 @@ def _utc_now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
-def _fetch_l0_package_with_cursor() -> Tuple[str, str]:
+def _fetch_l0_package_with_meta(state: Optional[Dict[str, Any]] = None) -> Tuple[str, str, bool]:
     path = "/l0-index?include_recent=true" if INCLUDE_RECENT else "/l0-index"
     res = _http_json("GET", path, timeout=0.6)
     content = str((res or {}).get("content") or "").strip()
     if not content:
-        return "", ""
+        return "", "", False
     recent_pulse = str((res or {}).get("recent_pulse") or "").strip() if INCLUDE_RECENT else ""
     cursor = str((res or {}).get("recent_pulse_cursor") or "").strip() if INCLUDE_RECENT else ""
-    return _format_l0_block(content, recent_pulse), cursor
+    server_ver = str((res or {}).get("client_version") or "").strip()
+    drift_notice = ""
+    vc_dirty = False
+    if server_ver and state is not None:
+        drift_notice, vc_dirty = _maybe_build_drift_notice(server_ver, state)
+    return _format_l0_block(content, recent_pulse, drift_notice=drift_notice), cursor, vc_dirty
+
+
+def _fetch_l0_package_with_cursor() -> Tuple[str, str]:
+    block, cursor, _ = _fetch_l0_package_with_meta(state=None)
+    return block, cursor
 
 
 def _fetch_l0_package() -> str:
@@ -377,7 +428,10 @@ def _do_session_start(harness: str) -> Dict[str, Any]:
     # injection to PreInvocation (only when a real human lastUserInput exists).
     if harness == "agy":
         return {}
-    block = _fetch_l0_package()
+    state = _load_state()
+    block, _, vc_dirty = _fetch_l0_package_with_meta(state=state)
+    if vc_dirty:
+        _save_state(state)
     if not block:
         return {}
     return {
@@ -518,7 +572,7 @@ def _maybe_inject_l0_agy(
         ):
             return "", False, False
 
-        block, cursor = _fetch_l0_package_with_cursor()
+        block, cursor, _ = _fetch_l0_package_with_meta(state=state)
         if not block:
             return "", False, False
 
@@ -555,7 +609,7 @@ def _maybe_inject_l0_agy(
             }
         return "", True, False
 
-    block, cursor = _fetch_l0_package_with_cursor()
+    block, cursor, _ = _fetch_l0_package_with_meta(state=state)
     if not block:
         return "", False, False
 

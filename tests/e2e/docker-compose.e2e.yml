@@ -1,0 +1,55 @@
+# Physically isolated two-container Clean-Room E2E topology.
+# - Blank candidate brain uses RAM-backed tmpfs for repo/index/inbox (zero host personal data mounts).
+# - Ephemeral bridge network `e2e-net` is isolated from any production network.
+# - Always invoked via tests/e2e/run_cleanroom_e2e.sh with trap EXIT `docker compose down -v`.
+
+services:
+  e2e-memory-hub:
+    image: ${E2E_HUB_IMAGE:-dreamwiki-e2e-candidate:local}
+    environment:
+      - TZ=UTC
+      - MEMORY_REPO_DIR=/data/repo
+      - MEMORY_INDEX_DIR=/data/index
+      - MEMORY_INBOX_DIR=/data/inbox
+      - MEMORY_MODELS_DIR=/data/models
+      - DREAMWIKI_AUTO_BOOTSTRAP=true
+      - DREAM_ENABLED=false
+      - DIGEST_ENABLED=true
+      - EMBED_ENDPOINTS=
+      - EMBED_MODEL=${E2E_EMBED_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      - HF_ENDPOINT=${HF_ENDPOINT:-}
+      - HTTP_PROXY=${E2E_HTTP_PROXY:-}
+      - HTTPS_PROXY=${E2E_HTTPS_PROXY:-}
+      - NO_PROXY=localhost,127.0.0.1,e2e-memory-hub
+    tmpfs:
+      - /data/repo
+      - /data/index
+      - /data/inbox
+    volumes:
+      - e2e_models:/data/models
+    networks:
+      - e2e-net
+
+  e2e-client:
+    image: ${E2E_CLIENT_IMAGE:-dreamwiki-e2e-client:local}
+    depends_on:
+      - e2e-memory-hub
+    environment:
+      - E2E_HUB_URL=http://e2e-memory-hub:8788
+      - E2E_HEALTH_TIMEOUT=${E2E_HEALTH_TIMEOUT:-180}
+      - E2E_LLM_API_KEY=${E2E_LLM_API_KEY:-}
+      - E2E_LLM_BASE_URL=${E2E_LLM_BASE_URL:-}
+      - E2E_LLM_MODEL=${E2E_LLM_MODEL:-}
+      - E2E_LLM_PROVIDER=${E2E_LLM_PROVIDER:-openai}
+      - HTTP_PROXY=${E2E_HTTP_PROXY:-}
+      - HTTPS_PROXY=${E2E_HTTPS_PROXY:-}
+      - NO_PROXY=localhost,127.0.0.1,e2e-memory-hub
+    networks:
+      - e2e-net
+
+networks:
+  e2e-net:
+    driver: bridge
+
+volumes:
+  e2e_models:
