@@ -99,6 +99,11 @@ def test_nas_deploy_safety_invariants() -> None:
         assert not private_ip_re.search(text), f"Hardcoded private host IP leaked in {check_path}"
         assert "sk-" not in text or "Example: E2E_LLM_API_KEY=sk-..." in text, f"Possible secret leaked in {check_path}"
 
+    # Ensure HF_ENDPOINT never defaults to an empty string (breaks huggingface_hub constants.ENDPOINT)
+    for compose_p in (REPO_ROOT / "docker-compose.yml", REPO_ROOT / "tests" / "e2e" / "docker-compose.e2e.yml"):
+        raw = compose_p.read_text(encoding="utf-8")
+        assert "HF_ENDPOINT=${HF_ENDPOINT:-}" not in raw, f"Empty HF_ENDPOINT default in {compose_p}"
+
     # All Linux shell scripts must use pure LF endings so containers never fail with $'\r'
     for sh in SHELL_SCRIPTS:
         assert sh.is_file(), f"Missing shell script: {sh}"

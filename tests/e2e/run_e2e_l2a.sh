@@ -25,8 +25,8 @@ print(f"{h.get('status','')}|{h.get('bootstrapped')}|{h.get('doc_count',0)}|{h.g
 PY
 )"
       IFS='|' read -r status bootstrapped doc_count embed_status client_version embed_error <<< "$state"
-      if [[ "$embed_status" == "error" ]]; then
-        log "FAIL: Embedder entered error state: ${embed_error}"
+      if [[ "$embed_status" == "error" || "$embed_status" == "degraded_fts_only" ]]; then
+        log "FAIL: Embedder failed to initialize (status=${embed_status}): ${embed_error}"
         exit 1
       fi
       if [[ "$status" == "ok" && "$bootstrapped" == "True" && "$doc_count" -ge 1 && -n "$client_version" && "$embed_status" == "ready" ]]; then

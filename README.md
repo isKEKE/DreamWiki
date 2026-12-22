@@ -8,9 +8,10 @@
 
 <br />
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square&labelColor=0f172a)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-0ea5e9?style=flat-square&labelColor=0f172a)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-38bdf8?style=flat-square&labelColor=0f172a)](server/Dockerfile)
-[![MCP: 11 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(11%20Tools)-10b981?style=flat-square&labelColor=0f172a)](#supported-harnesses--mcp)
+[![GHCR: amd64 / arm64](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-06b6d4?style=flat-square&labelColor=0f172a)](docker-compose.yml)
+[![MCP: 12 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(12%20Tools)-10b981?style=flat-square&labelColor=0f172a)](#supported-harnesses--mcp)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20CPU--Only-818cf8?style=flat-square&labelColor=0f172a)](#architecture)
 [![Ko-fi: Fuel the Eval Wind Tunnel](https://img.shields.io/badge/Ko--fi-Fuel%20the%20Eval%20Wind%20Tunnel-f43f5e?style=flat-square&labelColor=0f172a&logo=ko-fi&logoColor=white)](https://ko-fi.com/keke9527)
 
@@ -80,8 +81,8 @@ Every memory card is Obsidian-compatible Markdown with safe YAML frontmatter, bi
 </td>
 <td width="50%" valign="top">
 
-**Dual-Tier Sovereign Memory (L1 + L3)**  
-Matches exact `## Section` excerpts on governed L1 cards while indexing raw turns in real time to close the daytime amnesia gap—keeping L1 strictly authoritative with disclaimed L3 fallback.  
+**Dual-Tier + L2.5 Sovereign Memory (L1 + L2.5 + L3)**  
+Matches exact `## Section` excerpts on governed L1 cards, synthesizes debounced L2.5 rolling session digests (upgrading the 72h pulse + 1-line `[Pulse Delta]`), and indexes L3 raw turns in real time with L1 sovereignty preserved.  
 → [Architecture](docs/02-architecture.md)
 
 </td>
@@ -89,15 +90,15 @@ Matches exact `## Section` excerpts on governed L1 cards while indexing raw turn
 <tr>
 <td width="50%" valign="top">
 
-**Sub-20ms Hybrid + `numpy` PPR Recall**  
-Fuses bilingual SQLite FTS5, persistent `float16` dense embeddings, and 7-predicate weighted directed Personalized PageRank (~0.5ms) with zero graph database required.  
+**Sub-20ms Voice Clause-MaxSim + `numpy` PPR Recall**  
+Fuses bilingual SQLite FTS5, single-batch voice clause splitting (`>55` chars), persistent `float16` embeddings, tiered `[MemPtr]`/`[MemPtr?]` confidence slots, and 7-predicate weighted directed PPR (~0.5ms) with zero graph database required.  
 → [Architecture & Scoring](docs/02-architecture.md)
 
 </td>
 <td width="50%" valign="top">
 
-**Zero-Burden Self-Healing Governance**  
-`timeless` & `evolving` cards never decay; only volatile external notes decay smoothly with JIT verification hints. Dream auto-detects `supersedes` conflicts, prunes dangling wikilinks, and quarantines untrusted clips.  
+**Two-Layer Self-Healing & Clean-Room Surgeon**  
+`timeless` & `evolving` cards never decay; volatile notes decay smoothly with JIT hints. Nightly Dream resolves `supersedes` conflicts, while 0-LLM quantile X-Ray ("Eyes") + optional decoupled Clean-Room Docker Surgeon ("Hands") prevent long-term bloat.  
 → [Operations & Tuning](docs/05-operations-and-tuning.md)
 
 </td>
@@ -105,15 +106,15 @@ Fuses bilingual SQLite FTS5, persistent `float16` dense embeddings, and 7-predic
 <tr>
 <td width="50%" valign="top">
 
-**Pluggable Single-Space Embeddings**  
-Runs out of the box in a single CPU container (`fastembed`), or routes across ordered desktop GPU → 24/7 home-server CPU failover endpoints sharing one identical vector space (`cosine > 0.999`).  
-→ [Deployment Guide](docs/03-server-deployment.md)
+**30s Turnkey GHCR Image & Pluggable Embeddings**  
+Starts in one command with prebuilt `amd64`/`arm64` GHCR images and safe empty-repo `wiki-template/` auto-bootstrap—or scales seamlessly via `--profile qwen3-cpu` and cross-machine RTX GPU → NAS CPU failover (`cosine > 0.999`).  
+→ [Deployment Guide](docs/03-server-deployment.md) · [CI/CD & Clean-Room E2E](docs/07-ci-and-cleanroom-e2e.md)
 
 </td>
 <td width="50%" valign="top">
 
-**Coordinate-First Hooks + 11 Streamable MCP Tools (v4.1)**  
-Thin hooks default to `pointer` mode (`<= 2` lines, `min_score=0.62`, zero same-session L3 self-echo, lazy AGY L0 blocking subagent waste, and `CHECKPOINT` compaction-epoch recovery) with a 1-line `excerpt` switch for weaker models; `/mcp` provides deep reads (`target`/`slug`), L3 transcript search, graph traversal, and clipped capture.  
+**Coordinate-First Hooks + 12 MCP Tools + Drift Guard (v4.3)**  
+Thin hooks default to `pointer` (`<= 2` lines, `min_score=0.62`, zero self-echo, lazy AGY L0, `CHECKPOINT` recovery, and 0-RTT 24h client drift alerts); `/client/*` hosts adapters directly and `/mcp` exposes 12 tools including `memory_audit_health`.  
 → [Workstation Onboarding](docs/04-new-machine-quickstart.md) · [Tuning & Audit](docs/05-operations-and-tuning.md)
 
 </td>
@@ -160,37 +161,33 @@ DreamWiki ships an isolated, virtual-clock **Causal Eval Harness** ([`eval/`](ev
 
 Deploy the hub **once**, then attach as many workstations as you want in under two minutes.
 
-### 1. Deploy the Server (Home Server / NAS / VPS)
+### 1. Start the Server in 30 Seconds (Prebuilt GHCR Image)
 
-Seed a **private** Git repository from [`wiki-template/`](wiki-template/), attach a repository-scoped writable SSH Deploy Key, and start the container:
+Pull the multi-arch `ghcr.io/iskeke/dreamwiki:latest` image—no repo cloning, manual directory creation, or `.env` required. Empty `/data/repo` volumes safely auto-bootstrap from `wiki-template/` (existing repos are strictly skipped):
 
 ```bash
-cp server/.env.example .env
-chmod 600 .env
-# Edit .env: set GIT_REMOTE_URL, DREAM_API_BASE, DREAM_MODEL, and DREAM_API_KEY
-docker compose -f server/docker-compose.example.yaml up -d --build
-curl -s http://<SERVER_IP>:8788/health
+curl -fsSLO https://raw.githubusercontent.com/isKEKE/DreamWiki/main/docker-compose.yml
+docker compose up -d
+curl -fsS http://127.0.0.1:8788/health
 ```
 
-### 2. Attach Any Workstation
+### 2. Attach Any Workstation (Zero-Clone on Linux / macOS / WSL)
 
-The installer safely merges global harness configs (never overwriting existing MCP servers or hooks) and verifies live connectivity:
+DreamWiki hosts its own client scripts at `/client/*` and safely merges global harness configs (never overwriting existing MCP servers or hooks):
+
+```bash
+# Linux / macOS / WSL — zero git clone needed
+curl -fsSL http://127.0.0.1:8788/client/install.sh | bash -s -- --hub-url http://127.0.0.1:8788
+```
 
 ```powershell
 # Windows (PowerShell)
 git clone https://github.com/isKEKE/DreamWiki.git
 cd DreamWiki
-.\client\install.ps1 -HubUrl "https://memory.example.com" -FallbackUrl "http://192.168.1.100:8788"
+.\client\install.ps1 -HubUrl "http://127.0.0.1:8788"
 ```
 
-```bash
-# Linux / macOS / WSL
-git clone https://github.com/isKEKE/DreamWiki.git
-cd DreamWiki
-bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "http://192.168.1.100:8788"
-```
-
-> Step-by-step Deploy Key, reverse proxy, Tailscale, and optional GPU/CPU embedding failover guides are in [03 · Server Deployment](docs/03-server-deployment.md) and [04 · Workstation Onboarding](docs/04-new-machine-quickstart.md).
+> For binding a private `personal-memory` Git repository, SSH Deploy Keys, Tailscale/HTTPS reverse proxy, optional `--profile qwen3-cpu` / cross-machine GPU failover, and Clean-Room E2E CI/CD, see [03 · Server Deployment](docs/03-server-deployment.md), [04 · Workstation Onboarding](docs/04-new-machine-quickstart.md), and [07 · CI/CD & Clean-Room E2E](docs/07-ci-and-cleanroom-e2e.md).
 
 ---
 
@@ -204,7 +201,7 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 | **Any MCP Client** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` |
 
 <details>
-<summary><strong>Inspect all 11 native Streamable HTTP MCP tools (<code>POST /mcp</code>)</strong></summary>
+<summary><strong>Inspect all 12 native Streamable HTTP MCP tools (<code>POST /mcp</code>)</strong></summary>
 
 <br />
 
@@ -221,6 +218,7 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 | `memory_quarantine` | List, approve, or reject pending external clips and high-blast-radius diff proposals. |
 | `memory_verify_card` | Re-verify a card (`verified_at` → today, `trust` → `user_verified`) while preserving body and edges. |
 | `memory_audit_stale` | List aged `volatile` cards with live `freshness_factor` metrics. |
+| `memory_audit_health` | Run the 0-LLM quantile-adaptive brain X-Ray and inspect the triple-AND Deep Dream trigger gate. |
 
 </details>
 
@@ -250,8 +248,9 @@ All engineering specifications, tuning lessons, and deployment runbooks live in 
 | **[04 · Workstation Onboarding](docs/04-new-machine-quickstart.md)** | Multi-machine setup for Windows, macOS, Linux, and WSL plus TLS/proxy troubleshooting |
 | **[05 · Operations & Tuning](docs/05-operations-and-tuning.md)** | Threshold calibration, epistemic governance tuning, Git recovery, and chat history migration |
 | **[06 · Causal Eval Harness](docs/06-causal-eval-harness.md)** | Isolated empty-brain wind tunnel, virtual clock, LongMemEval-S adapter, and 4-layer reverse audit |
+| **[07 · CI/CD & Clean-Room E2E](docs/07-ci-and-cleanroom-e2e.md)** | Turnkey GHCR multi-arch releases, safe bootstrap, client drift guard, NAS atomic rollback, and isolated two-container E2E |
 
-> **Repository Modules:** [`server/`](server/) (FastAPI hub, hybrid+PPR indexer, embeddings, Dream Worker, UI) · [`client/`](client/) (workstation hooks, Pi extension, installers) · [`wiki-template/`](wiki-template/) (starter memory repo) · [`eval/`](eval/) (causal benchmark & audit harness) · [`docs/`](docs/) (guides & assets).
+> **Repository Modules:** [`server/`](server/) (FastAPI hub, hybrid+PPR indexer, L2.5 digester, 0-LLM X-Ray, Dream Worker, UI) · [`client/`](client/) (workstation hooks, Pi extension, installers) · [`surgeon/`](surgeon/) (decoupled Clean-Room Deep Dream surgeon & Gate 1–3) · [`tests/e2e/`](tests/e2e/) (isolated Clean-Room L2a/L2b E2E) · [`wiki-template/`](wiki-template/) (starter memory repo) · [`eval/`](eval/) (causal benchmark & audit harness) · [`docs/`](docs/) (guides & assets).
 
 ---
 
@@ -271,7 +270,7 @@ If DreamWiki saved you time, sparked an idea, or you just want to watch frontier
 
 ## License
 
-Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (source-available: MIT-style terms for everyone except Anthropic, PBC).
+Released under the [MITNC-1.0 License](LICENSE).
 
 ---
 

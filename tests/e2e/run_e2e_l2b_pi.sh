@@ -33,14 +33,25 @@ wait_hub_ready() {
   start_ts="$(date +%s)"
   while true; do
     if body="$(curl -fsS --noproxy '*' --max-time 5 "${HUB_URL}/health" 2>/dev/null)"; then
-      if python3 - "$body" <<'PY'
+      local st_out
+      st_out="$(python3 - "$body" <<'PY'
 import json, sys
 h = json.loads(sys.argv[1])
-sys.exit(0 if h.get("status") == "ok" and h.get("embed_status") == "ready" else 1)
+st = h.get("embed_status", "")
+if h.get("status") == "ok" and st == "ready":
+    print("READY")
+elif st in ("error", "degraded_fts_only"):
+    print(f"FAIL:{st}:{h.get('embed_error','')}")
+else:
+    print("WAIT")
 PY
-      then
+)"
+      if [[ "$st_out" == "READY" ]]; then
         log "PASS blank brain is ready"
         return 0
+      elif [[ "$st_out" == FAIL:* ]]; then
+        log "FAIL: Embedder failed (${st_out})"
+        exit 1
       fi
     fi
     now_ts="$(date +%s)"

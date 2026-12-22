@@ -1,6 +1,6 @@
 # 05 · Operations, Tuning & Production Lessons
 
-This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v4.1, plus day-to-day operational playbooks.
+This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v4.3.1, plus day-to-day operational playbooks.
 
 ---
 
@@ -76,6 +76,18 @@ This document captures real engineering lessons learned while building, hardenin
   - **Dream JSON Repair/Retry, Poison Quarantine & Backlog Catch-Up**: `dream_worker.py` runs a lightweight JSON structural repairer + 1 corrective LLM retry on syntax errors, isolates persistently failing batches into `inbox/failed_batches/` after `DREAM_POISON_MAX_FAILURES` (default `2`) so one bad batch cannot deadlock the night queue, and expands nightly rounds from `DREAM_WEEKDAY_MAX_ROUNDS=3` to `DREAM_BACKLOG_MAX_ROUNDS=8` when `pending >= DREAM_BACKLOG_THRESHOLD` (default `40`).
   - **Before/After Telemetry Audit**: Run `python client/audit_session_recall.py --since 2026-12-12T22:00 --out-json baseline.json` to measure per-turn KB, L3 self-echo rate, subagent L0 waste, compaction recovery rate, and active MCP usage without exporting private prose.
 
+### Lesson 13: Voice Dictation Clause-MaxSim & Debounced L2.5 Session Digests (v4.3)
+- **Symptom**: Real voice-dictated prompts (60–180 chars with colloquial filler and a key constraint appended at the end) diluted single-vector similarity so tail topics fell below `min_score=0.62`. Meanwhile, concurrent multi-room sessions saw raw L3 pending snippets in the 72h pulse, and long sessions had no lightweight cross-room awareness without re-injecting L0 (which breaks prompt cache).
+- **Fix (v4.3)**:
+  - **Voice Clause-MaxSim**: Prompts `> 55` chars deterministically split into 2–4 clean clauses, strip colloquial filler on the query side, and run **one batched `embed_queries()` call** taking max cosine across clauses while adding tiered High (`[MemPtr]`) vs. Weak (`[MemPtr?]`) confidence pointers.
+  - **Debounced L2.5 `SessionDigester`**: Writes an instant heuristic placeholder on `/ingest` (filtering subagent turns) and batches rapid turns over a 120s debounce window into one cheap `DREAM_TRIAGE_MODEL` call producing a `<= 45`-char rolling status digest. Long sessions piggyback a 1-line `[Pulse Delta]` on `/recall(pulse_since=...)` after a 15-minute cooldown while keeping the L0 prefix untouched.
+
+### Lesson 14: Eliminating Multi-Machine Hook Drift & Unverified Packaging (v4.3.1)
+- **Symptom**: Upgrading the server manually left a secondary workstation running an older `mem_hook.py` (missing `include_recent=true`), silently dropping the 72h pulse until traced manually. Meanwhile, self-hosted CI runners on Alpine (`musllinux`) lacked `onnxruntime` wheels, and NAS cold starts with ~3.9k L3 vectors took ~44s (tripping a 30s health probe).
+- **Fix (v4.3.1)**:
+  - **Zero-Extra-RTT Drift Guard + `/client/*`**: `/l0-index` returns `client_version`; `mem_hook.py` compares it against `CLIENT_VERSION` on first-turn L0 load (0 extra HTTP calls) and prints a 24h-throttled 1-line `curl .../client/mem_hook.py` upgrade hint.
+  - **Clean-Room E2E & Atomic Rollback Tuning**: Verified onboarding end-to-end in an isolated two-container Docker sandbox (`tests/e2e/run_cleanroom_e2e.sh --mode l2a`), ran self-hosted pytest in a cached glibc `python:3.12-slim` container, and tuned `HEALTH_TIMEOUT` to `90s` with `--no-deps` + `:rollback` recovery (see [07 · CI/CD & Clean-Room E2E](07-ci-and-cleanroom-e2e.md)).
+
 ---
 
 ## 2. Day-to-Day Operations
@@ -94,8 +106,11 @@ Every dream cycle commits to your private `personal-memory` Git repo:
 ```bash
 # If MEMORY_API_TOKEN is configured, append: -H "Authorization: Bearer <TOKEN>"
 
-# Service health, version (4.2.0), card count, L3 raw chunks, active embedding endpoint, and v4.2 recall/decay params
+# Service health, version (4.3.0), client_version, bootstrapped flag, card count, L2.5 digests, L3 chunks, and active embedding endpoint
 curl -s https://memory.example.com/health
+
+# Fetch 1-line cross-room delta since a previous recent_pulse_cursor
+curl -s "https://memory.example.com/pulse-delta?since=2026-12-22T10:00:00Z"
 
 # Run 0-LLM quantile-adaptive full-brain X-Ray and inspect triple-AND Deep Dream trigger gate
 curl -s https://memory.example.com/audit/health

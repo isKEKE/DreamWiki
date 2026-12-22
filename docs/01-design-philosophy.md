@@ -89,7 +89,16 @@ A 4-day real-world production trace (140 agent sessions, 339 human turns) reveal
 
 ---
 
-## 6. Non-Negotiable Design Rules
+## 6. Two-Layer Metabolism, Voice Clause Recall & L2.5 Working Pulse (v4.2 -> v4.3)
+
+Running DreamWiki continuously across real multi-room coding days exposed two further structural gaps beyond single-turn recall:
+
+1. **Slow Structural Drift Requires Separate "Eyes" and "Hands" (v4.2)**: Nightly Dream handles day-to-day incremental consolidation, yet over weeks cards can still bloat, duplicate across phrasing variants, or drift out of sync with `index.md`. Rather than embedding another autonomous agent inside the lightweight server container, DreamWiki splits long-term hygiene into **zero-LLM quantile X-Ray "Eyes"** (`server/health_xray.py` + 7-day zero-privacy telemetry) and an optional, physically decoupled **Clean-Room Docker Surgeon "Hands"** (`surgeon/`) gated by pre-merge hard-fact & shadow A/B recall checks (Gate 1 + Gate 2) and 7-day cycle verification (Gate 3).
+2. **Voice Dictation & Cross-Room Situational Awareness (v4.3)**: Spoken or long multi-clause prompts (>55 chars with colloquial filler) dilute whole-query embeddings and bury tail topics, while raw L3 snippets in the 72h pulse can look noisy across concurrent coding rooms. DreamWiki v4.3 adds **deterministic Voice Clause-MaxSim** (splitting long queries into 2–4 clauses in a single batched embedding call with tiered High `[MemPtr]` / Weak `[MemPtr?]` confidence slots) and a **Stop-hook debounced L2.5 `SessionDigester`** that compresses each active room into a compact `<= 45`-char rolling status digest—upgrading both the 72h pulse and a 1-line `[Pulse Delta]` piggybacked onto `/recall` without mutating the L0 prefix cache.
+
+---
+
+## 7. Non-Negotiable Design Rules
 
 1. **Git Markdown is the Sole Source of Truth**: Databases, embeddings, and queues are ephemeral; your Markdown repository (serialized strictly via `yaml.safe_dump` under a global Git `RLock`) is forever.
 2. **Zero Blocking on the Hot Path**: Client hooks enforce strict short timeouts (500–800 ms) and degrade silently to `{}` if the server is unreachable. Your coding flow must never stall because of memory infrastructure.

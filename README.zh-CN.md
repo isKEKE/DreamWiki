@@ -8,9 +8,10 @@
 
 <br />
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square&labelColor=0f172a)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-0ea5e9?style=flat-square&labelColor=0f172a)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-38bdf8?style=flat-square&labelColor=0f172a)](server/Dockerfile)
-[![MCP: 11 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(11%20%E5%B7%A5%E5%85%B7)-10b981?style=flat-square&labelColor=0f172a)](#支持的-harness-与-mcp)
+[![GHCR: amd64 / arm64](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-06b6d4?style=flat-square&labelColor=0f172a)](docker-compose.yml)
+[![MCP: 12 Tools](https://img.shields.io/badge/MCP-Streamable%20HTTP%20(12%20%E5%B7%A5%E5%85%B7)-10b981?style=flat-square&labelColor=0f172a)](#支持的-harness-与-mcp)
 [![Recall: ~10ms CPU](https://img.shields.io/badge/Recall-~10ms%20%E7%BA%AFCPU-818cf8?style=flat-square&labelColor=0f172a)](#系统架构)
 [![Ko-fi: 投喂评测风洞](https://img.shields.io/badge/Ko--fi-%E6%8A%95%E5%96%82%E8%AF%84%E6%B5%8B%E9%A3%8E%E6%B4%9E-f43f5e?style=flat-square&labelColor=0f172a&logo=ko-fi&logoColor=white)](https://ko-fi.com/keke9527)
 
@@ -80,8 +81,8 @@ Agent 给你背一段千篇一律的教科书定义，对你的正在推进的�
 </td>
 <td width="50%" valign="top">
 
-**双层无损主权记忆（L1 + L3）**  
-L1 卡片直接命中并返回最相关的 `## Section` 原文段落，同时实时索引 L3 原始对话消灭白天失忆窗；L1 卡片始终保有最高主权，L3 仅在兜底时带降权声明出现。  
+**三层主权记忆（L1 + L2.5 + L3）**  
+L1 卡片精确命中 `## Section` 原文段落，L2.5 防抖摘要实时压缩各房间状态（升级 72h 热脉并支持长会话单行 `[Pulse Delta]`），L3 实时索引原始对话消灭白天失忆窗，同时始终保持 L1 最高主权。  
 → [架构解析](docs/02-architecture.md)
 
 </td>
@@ -89,15 +90,15 @@ L1 卡片直接命中并返回最相关的 `## Section` 原文段落，同时实
 <tr>
 <td width="50%" valign="top">
 
-**纯 CPU ~10–20 ms 混合 + `numpy` PPR**  
-融合中英双语 SQLite FTS5、持久化 `float16` 段落向量与 7 谓词有向 Personalized PageRank（~0.5ms），无需图数据库即可完成 2 跳跨界联想。  
+**纯 CPU ~10–20 ms 语音分句 MaxSim + `numpy` PPR**  
+融合双语 FTS5、单批语音分句召回（`>55` 字自动拆句防口语稀释）、持久化 `float16` 向量、高低双档置信（`[MemPtr]`/`[MemPtr?]`）与 7 谓词有向 PPR（~0.5ms），无需图数据库即可多跳联想。  
 → [架构与检索算法](docs/02-architecture.md)
 
 </td>
 <td width="50%" valign="top">
 
-**零负担自愈认知治理**  
-长期稳定与演进中卡片永久不衰减；仅易变外部观测平滑衰减并在召回时触发按需 JIT 核验。Dream 夜间自动标注冲突替代表达、剪枝断链，并隔离审阅外部剪藏。  
+**两层自愈代谢 + 洁净室外科医生**  
+长期与演进卡片永久不衰减，易变观测平滑衰减并按需触发 JIT 核验；夜间 Dream 处理冲突替代，零 LLM 分位数体检（眼睛）+ 可选解耦洁净室外科容器（手术刀）防长期膨胀与重复。  
 → [运维与调优](docs/05-operations-and-tuning.md)
 
 </td>
@@ -105,15 +106,15 @@ L1 卡片直接命中并返回最相关的 `## Section` 原文段落，同时实
 <tr>
 <td width="50%" valign="top">
 
-**可插拔单空间多算力 Embedding**  
-默认单容器开箱即用（内置 CPU `fastembed`），也支持有序多端点故障转移（如桌面 GPU 主算力 → 家庭服务器 24/7 CPU 同模型兜底，跨端余弦一致度 `> 0.999`）。  
-→ [服务端部署](docs/03-server-deployment.md)
+**30 秒 GHCR 成品镜像 & 可插拔单空间算力**  
+官方 `amd64`/`arm64` 预构建镜像开箱即用，空目录安全自动初始化 `wiki-template/`；也可无缝通过 `--profile qwen3-cpu` 或跨机 RTX GPU → NAS CPU 故障转移升级（跨端余弦 `> 0.999`）。  
+→ [服务端部署](docs/03-server-deployment.md) · [CI/CD 与洁净室验收](docs/07-ci-and-cleanroom-e2e.md)
 
 </td>
 <td width="50%" valign="top">
 
-**坐标优先薄壳 Hook + 11 个原生 MCP 工具（v4.1）**  
-客户端默认 `pointer` 稀疏指针模式（`<= 2` 行、`min_score=0.62`、零同会话 L3 自回声、AGY 惰性 L0 阻断子代理浪费与 `CHECKPOINT` 压缩纪元自动复活），并保留一键切回 `excerpt` 兼容弱模型；`/mcp` 支持卡片深读（`target`/`slug`）、L3 原文溯源与星图遍历。  
+**坐标优先薄壳 Hook + 12 个 MCP 工具 + 漂移守卫（v4.3）**  
+默认 `pointer` 稀疏指针（`<= 2` 行、`min_score=0.62`、零自回声、AGY 惰性 L0、`CHECKPOINT` 复活与零额外 RTT 24h 客户端漂移提醒）；服务端 `/client/*` 直接托管脚本，`/mcp` 原生暴露 12 个工具。  
 → [新机接入指南](docs/04-new-machine-quickstart.md) · [实测调优与审计](docs/05-operations-and-tuning.md)
 
 </td>
@@ -160,37 +161,33 @@ L1 卡片直接命中并返回最相关的 `## Section` 原文段落，同时实
 
 整套部署只需两步：**部署一次服务端**，随后在**任意数量的电脑或 WSL 终端**两分钟内无感接入。
 
-### 1. 部署服务端（家庭服务器 / NAS / VPS）
+### 1. 30 秒一键启动服务端（GHCR 预构建成品镜像）
 
-使用 [`wiki-template/`](wiki-template/) 初始化你的**私有** Git 仓库，配置一把单仓可写的 SSH Deploy Key，然后启动容器：
+直接拉取多架构 `ghcr.io/iskeke/dreamwiki:latest` —— 无需克隆源码、无需手工建目录或先配 `.env`。空卷首启会自动从内置 `wiki-template/` 安全初始化本地记忆仓（已有记忆仓严格跳过绝不覆盖）：
 
 ```bash
-cp server/.env.example .env
-chmod 600 .env
-# 编辑 .env：配置 GIT_REMOTE_URL、DREAM_API_BASE、DREAM_MODEL 与 DREAM_API_KEY
-docker compose -f server/docker-compose.example.yaml up -d --build
-curl -s http://<SERVER_IP>:8788/health
+curl -fsSLO https://raw.githubusercontent.com/isKEKE/DreamWiki/main/docker-compose.yml
+docker compose up -d
+curl -fsS http://127.0.0.1:8788/health
 ```
 
-### 2. 在任意终端接入客户端
+### 2. 在任意终端接入客户端（Linux / macOS / WSL 零克隆直装）
 
-安装脚本会自动**无损合并**全局配置（绝不覆盖你已有的其他 MCP 服务或 Hooks），并在结束时实测连通性：
+服务端内置 `/client/*` 托管全部客户端脚本，安装器会自动**无损合并**全局配置（绝不覆盖你已有的其他 MCP 服务或 Hooks）并实测连通性：
+
+```bash
+# Linux / macOS / WSL —— 无需 git clone
+curl -fsSL http://127.0.0.1:8788/client/install.sh | bash -s -- --hub-url http://127.0.0.1:8788
+```
 
 ```powershell
 # Windows（PowerShell）
 git clone https://github.com/isKEKE/DreamWiki.git
 cd DreamWiki
-.\client\install.ps1 -HubUrl "https://memory.example.com" -FallbackUrl "http://192.168.1.100:8788"
+.\client\install.ps1 -HubUrl "http://127.0.0.1:8788"
 ```
 
-```bash
-# Linux / macOS / WSL
-git clone https://github.com/isKEKE/DreamWiki.git
-cd DreamWiki
-bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "http://192.168.1.100:8788"
-```
-
-> 完整的 Deploy Key 绑定、反向代理、Tailscale 组网与可选多端 Embedding 故障转移配置，请参考 [03 · 服务端部署](docs/03-server-deployment.md) 与 [04 · 新机快速接入](docs/04-new-machine-quickstart.md)。
+> 若需挂载私有 `personal-memory` Git 仓库、配置 SSH Deploy Key、反向代理 / Tailscale、可选 `--profile qwen3-cpu` 与跨机 GPU 故障转移，或了解洁净室 E2E 与 CI/CD，请参考 [03 · 服务端部署](docs/03-server-deployment.md)、[04 · 新机快速接入](docs/04-new-machine-quickstart.md) 与 [07 · CI/CD 与洁净室 E2E](docs/07-ci-and-cleanroom-e2e.md)。
 
 ---
 
@@ -204,7 +201,7 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 | **其他 MCP 客户端** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` |
 
 <details>
-<summary><strong>展开查看全部 11 个原生 Streamable HTTP MCP 工具（<code>POST /mcp</code>）</strong></summary>
+<summary><strong>展开查看全部 12 个原生 Streamable HTTP MCP 工具（<code>POST /mcp</code>）</strong></summary>
 
 <br />
 
@@ -221,6 +218,7 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 | `memory_quarantine` | 列出、批准或丢弃待审外部剪藏与高影响面核心文件 Diff 提案。 |
 | `memory_verify_card` | 一键复核卡片（刷新 `verified_at` 为今日并标记 `user_verified`，保留正文与关系）。 |
 | `memory_audit_stale` | 列出带实时 `freshness_factor` 的陈旧易变卡片清单。 |
+| `memory_audit_health` | 运行零 LLM 分位数全脑体检（X-Ray）并检查三与门控 Deep Dream 触发状态。 |
 
 </details>
 
@@ -250,8 +248,9 @@ bash ./client/install.sh --hub-url "https://memory.example.com" --fallback-url "
 | **[04 · Workstation Onboarding](docs/04-new-machine-quickstart.md)** | Windows / macOS / Linux / WSL 多终端接入与桌面代理/TLS 排障 |
 | **[05 · Operations & Tuning](docs/05-operations-and-tuning.md)** | 阈值校准、认知治理调优、Git 审计回滚、索引重建与旧聊天历史迁移 |
 | **[06 · Causal Eval Harness](docs/06-causal-eval-harness.md)** | 物理隔离空脑风洞、虚拟时钟、LongMemEval-S 适配器与独立四层反向审计 |
+| **[07 · CI/CD & Clean-Room E2E](docs/07-ci-and-cleanroom-e2e.md)** | GHCR 多架构成品发版、安全空脑自举、客户端漂移守卫、NAS 原子回滚与双容器隔离洁净室 E2E |
 
-> **仓库模块速览：** [`server/`](server/)（FastAPI 服务、双层混合+PPR 索引、Embedding 引擎、Dream Worker 与星图 UI）· [`client/`](client/)（跨端 Hook、Pi 扩展与安装脚本）· [`wiki-template/`](wiki-template/)（私有记忆仓初始化模板）· [`eval/`](eval/)（因果评测与反向审计台）· [`docs/`](docs/)（深度文档与视觉资产）。
+> **仓库模块速览：** [`server/`](server/)（FastAPI 服务、双层+L2.5 索引、零 LLM X-Ray、Dream Worker 与星图 UI）· [`client/`](client/)（跨端 Hook、Pi 扩展与安装脚本）· [`surgeon/`](surgeon/)（解耦洁净室 Deep Dream 外科容器与 Gate 1–3）· [`tests/e2e/`](tests/e2e/)（双容器隔离洁净室 L2a/L2b 套件）· [`wiki-template/`](wiki-template/)（私有记忆仓初始化模板）· [`eval/`](eval/)（因果评测与反向审计台）· [`docs/`](docs/)（深度文档与视觉资产）。
 
 ---
 
@@ -271,7 +270,7 @@ DreamWiki 本地自托管 **$0/月** —— 没有云端厂商锁定，没有 Sa
 
 ## 开源协议
 
-本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 协议（源码可用：对除 Anthropic, PBC 及其关联方、爬虫与训练管线外的所有人提供 MIT 风格许可）。
+本项目基于 [MITNC-1.0 License](LICENSE) 开源。
 
 ---
 

@@ -168,18 +168,9 @@ The **exact same** DreamWiki container image scales from single-container `faste
 
 ## 5. Automated CI/CD & Clean-Room E2E Verification
 
-- **Private Gitea NAS Auto-Deploy (`.gitea/workflows/deploy.yml` + `deploy/nas/deploy-nas.sh`)**:
-  Runs full offline pytest on PRs and `main`, backs up `:latest` -> `:rollback`, swaps only `memory-hub` with `--no-deps --force-recreate` (never disturbing `qwen3-embed-nas` or `.env`), auto-rolls back if `/health` fails within 30s, and syncs NAS `mem_hook.py` when mounted writable.
-- **Public GitHub Actions (`.github/workflows/ci-release.yml`)**:
-  Runs full pytest, executes a physically isolated two-container Clean-Room L2a E2E (`tmpfs` blank brain + clean client container, guaranteed `down -v` teardown), and publishes multi-arch `ghcr.io/iskeke/dreamwiki` images on `v*` tags.
-- **Run Clean-Room E2E Locally**:
-  ```bash
-  # Zero-cost full onboarding + hooks + 12 MCP tools + Quarantine + Pi extension load
-  bash tests/e2e/run_cleanroom_e2e.sh --mode l2a
+DreamWiki includes a dual-channel CI/CD setup (GitHub Actions multi-arch GHCR publishing + optional self-hosted Gitea NAS atomic rollout with `:rollback` and `--no-deps`) and a physically isolated two-container Clean-Room E2E suite (`tests/e2e/`: zero-cost automated `L2a` + manual live Pi Agents `L2b`).
 
-  # Optional live two-turn Pi Agents verification (temporary test API key, zero OAuth)
-  E2E_LLM_API_KEY="sk-..." E2E_LLM_MODEL="gpt-4o-mini" bash tests/e2e/run_cleanroom_e2e.sh --mode l2b
-  ```
+See **[07 · Dual-Channel CI/CD, Turnkey GHCR Releases & Clean-Room E2E](07-ci-and-cleanroom-e2e.md)** for full pipeline diagrams, isolation invariants, rollback behavior, and local reproduction commands.
 
 ---
 

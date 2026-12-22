@@ -27,17 +27,19 @@ flowchart TB
         GW["HTTPS Reverse Proxy + Private DNS / Tailscale<br/>Private LAN/Tailnet Zero-Friction or Optional Bearer Auth"]
     end
 
-    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v4.1)"]
+    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v4.3.1)"]
         direction TB
-        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (Constellation UI) · /health · /l0-index?include_recent=true · /recall · /raw/search · /ingest<br/>/cards · /graph · /quarantine/* · /audit/stale · /connectors/* · /mcp"]
-        RET["Coordinate-First Dual-Tier Engine (indexer.py + embeddings.py)<br/>L0 + 72h Pulse · Sparse Pointer / Excerpt Recall · exclude_session_id · float16 SQLite Vectors<br/>7-Predicate numpy PPR + Anti-Drift Calibration + Smooth volatile Decay"]
+        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (UI) · /health · /client/* · /l0-index?include_recent=true · /pulse-delta · /recall · /raw/search · /ingest<br/>/cards · /graph · /quarantine/* · /audit/{stale,health,telemetry,baseline,surgeon-watermark} · /connectors/* · /mcp"]
+        RET["Coordinate-First Dual-Tier + L2.5 Engine (indexer.py + embeddings.py + session_digester.py)<br/>Voice Clause-MaxSim · High/Weak [MemPtr]/[MemPtr?] · L2.5 Session Digests + [Pulse Delta]<br/>7-Predicate numpy PPR + float16 SQLite Vectors + Smooth volatile Decay"]
+        XRAY["0-LLM Brain X-Ray & Auto-Bootstrap (health_xray.py + server.py)<br/>P98 Dupes · IQR/P90 Bloat · Triple-AND Surgeon Gate · Safe Empty-Repo Bootstrap"]
         QUAR["Quarantine & Tiered Gate (quarantine.py)<br/>/data/index/quarantine/ · Injection Detector<br/>4-Gate index.md Auto-Pass Evaluator"]
         CONN["Connectors (connectors.py)<br/>Gitea Incremental Sync · SSRF-Guarded Quick-Clip (2MB Cap)"]
         INBOX["Redacted Inbox Queue<br/>inbox/pending/*.json -> archive/ | failed_batches/"]
-        DREAM["Dream Worker + Scheduler (dream_worker.py)<br/>JSON Repair+Retry · Poison Quarantine · Backlog-Aware Rounds · [[wikilink]] Pruning"]
+        DREAM["Dream Worker + Scheduler (dream_worker.py)<br/>Daily Episode Merge · JSON Repair+Retry · Poison Quarantine · [[wikilink]] Pruning"]
         REPO["Local Git Clone<br/>index.md · wiki/ · episodes/ · raw/ · SCHEMA.md"]
 
         HTTP <--> RET
+        HTTP <--> XRAY
         HTTP --> INBOX
         HTTP <--> REPO
         HTTP <--> QUAR
@@ -51,18 +53,20 @@ flowchart TB
         QUAR --> REPO
     end
 
-    subgraph EXTERNAL["Backing Services"]
+    subgraph EXTERNAL["Backing Services (Optional Extensions)"]
         GIT["Self-Hosted Git (Gitea / GitHub)<br/>Private Repo: personal-memory<br/>Scoped Writable Deploy Key"]
-        LLM["OpenAI-Compatible Dream LLM<br/>(Tiered Triage / Consolidate or Local GPU)"]
+        LLM["OpenAI-Compatible Dream & Triage LLM<br/>(Tiered Triage / Consolidate or Local GPU)"]
+        SURG["Optional Clean-Room Surgeon (surgeon/)<br/>Decoupled Container · Gate 1-3 Verified"]
     end
 
-    HOOK -- "HTTP JSON (<800ms timeout)" --> GW
+    HOOK -- "HTTP JSON (<800ms · 0-RTT Drift Guard)" --> GW
     PI -- "HTTP JSON + MCP" --> GW
-    AGY -. "Streamable HTTP MCP (/mcp, 11 tools)" .-> GW
-    CDX -. "Streamable HTTP MCP (/mcp, 11 tools)" .-> GW
+    AGY -. "Streamable HTTP MCP (/mcp, 12 tools)" .-> GW
+    CDX -. "Streamable HTTP MCP (/mcp, 12 tools)" .-> GW
     GW --> HTTP
     REPO <-- "SSH Push/Pull" --> GIT
     DREAM -- "2-Stage JSON Consolidation" --> LLM
+    SURG -. "Isolated deep-dream/* Branch PR" .-> GIT
 ```
 
 ---
@@ -79,32 +83,32 @@ sequenceDiagram
     participant A as Thin Adapter (mem_hook.py / memory-hub.ts)
     participant S as DreamWiki Server (:8788)
 
-    Note over H,S: Session Initialization
-    H->>A: SessionStart / session_start
-    A->>S: GET /l0-index (timeout 600ms)
-    S-->>A: Compact index.md (~500-800 tokens)
-    A-->>H: Inject L0 Worldview Index
+    Note over H,S: Session Initialization (Lazy First Turn on AGY, Session Start on Pi/Codex)
+    H->>A: First human PreInvocation / session_start / SessionStart
+    A->>S: GET /l0-index?include_recent=true (timeout 600ms)
+    S-->>A: Compact index.md + 72h L2.5 pulse + recent_pulse_cursor + client_version
+    A-->>H: Inject L0 + 72h Pulse (+ 24h-throttled drift notice if local hook lags)
 
-    Note over U,S: Active Turn (Implicit Associative Recall)
-    U->>H: "Explain always-on agents"
+    Note over U,S: Active Turn (Coordinate-First Recall + Optional [Pulse Delta])
+    U->>H: "Explain always-on agents" (or long multi-clause spoken prompt)
     H->>A: PreInvocation / UserPromptSubmit / before_agent_start
-    A->>A: Deduplicate same-turn prompt hash (AGY multi-tool guard)
-    A->>S: POST /recall {query, top_k=3, min_score=0.52}
-    S->>S: Quiet Gate -> FTS5 + ONNX + 7-Predicate PPR + Smooth volatile Decay (~6-20ms)
-    S-->>A: Top-K Soft Hints (formatted_hint + JIT caution if aged V2 / T1)
+    A->>A: Deduplicate same-turn prompt hash + check 15m pulse_since cooldown
+    A->>S: POST /recall {query, top_k=2, min_score=0.62, recall_format=pointer, exclude_session_id, pulse_since?}
+    S->>S: Quiet Gate -> Voice Clause-MaxSim (if >55c) -> FTS5 + float16 Dense + 7-Pred PPR + Decay (~6-20ms)
+    S-->>A: <=2 Sparse Pointers ([MemPtr] / [MemPtr?]) + optional 1-line [Pulse Delta]
     A-->>H: Inject hidden systemMessage / append systemPrompt
 
-    opt Agent wants full card, L3 raw transcript, graph, clip, Quarantine review, or explicit write (Pull Channel)
-        H->>S: POST /mcp (11 Streamable HTTP MCP tools incl. memory_search_raw)
-        S-->>H: Full Markdown card / L3 raw turns / typed 2-hop graph / Quarantine action / Git commit
+    opt Agent wants full card, L3 raw transcript, graph, X-Ray, clip, Quarantine review, or write (Pull Channel)
+        H->>S: POST /mcp (12 Streamable HTTP MCP tools incl. memory_search_raw & memory_audit_health)
+        S-->>H: Full Markdown card / L3 raw turns / typed 2-hop graph / X-Ray / Quarantine / Git commit
     end
 
     H-->>U: Personalized response anchored in user's own concepts
 
-    Note over H,S: Turn Teardown (Zero-Friction Capture)
+    Note over H,S: Turn Teardown (Zero-Friction Capture + L2.5 Rolling Digest)
     H->>A: Stop / agent_settled
-    A->>S: POST /ingest {harness, session_id, workspace, user_input, assistant_output}
-    S->>S: Regex credential redaction + 30s dedup -> inbox/pending/*.json
+    A->>S: POST /ingest {harness, session_id, turn_key, workspace, user_input, assistant_output}
+    S->>S: Regex redaction + in-place turn_key dedup -> inbox/pending/*.json + instant L3 index + debounced L2.5 SessionDigester
     S-->>A: 202 Accepted
 ```
 
@@ -258,13 +262,15 @@ relations:
 
 ### Optional Bearer Auth Middleware
 - When `MEMORY_API_TOKEN` is empty (default for private LAN/Tailnet): all routes allow zero-friction access.
-- When `MEMORY_API_TOKEN` is set: all write routes plus `/dream/*`, `/connectors/*`, `/quarantine/*`, `/reindex`, and `/mcp` enforce constant-time `Authorization: Bearer <token>`; `GET /health` remains open for container probes.
+- When `MEMORY_API_TOKEN` is set: all write routes plus `/recall`, `/l0-index`, `/pulse-delta`, `/cards`, `/graph`, `/raw/*`, `/dream/*`, `/connectors/*`, `/quarantine/*`, `/audit/*`, `/reindex`, and `/mcp` enforce constant-time `Authorization: Bearer <token>`, while read-only `GET /health`, `GET /`, and whitelisted `GET /client/*` scripts remain open for probes and onboarding.
 
 ### REST Endpoints
 - `GET /` — Self-contained zero-CDN **60fps Dark Optical-Glass Knowledge Constellation UI** (`UI_LOCALE=en|zh-CN`, live PPR photon-pulse visualizer, `V2` observation-age rings & `freshness_factor` gauges, `T1` hollow rings, conditional Quarantine review modal, and slide-over Markdown/2-hop inspector).
-- `GET /health` — JSON health check (`version: "4.2.0"`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_stale_days`, `volatile_half_life_days`, `volatile_decay_floor`, `l3_archive_half_life_days`, `l3_archive_decay_floor`, `index_auto_pass_max_ratio`, `default_recall_format`, `recent_pulse_hours`, `auth_enabled`, `embed_status`, `l3_raw_*`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
-- `GET /l0-index` — Cached `index.md` text; optional `?include_recent=true&recent_hours=72` appends deterministic zero-LLM `recent_pulse` summary.
-- `POST /recall` — Hybrid + PPR + smooth `volatile` decay recall with Quiet Gate, `exclude_session_id`, `exclude_slugs`, `exclude_raw_refs`, `recall_format` (`pointer` | `excerpt`, server default `excerpt`), `freshness_factor`, and JIT `formatted_hint`.
+- `GET /health` — JSON health check (`version: "4.3.0"`, `client_version: "4.3.0"`, `bootstrapped`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_*`, `l3_archive_*`, `l25_digests`, `session_digester`, `index_auto_pass_max_ratio`, `default_recall_format`, `recent_pulse_hours`, `auth_enabled`, `embed_status`, `l3_raw_*`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
+- `GET /client/{asset:path}` — Read-only whitelisted client distribution (`mem_hook.py`, `install.sh`, `install.ps1`, `pi/memory-hub.ts`) with `X-DreamWiki-Client-Version` header and strict path-traversal rejection (`404`).
+- `GET /l0-index` — Cached `index.md` text plus `client_version`; optional `?include_recent=true&recent_hours=72` appends upgraded 72h pulse (preferring L2.5 `session_digests` over raw pending turns) and `recent_pulse_cursor`.
+- `GET /pulse-delta` — Returns a 1-line `[Pulse Delta]` summary and updated `pulse_cursor` for cross-room activity newer than `?since=<cursor>` (excluding `exclude_session_id`).
+- `POST /recall` — Hybrid + Voice Clause-MaxSim + PPR + smooth `volatile` decay recall with Quiet Gate, tiered High (`[MemPtr]`) / Weak (`[MemPtr?]`) confidence pointers, `exclude_session_id`, `exclude_slugs`, `exclude_raw_refs`, optional piggybacked `pulse_since` -> 1-line `pulse_delta`/`pulse_cursor`, `recall_format` (`pointer` | `excerpt`, server default `excerpt`), `freshness_factor`, and JIT `formatted_hint`.
 - `POST /raw/search` — Explicit full-power L3 cold-tier raw transcript search (supports `date_from`, `date_to`, `workspace`, `tier`; never excludes current session by default).
 - `POST /ingest` — Redacted, 30s-deduplicated enqueue into `inbox/pending/` (`202 Accepted`).
 - `GET /graph` — Full node/edge constellation graph snapshot including `trust`, `volatility`, `age_days`, `is_stale`, `freshness_factor`, and typed predicates.
@@ -312,3 +318,19 @@ In `v4.2`, long-term knowledge hygiene is strictly split into **Eyes** (zero-LLM
 3. **Decoupled Clean-Room Surgeon (`surgeon/`) & 3 Verification Gates**:
    - Runs an external strong agent (default `AgyClaudeDriver` targeting idle `Claude Opus 5.5` quota, pluggable to `pi` or `codex`) inside a hook-free container (`AGY_DISABLE_HOST_HOOKS=1`, `validate_clean_room_mounts`) equipped with read-only `dreamwiki-ro` and `surgeon/skills/deep-dream/SKILL.md`.
    - Commits ONLY to an isolated `deep-dream/YYYY-MM-DD` branch alongside `gc-manifest.json`, gated before human review by **Gate 1** (structure, `<=15%` blast cap, `wiki/profile/*` lock, hard-fact anchor conservation) and **Gate 2** (shadow dual-index A/B `/recall` regression diff on sanitized real 7-day queries), followed by **Gate 3** (`client/audit_brain_cycle.py`) after 7 days in production.
+
+---
+
+## 8. v4.3 Voice Recall, L2.5 Session Digest Pulse & v4.3.1 Turnkey Distribution
+
+1. **Deterministic Voice Clause-MaxSim (`server/indexer.py`)**:
+   - Prompts longer than `55` characters are split deterministically at clause boundaries (with query-side colloquial filler stripping) into 2–4 clean clauses and embedded in **one batched `embed_queries()` HTTP call** (`1` RTT instead of `N` RTTs).
+   - Candidate cards and chunks take the maximum similarity across the full query and individual clauses, recovering tail topics buried inside rambling dictated prompts while keeping short queries on the zero-overhead fast path.
+2. **Tiered High / Weak Confidence Gate & Zero-Privacy CTR Telemetry**:
+   - `pointer` mode classifies hits into High-confidence (`[MemPtr]`) and Weak-confidence (`[MemPtr?]`, `RECALL_WEAK_HINT_ENABLED=true`) tiers while preserving L1 slot protection and the `<= 2` lines / `<= 320` chars budget.
+   - `recall_events` and `recall_bucket_stats` record tiered hit rates, card CTR, and latency without storing raw query prose.
+3. **Stop-Hook Debounced L2.5 `SessionDigester` (`server/session_digester.py`) & `[Pulse Delta]`**:
+   - On `/ingest` (skipping subagent turns with empty human input), `SessionDigester` writes an instant zero-LLM heuristic placeholder (`build_heuristic_digest`) and schedules a 120-second per-session debounced background call to `DREAM_TRIAGE_MODEL` that compresses rapid turn bursts into a single `<= 45`-char rolling status digest (fail-open to heuristic on error).
+   - L2.5 `session_digests` are indexed alongside L3 `raw_pending` (deduplicated per session so a room never duplicates itself), upgrade `GET /l0-index?include_recent=true` with `recent_pulse_cursor`, and allow long-running sessions to piggyback a 1-line `[Pulse Delta]` via `POST /recall(pulse_since=...)` after a 15-minute cooldown without invalidating the prefix-cached L0 block.
+4. **Turnkey Packaging, Safe Bootstrap & Client Drift Guard (v4.3.1)**:
+   - Unified root-context `server/Dockerfile`, triple-guarded empty-repo `wiki-template/` bootstrap (`ensure_bootstrap_repo`), whitelisted `GET /client/*` distribution, zero-extra-RTT 24h client drift warning in `mem_hook.py`, and physically isolated two-container Clean-Room E2E (`tests/e2e/`) — see [07 · Dual-Channel CI/CD & Clean-Room E2E](07-ci-and-cleanroom-e2e.md).

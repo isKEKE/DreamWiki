@@ -280,9 +280,10 @@ class FastEmbedLocalProvider(EmbeddingProvider):
                 return
             self.embed_status = "loading"
         try:
+            if not os.environ.get("HF_ENDPOINT", "").strip():
+                os.environ["HF_ENDPOINT"] = "https://huggingface.co"
             from fastembed import TextEmbedding
 
-            os.environ.setdefault("HF_ENDPOINT", "https://huggingface.co")
             model = TextEmbedding(
                 model_name=self.model_name,
                 cache_dir=str(self.models_dir),

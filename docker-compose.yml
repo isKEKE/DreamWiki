@@ -21,7 +21,7 @@ services:
       - MEMORY_API_TOKEN=${MEMORY_API_TOKEN:-}
       - MEMORY_OWNER_NAME=${MEMORY_OWNER_NAME:-user}
       - MEMORY_UI_LOCALE=${MEMORY_UI_LOCALE:-en}
-      - HF_ENDPOINT=${HF_ENDPOINT:-}
+      - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
     ports:
       # Safe loopback default for 30-second local quickstart.
       # For LAN / Tailscale access, set DREAMWIKI_BIND=192.168.1.100:8788 (or 100.x.y.z:8788).

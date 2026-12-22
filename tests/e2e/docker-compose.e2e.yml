@@ -17,7 +17,7 @@ services:
       - DIGEST_ENABLED=true
       - EMBED_ENDPOINTS=
       - EMBED_MODEL=${E2E_EMBED_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
-      - HF_ENDPOINT=${HF_ENDPOINT:-}
+      - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
       - HTTP_PROXY=${E2E_HTTP_PROXY:-}
       - HTTPS_PROXY=${E2E_HTTPS_PROXY:-}
       - NO_PROXY=localhost,127.0.0.1,e2e-memory-hub
