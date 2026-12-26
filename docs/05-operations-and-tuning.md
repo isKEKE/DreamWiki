@@ -1,6 +1,6 @@
 # 05 · Operations, Tuning & Production Lessons
 
-This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v4.3.1, plus day-to-day operational playbooks.
+This document captures real engineering lessons learned while building, hardening, and running DreamWiki (Personal Memory Hub) through v4.4.0, plus day-to-day operational playbooks.
 
 ---
 
@@ -88,6 +88,13 @@ This document captures real engineering lessons learned while building, hardenin
   - **Zero-Extra-RTT Drift Guard + `/client/*`**: `/l0-index` returns `client_version`; `mem_hook.py` compares it against `CLIENT_VERSION` on first-turn L0 load (0 extra HTTP calls) and prints a 24h-throttled 1-line `curl .../client/mem_hook.py` upgrade hint.
   - **Clean-Room E2E & Atomic Rollback Tuning**: Verified onboarding end-to-end in an isolated two-container Docker sandbox (`tests/e2e/run_cleanroom_e2e.sh --mode l2a`), ran self-hosted pytest in a cached glibc `python:3.12-slim` container, and tuned `HEALTH_TIMEOUT` to `90s` with `--no-deps` + `:rollback` recovery (see [07 · CI/CD & Clean-Room E2E](07-ci-and-cleanroom-e2e.md)).
 
+### Lesson 15: Clean-Room Mid-Turn Denoising, Matrix Recall & Dual-Channel REM Metabolism (v4.4.0)
+- **Symptom**: Six-day production telemetry exposed three coupled bottlenecks: (1) pure-Python L3 dot-product loops under lock hit the 800ms Hook timeout and triggered 12.8% duplicate `POST /recall` replays to the backup URL; (2) weak `[MemPtr?]` hints, 4-clause fan-out, and automatic L3 fallback generated >95% mid-turn noise while `SessionDigester` suffered 36.5% empty outputs (`max_tokens=180` exhausted by thinking tokens) and 45-char truncation; (3) static `index.md` + structural-only X-Ray gating prevented the Opus Surgeon from retiring stale toolchain decisions.
+- **Fix (v4.4.0)**:
+  - **Matrix Recall + Timeout Separation**: Cached NumPy `Q @ R.T` GEMM drops 4K+ L3 scoring under 25ms; `mem_hook.py` and `pi/memory-hub.ts` separate connect vs. read timeouts (never replaying slow `POST /recall`) and support workspace opt-out (`disabled_workspaces`, `.dreamwiki-ignore`, `DREAMWIKI_HOOK_SILENT=1`).
+  - **Clean-Room Defaults + Sidecar Buoys**: Mid-turn defaults narrow to high-confidence pure L1 (`RECALL_L1_MIN_CAL_VEC=0.55`, `RECALL_WEAK_HINT_ENABLED=false`, `RECALL_CLAUSE_MAX_COUNT=0`, `RECALL_POINTER_INCLUDE_RAW=never`); `SessionDigester` raises `DIGEST_MAX_TOKENS=512` & `DIGEST_MAX_CHARS=72`, logs errors cleanly, and attaches 3 objective buoys (`outcome`, `has_spark`, `artifact_refs`) while keeping raw transcripts as the sole SSOT.
+  - **Live L0 + Unlocked Opus REM Deep Dream**: Deterministic `compile_l0_index()` updates `index.md` from L1 `l0_summary` and retires `superseded_by` cards; `/l0-index?workspace=...` adds `[current]` soft focus; dual-channel X-Ray (Semantic Metabolism + Structural Emergency + linked recency skew + `memory_flag_stale`) unlocks Opus 5.5 High Deep Dream for both anti-poisoning metabolism and controlled REM sparks (`<=3` `inspires` edges).
+
 ---
 
 ## 2. Day-to-Day Operations
@@ -106,14 +113,21 @@ Every dream cycle commits to your private `personal-memory` Git repo:
 ```bash
 # If MEMORY_API_TOKEN is configured, append: -H "Authorization: Bearer <TOKEN>"
 
-# Service health, version (4.3.0), client_version, bootstrapped flag, card count, L2.5 digests, L3 chunks, and active embedding endpoint
+# Service health, version (4.4.0), client_version, bootstrapped flag, card count, L2.5 digests, L3 chunks, and active embedding endpoint
 curl -s https://memory.example.com/health
 
 # Fetch 1-line cross-room delta since a previous recent_pulse_cursor
 curl -s "https://memory.example.com/pulse-delta?since=2026-12-22T10:00:00Z"
 
-# Run 0-LLM quantile-adaptive full-brain X-Ray and inspect triple-AND Deep Dream trigger gate
+# Run 0-LLM quantile-adaptive full-brain X-Ray and inspect dual-channel Deep Dream trigger gate
 curl -s https://memory.example.com/audit/health
+
+# Inspect recent has_spark & corrected sidecar buoys (used by Surgeon REM fusion)
+curl -s "https://memory.example.com/audit/sparks?days=14"
+
+# Flag an outdated/superseded card for Deep Dream Surgeon audit
+curl -s -X POST https://memory.example.com/cards/<slug>/flag-stale \
+  -H "Content-Type: application/json" -d '{"reason":"Replaced by newer decision"}'
 
 # Inspect 7-day zero-privacy recall shares (L1/L3), card CTR, and P50/P95 latency
 curl -s "https://memory.example.com/audit/telemetry?days=7"

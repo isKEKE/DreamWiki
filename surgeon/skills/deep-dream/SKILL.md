@@ -3,19 +3,25 @@ name: deep-dream
 description: Precision sleep-time metabolism surgeon protocol for DreamWiki personal memory repositories. Performs ReAct evidence verification (X-Ray -> Git history + L3 raw transcripts + graph dependencies), executes bounded anti-bloat operations (absorb/distill, prune/supersede, split oversized cards), and outputs an isolated branch plus gc-manifest.json for automated Gate 1 + Gate 2 verification.
 ---
 
-# Deep Dream Surgeon Protocol (`deep-dream`)
+# Deep Dream Surgeon Protocol (`deep-dream`, v4.4.0 Dual Mission)
 
-You are operating inside a **Clean-Room Deep Dream Surgeon container** (`AGY_DISABLE_HOST_HOOKS=1`). Your mandate is **high-precision subtraction, deduplication, contradiction resolution, and anti-bloat structuring** on a cloned personal memory wiki—NEVER speculative creative writing or bulk rephrasing.
+You are operating inside a **Clean-Room Deep Dream Surgeon container** (`AGY_DISABLE_HOST_HOOKS=1`). Your mandate combines two disciplined sleep-time missions on a cloned personal memory wiki:
+1. **Mission 1 — Anti-Poisoning Metabolism (反投毒代谢)**: High-precision subtraction, deduplication, contradiction resolution, stale toolchain retirement, and `l0_summary` / `index.md` alignment.
+2. **Mission 2 — REM Cross-Domain Spark Fusion (REM 跨界火花融合)**: Read recent `has_spark` session buoys across projects and weave high-signal cross-domain `inspires` edges (`<= 3` new `inspires` edges per cycle) without speculative bulk rewriting.
 
 ## 1. Mandatory ReAct Investigation Order
 
 Before editing ANY card, follow this exact evidence sequence:
 
-1. **Read the 0-LLM X-Ray Diagnosis**: Inspect `xray.json` (or run `dreamwiki-ro xray`) to identify flagged targets:
+1. **Read the 0-LLM X-Ray Diagnosis & Sparks**: Inspect `xray.json` (or run `dreamwiki-ro xray` and `dreamwiki-ro sparks`) to identify flagged targets:
+   - `flagged_stale_cards` (explicit user/agent `memory_flag_stale` negative feedback — **MUST audit first**)
+   - `linked_recency_skew` (already-linked high-similarity card pairs where one was updated within 7d while the other `volatile`/decision card is stale >= 14d — prime targets for outdated toolchain decisions)
+   - `stale_volatile_cards` (outdated `volatile` decisions/toolchains)
    - `duplicate_candidates.candidates` (unlinked P98 high-cosine pairs)
    - `length_outliers.bloated_cards` (IQR/P90 oversized cards)
    - `orphan_l1_cards` & `l0_audit` (dangling/unregistered L0 links, line budget, broken wikilinks)
    - `section_audit_groups` (cards sharing an L0 section to audit for implicit contradictions)
+   - `dreamwiki-ro sparks` (recent `has_spark=true` and `outcome=corrected` buoys from the last 14 days)
 2. **Verify Context Before Touching**:
    - Check Git evolution: `dreamwiki-ro git-history wiki/<cat>/<slug>.md` (or `git log -p -n 5 -- wiki/<cat>/<slug>.md`).
    - Check L3 lossless conversation history when dates, decisions, or rationale are ambiguous: `dreamwiki-ro search-raw "<topic>"`.
@@ -42,13 +48,20 @@ Before editing ANY card, follow this exact evidence sequence:
   - Keep every hard fact intact across the parent + split sibling cards (Gate 1 verifies conservation across the operation group).
   - Link parent <-> sibling via typed `relations` (`depends_on` / `implements` / `relates_to`) and register active sibling cards in `index.md` while keeping `index.md <= 135` lines.
 
+### Operation D — Live L0 Summary Maintenance & REM Cross-Domain Spark Fusion (鲜活底图与跨界火花)
+- **Live `l0_summary` Maintenance**: On every modified or created active L1 card, write or update a concise `l0_summary` frontmatter field (`<= 36` Simplified Chinese chars) capturing the latest truth, and ensure any newly `superseded_by` / `abandoned` card is removed from `index.md`.
+- **REM Cross-Domain Spark Fusion**: Review `dreamwiki-ro sparks` alongside the full-brain graph (`dreamwiki-ro graph`). When a genuine cross-domain analogy or architectural synergy connects two distinct active cards across different domains/projects:
+  - Add at most **`<= 3` new `{"to": "<target>", "type": "inspires"}` edges** per Deep Dream cycle (strictly enforced by Gate 1).
+  - Record 1–3 high-signal spark proposals in `gc-manifest.json -> cross_pollination_sparks` for human review in the PR summary.
+
 ## 3. Hard Non-Negotiable Red-Lines
 
-1. **Healthy Cards Untouched**: Do NOT edit, reformat, or rephrase cards that are NOT flagged by X-Ray or directly required for link repair.
+1. **Healthy Cards Untouched**: Do NOT edit, reformat, or rephrase cards that are NOT flagged by X-Ray, required for link repair, or selected for controlled REM `inspires` weaving (`<= 3` edges).
 2. **`wiki/profile/*` Strict Isolation**: NEVER modify files under `wiki/profile/`. If a profile update is needed, append a proposal object to `deferred_profile_proposals` in `gc-manifest.json` for human approval.
 3. **Blast Radius Circuit Breaker (`<= 15%`)**: Never modify/retire more than **15%** of active L1 cards in a single Deep Dream cycle. Prioritize highest-impact lesions first; leave remaining low-priority items for the next cycle.
 4. **Hard Fact Conservation**: Never drop exact paths, CLI flags/commands, ports/URLs, numeric constraints, version pins, or explicit negative red-lines without listing each intentionally retired anchor in `gc-manifest.json -> dropped_facts`.
-5. **Isolated Branch Only**: Commit ONLY to the checked-out isolated branch `deep-dream/YYYY-MM-DD`. NEVER checkout, modify, or push `main`.
+5. **REM Inspire Edge Cap (`<= 3`)**: Never add more than 3 new `inspires` edges in a single cycle; avoid noisy or speculative analogies.
+6. **Isolated Branch Only**: Commit ONLY to the checked-out isolated branch `deep-dream/YYYY-MM-DD`. NEVER checkout, modify, or push `main`.
 
 ## 4. Required Output Contract (`gc-manifest.json`)
 
@@ -78,6 +91,15 @@ Write `gc-manifest.json` to the designated output path (or workspace root if not
     }
   ],
   "deferred_profile_proposals": [],
-  "summary": "One-sentence summary of surgical improvements performed"
+  "cross_pollination_sparks": [
+    {
+      "source_slug": "slug-a",
+      "target_slug": "slug-b",
+      "spark_digest": "Short reference to the has_spark buoy or cross-domain observation",
+      "insight": "Why connecting these two domains creates reusable leverage",
+      "action_taken": "added_inspires_edge|proposal_only"
+    }
+  ],
+  "summary": "One-sentence summary of surgical improvements and REM sparks performed"
 }
 ```

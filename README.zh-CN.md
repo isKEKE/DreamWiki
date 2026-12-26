@@ -90,15 +90,15 @@ L1 卡片精确命中 `## Section` 原文段落，L2.5 防抖摘要实时压缩�
 <tr>
 <td width="50%" valign="top">
 
-**纯 CPU ~10–20 ms 语音分句 MaxSim + `numpy` PPR**  
-融合双语 FTS5、单批语音分句召回（`>55` 字自动拆句防口语稀释）、持久化 `float16` 向量、高低双档置信（`[MemPtr]`/`[MemPtr?]`）与 7 谓词有向 PPR（~0.5ms），无需图数据库即可多跳联想。  
+**洁净室 <25ms 矩阵召回 + `numpy` PPR（v4.4）**  
+L3/L2.5 向量升级为缓存 NumPy `Q @ R.T` 矩阵检索；盘中 `PreInvocation` 默认收口为极窄高置信纯 L1（`cal_vec >= 0.55` + PPR 1-hop `inspires`/`governs`），显式 `memory_search_raw` 法医深挖完整保留。  
 → [架构与检索算法](docs/02-architecture.md)
 
 </td>
 <td width="50%" valign="top">
 
-**两层自愈代谢 + 洁净室外科医生**  
-长期与演进卡片永久不衰减，易变观测平滑衰减并按需触发 JIT 核验；夜间 Dream 处理冲突替代，零 LLM 分位数体检（眼睛）+ 可选解耦洁净室外科容器（手术刀）防长期膨胀与重复。  
+**唯一正源旁路浮标、鲜活 L0 与 REM 深梦外科**  
+120s 防抖旁路在不复制外部正文前提下挂接 3 类客观浮标（`outcome`/`has_spark`/`artifact_refs`）；L1 `l0_summary` 确定性重编 `index.md` 并支持工作区软标记引导；双通道 X 光解锁 Opus 5.5 High 同步完成反投毒代谢与受控 REM 跨界火花融合（`<=3` 条 `inspires` 边）。  
 → [运维与调优](docs/05-operations-and-tuning.md)
 
 </td>
@@ -113,8 +113,8 @@ L1 卡片精确命中 `## Section` 原文段落，L2.5 防抖摘要实时压缩�
 </td>
 <td width="50%" valign="top">
 
-**坐标优先薄壳 Hook + 12 个 MCP 工具 + 漂移守卫（v4.3）**  
-默认 `pointer` 稀疏指针（`<= 2` 行、`min_score=0.62`、零自回声、AGY 惰性 L0、`CHECKPOINT` 复活与零额外 RTT 24h 客户端漂移提醒）；服务端 `/client/*` 直接托管脚本，`/mcp` 原生暴露 12 个工具。  
+**洁净室薄壳 Hook + 13 个 MCP 工具 + 漂移守卫（v4.4）**  
+Hook 拆分连接/读超时消除慢查询双发，支持工作区静音（`disabled_workspaces`/`.dreamwiki-ignore`/`DREAMWIKI_HOOK_SILENT=1`）与 L0 `workspace` 软引导；服务端 `/client/*` 托管脚本，`/mcp` 原生暴露 13 个工具（新增 `memory_flag_stale`）。  
 → [新机接入指南](docs/04-new-machine-quickstart.md) · [实测调优与审计](docs/05-operations-and-tuning.md)
 
 </td>
@@ -206,7 +206,7 @@ docker compose --profile auto-update up -d
 | **其他 MCP 客户端** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp`（TUI 内置通用片段） |
 
 <details>
-<summary><strong>展开查看全部 12 个原生 Streamable HTTP MCP 工具（<code>POST /mcp</code>）</strong></summary>
+<summary><strong>展开查看全部 13 个原生 Streamable HTTP MCP 工具（<code>POST /mcp</code>）</strong></summary>
 
 <br />
 
@@ -223,7 +223,8 @@ docker compose --profile auto-update up -d
 | `memory_quarantine` | 列出、批准或丢弃待审外部剪藏与高影响面核心文件 Diff 提案。 |
 | `memory_verify_card` | 一键复核卡片（刷新 `verified_at` 为今日并标记 `user_verified`，保留正文与关系）。 |
 | `memory_audit_stale` | 列出带实时 `freshness_factor` 的陈旧易变卡片清单。 |
-| `memory_audit_health` | 运行零 LLM 分位数全脑体检（X-Ray）并检查三与门控 Deep Dream 触发状态。 |
+| `memory_audit_health` | 运行零 LLM 分位数全脑体检（X-Ray，含已连边温差与标脏队列）并检查双通道 Deep Dream 触发状态。 |
+| `memory_flag_stale` | 主动将过时或已被替代的卡片标脏入队，驱动 Deep Dream 外科优先代谢清理。 |
 
 </details>
 

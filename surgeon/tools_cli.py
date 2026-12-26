@@ -3,6 +3,7 @@
 
 Exposes strictly read-only evidence commands (zero write/push endpoints):
   - xray        : Fetch GET /audit/health 0-LLM quantile X-Ray report
+  - sparks      : Fetch GET /audit/sparks recent has_spark & corrected session buoys
   - search-raw  : Query POST /raw/search L3 raw cold-tier transcripts
   - graph       : Inspect GET /graph or GET /graph/<slug> inbound/outbound dependencies
   - read        : Read GET /cards/<slug> full Markdown card & metadata
@@ -60,6 +61,17 @@ def cmd_xray(hub_url: str, *, api_token: str = "", cooldown_days: Optional[int] 
         params["min_touched_cards"] = str(min_touched_cards)
     qs = f"?{urllib.parse.urlencode(params)}" if params else ""
     return _direct_request(hub_url, f"/audit/health{qs}", method="GET", api_token=api_token)
+
+
+def cmd_sparks(
+    hub_url: str,
+    *,
+    api_token: str = "",
+    days: int = 14,
+    limit: int = 30,
+) -> Dict[str, Any]:
+    qs = urllib.parse.urlencode({"days": max(1, int(days)), "limit": max(1, int(limit))})
+    return _direct_request(hub_url, f"/audit/sparks?{qs}", method="GET", api_token=api_token)
 
 
 def cmd_search_raw(
@@ -132,6 +144,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_xray.add_argument("--cooldown-days", type=int, default=None)
     p_xray.add_argument("--min-touched-cards", type=int, default=None)
 
+    p_sparks = sub.add_parser("sparks", help="Fetch recent has_spark and corrected session buoys")
+    p_sparks.add_argument("--days", type=int, default=14)
+    p_sparks.add_argument("--limit", type=int, default=30)
+
     p_raw = sub.add_parser("search-raw", help="Search L3 lossless raw transcripts")
     p_raw.add_argument("query", help="Search keywords or semantic query")
     p_raw.add_argument("--top-k", type=int, default=8)
@@ -159,6 +175,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 api_token=args.api_token,
                 cooldown_days=args.cooldown_days,
                 min_touched_cards=args.min_touched_cards,
+            )
+        elif args.cmd == "sparks":
+            out = cmd_sparks(
+                args.hub_url,
+                api_token=args.api_token,
+                days=args.days,
+                limit=args.limit,
             )
         elif args.cmd == "search-raw":
             out = cmd_search_raw(

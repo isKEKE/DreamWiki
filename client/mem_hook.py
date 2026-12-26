@@ -20,6 +20,7 @@ DreamWiki v4.1 Coordinate-First + Compaction-Epoch-Aware thin client:
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -27,11 +28,13 @@ import socket
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-CLIENT_VERSION = "4.3.0"
+CLIENT_VERSION = "4.4.0"
+CONNECT_TIMEOUT_SEC = 0.35
 VERSION_DRIFT_COOLDOWN_SEC = 86400
 USER_CONFIG_FILE = Path.home() / ".memory-hub.json"
 STATE_FILE = Path(tempfile.gettempdir()) / "memory-hub-hook-state.json"
@@ -73,7 +76,7 @@ def _detect_device() -> str:
     return "unknown"
 
 
-def _load_client_config() -> Tuple[List[str], float, str, str, bool, str, int]:
+def _load_client_config() -> Tuple[List[str], float, str, str, bool, str, int, bool, List[str], str]:
     urls: List[str] = []
     min_score = 0.62
     api_token = ""
@@ -81,6 +84,9 @@ def _load_client_config() -> Tuple[List[str], float, str, str, bool, str, int]:
     include_recent = True
     device = ""
     pulse_delta_cooldown_sec = 900
+    pulse_delta_enabled = False
+    disabled_workspaces: List[str] = []
+    pointer_include_raw = "never"
 
     if USER_CONFIG_FILE.exists():
         try:
@@ -102,6 +108,14 @@ def _load_client_config() -> Tuple[List[str], float, str, str, bool, str, int]:
                     device = str(cfg["device"]).strip()[:48]
                 if cfg.get("pulse_delta_cooldown_sec") is not None:
                     pulse_delta_cooldown_sec = max(30, int(cfg["pulse_delta_cooldown_sec"]))
+                if "pulse_delta_enabled" in cfg:
+                    pulse_delta_enabled = _parse_bool(cfg.get("pulse_delta_enabled"), False)
+                if isinstance(cfg.get("disabled_workspaces"), list):
+                    disabled_workspaces = [str(w).strip() for w in cfg["disabled_workspaces"] if str(w).strip()]
+                if cfg.get("include_raw"):
+                    ir = str(cfg["include_raw"]).strip().lower()
+                    if ir in ("auto", "always", "never"):
+                        pointer_include_raw = ir
         except Exception:
             pass
 
@@ -127,12 +141,31 @@ def _load_client_config() -> Tuple[List[str], float, str, str, bool, str, int]:
             pulse_delta_cooldown_sec = max(30, int(os.environ["MEMORY_HUB_PULSE_DELTA_COOLDOWN_SEC"]))
         except Exception:
             pass
+    if os.environ.get("MEMORY_HUB_PULSE_DELTA") is not None:
+        pulse_delta_enabled = _parse_bool(os.environ.get("MEMORY_HUB_PULSE_DELTA"), pulse_delta_enabled)
+    env_disabled = os.environ.get("MEMORY_HUB_DISABLED_WORKSPACES", "").strip()
+    if env_disabled:
+        disabled_workspaces = [w.strip() for w in env_disabled.split(",") if w.strip()]
+    env_inc_raw = os.environ.get("MEMORY_HUB_INCLUDE_RAW", "").strip().lower()
+    if env_inc_raw in ("auto", "always", "never"):
+        pointer_include_raw = env_inc_raw
 
     if not urls:
         urls = ["http://127.0.0.1:8788"]
     if not device:
         device = _detect_device()
-    return urls, min_score, api_token, recall_format, include_recent, device, pulse_delta_cooldown_sec
+    return (
+        urls,
+        min_score,
+        api_token,
+        recall_format,
+        include_recent,
+        device,
+        pulse_delta_cooldown_sec,
+        pulse_delta_enabled,
+        disabled_workspaces,
+        pointer_include_raw,
+    )
 
 
 (
@@ -143,7 +176,56 @@ def _load_client_config() -> Tuple[List[str], float, str, str, bool, str, int]:
     INCLUDE_RECENT,
     DEVICE_NAME,
     PULSE_DELTA_COOLDOWN_SEC,
+    PULSE_DELTA_ENABLED,
+    DISABLED_WORKSPACES,
+    POINTER_INCLUDE_RAW,
 ) = _load_client_config()
+
+
+def _extract_workspace(data: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(data, dict):
+        return ""
+    ws_list = data.get("workspacePaths") or []
+    if isinstance(ws_list, list) and ws_list:
+        first = str(ws_list[0] or "").strip()
+        if first:
+            return first
+    return str(data.get("cwd") or data.get("workspace") or "").strip()
+
+
+def _is_workspace_disabled(workspace: str = "") -> bool:
+    """Return True when hooks are silenced via env var, disabled_workspaces, or .dreamwiki-ignore."""
+    if _parse_bool(os.environ.get("DREAMWIKI_HOOK_SILENT"), False):
+        return True
+    ws_raw = str(workspace or "").strip()
+    if not ws_raw:
+        return False
+
+    ws_norm = ws_raw.replace("\\", "/").rstrip("/")
+    ws_low = ws_norm.lower()
+    ws_base = ws_norm.rsplit("/", 1)[-1].lower() if ws_norm else ""
+
+    for pat in DISABLED_WORKSPACES:
+        p_norm = str(pat or "").strip().replace("\\", "/").rstrip("/").lower()
+        if not p_norm:
+            continue
+        if p_norm == ws_low or p_norm == ws_base or ws_low.startswith(p_norm + "/"):
+            return True
+
+    try:
+        cur = Path(ws_raw)
+        if cur.is_file():
+            cur = cur.parent
+        if cur.is_dir():
+            for _ in range(4):
+                if (cur / ".dreamwiki-ignore").exists():
+                    return True
+                if (cur / ".git").exists() or cur.parent == cur:
+                    break
+                cur = cur.parent
+    except Exception:
+        pass
+    return False
 
 
 def _http_json(
@@ -151,6 +233,7 @@ def _http_json(
     path: str,
     payload: Optional[Dict[str, Any]] = None,
     timeout: float = 0.7,
+    retry_on_read_timeout: Optional[bool] = None,
 ) -> Optional[Dict[str, Any]]:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     headers = {"Accept": "application/json"}
@@ -159,14 +242,57 @@ def _http_json(
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
 
+    should_retry_read = (
+        bool(retry_on_read_timeout)
+        if retry_on_read_timeout is not None
+        else (not (method.upper() == "POST" and path.startswith("/recall")))
+    )
+    read_timeout = max(0.1, float(timeout))
+    connect_timeout = min(CONNECT_TIMEOUT_SEC, read_timeout)
+
     for base in BASE_URLS:
-        req = urllib.request.Request(f"{base}{path}", data=data, headers=headers, method=method)
+        parsed = urllib.parse.urlsplit(f"{base}{path}")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            continue
+        conn_cls = (
+            http.client.HTTPSConnection
+            if parsed.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        conn = conn_cls(parsed.hostname, port=parsed.port, timeout=connect_timeout)
         try:
-            with NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+            conn.connect()
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            continue
+
+        try:
+            if conn.sock is not None:
+                conn.sock.settimeout(read_timeout)
+            req_target = parsed.path or "/"
+            if parsed.query:
+                req_target = f"{req_target}?{parsed.query}"
+            conn.request(method, req_target, body=data, headers=headers)
+            resp = conn.getresponse()
+            raw_bytes = resp.read()
+            if 200 <= resp.status < 300:
+                raw = raw_bytes.decode("utf-8", errors="replace")
                 return json.loads(raw) if raw else {}
+            continue
+        except (TimeoutError, socket.timeout):
+            if not should_retry_read:
+                return None
+            continue
         except Exception:
             continue
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
     return None
 
 
@@ -409,8 +535,17 @@ def _utc_now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
-def _fetch_l0_package_with_meta(state: Optional[Dict[str, Any]] = None) -> Tuple[str, str, bool]:
-    path = "/l0-index?include_recent=true" if INCLUDE_RECENT else "/l0-index"
+def _fetch_l0_package_with_meta(
+    state: Optional[Dict[str, Any]] = None,
+    workspace: str = "",
+) -> Tuple[str, str, bool]:
+    params: List[str] = []
+    if INCLUDE_RECENT:
+        params.append("include_recent=true")
+    ws_clean = str(workspace or "").strip()
+    if ws_clean:
+        params.append("workspace=" + urllib.parse.quote(ws_clean, safe=""))
+    path = "/l0-index?" + "&".join(params) if params else "/l0-index"
     res = _http_json("GET", path, timeout=0.6)
     content = str((res or {}).get("content") or "").strip()
     if not content:
@@ -436,12 +571,15 @@ def _fetch_l0_package() -> str:
 
 
 def _do_session_start(harness: str, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    workspace = _extract_workspace(data)
+    if _is_workspace_disabled(workspace):
+        return {}
     # AGY triggers SessionStart for every subagent/Swarm worker as well; defer AGY L0
     # injection to PreInvocation (only when a real human lastUserInput exists).
     if harness == "agy":
         return {}
     state = _load_state()
-    block, cursor, vc_dirty = _fetch_l0_package_with_meta(state=state)
+    block, cursor, vc_dirty = _fetch_l0_package_with_meta(state=state, workspace=workspace)
     state_dirty = vc_dirty
     if block and INCLUDE_RECENT and isinstance(data, dict):
         conv_id = str(
@@ -586,6 +724,7 @@ def _maybe_inject_l0_agy(
         return "", False, False
 
     transcript_path = str(data.get("transcriptPath") or data.get("transcript_path") or "")
+    workspace = _extract_workspace(data)
 
     # 1. Compaction-epoch recovery takes precedence (works even if invocationNum > 0 or lastUserInput == "")
     ckpt_step = _find_unrecovered_checkpoint(transcript_path)
@@ -599,7 +738,7 @@ def _maybe_inject_l0_agy(
         ):
             return "", False, False
 
-        block, cursor, _ = _fetch_l0_package_with_meta(state=state)
+        block, cursor, _ = _fetch_l0_package_with_meta(state=state, workspace=workspace)
         if not block:
             return "", False, False
 
@@ -636,7 +775,7 @@ def _maybe_inject_l0_agy(
             }
         return "", True, False
 
-    block, cursor, _ = _fetch_l0_package_with_meta(state=state)
+    block, cursor, _ = _fetch_l0_package_with_meta(state=state, workspace=workspace)
     if not block:
         return "", False, False
 
@@ -651,6 +790,9 @@ def _maybe_inject_l0_agy(
 
 
 def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    workspace = _extract_workspace(data)
+    if _is_workspace_disabled(workspace):
+        return {}
     conv_id = str(
         data.get("conversationId")
         or data.get("session_id")
@@ -694,8 +836,6 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
             exclude_slugs = [str(s) for s in (seen_entry.get("slugs") or []) if s][-40:]
             exclude_raw_refs = [str(r) for r in (seen_entry.get("raw_refs") or []) if r][-40:]
 
-            ws_list = data.get("workspacePaths") or []
-            workspace = str(ws_list[0]) if ws_list else str(data.get("cwd") or "")
             recall_payload: Dict[str, Any] = {
                 "query": user_input,
                 "top_k": 2 if RECALL_FORMAT == "pointer" else 3,
@@ -709,13 +849,16 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
                 "exclude_raw_refs": exclude_raw_refs,
                 "recall_format": RECALL_FORMAT,
             }
+            if RECALL_FORMAT == "pointer":
+                recall_payload["include_raw"] = POINTER_INCLUDE_RAW
 
             pulse_bucket = state.setdefault("pulse_cursor", {})
             p_entry = pulse_bucket.get(key)
             now_ts = int(time.time())
             sent_pulse_since = False
             if (
-                INCLUDE_RECENT
+                PULSE_DELTA_ENABLED
+                and INCLUDE_RECENT
                 and not l0_block
                 and isinstance(p_entry, dict)
                 and str(p_entry.get("cursor") or "").strip()
@@ -783,6 +926,9 @@ def _do_recall(harness: str, event_name: str, data: Dict[str, Any]) -> Dict[str,
 
 
 def _do_stop(harness: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    workspace = _extract_workspace(data)
+    if _is_workspace_disabled(workspace):
+        return {}
     if data.get("continuationActive") or data.get("stop_hook_active"):
         return {}
     reason = str(data.get("terminationReason") or "")

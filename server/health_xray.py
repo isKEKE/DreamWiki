@@ -54,6 +54,10 @@ class HealthXRayConfig:
     cold_age_days: int = 21
     max_l0_lines: int = 135
     max_duplicate_pairs: int = 25
+    linked_skew_days: int = 14
+    linked_skew_recent_days: int = 7
+    linked_skew_min_cosine: float = 0.50
+    semantic_gate_enabled: bool = True
 
     @classmethod
     def from_env(
@@ -62,6 +66,7 @@ class HealthXRayConfig:
         cooldown_days: Optional[int] = None,
         min_touched_l1_cards: Optional[int] = None,
     ) -> "HealthXRayConfig":
+        sem_raw = os.environ.get("DEEP_DREAM_SEMANTIC_GATE_ENABLED", "true").strip().lower()
         return cls(
             cooldown_days=(
                 max(0, int(cooldown_days))
@@ -82,6 +87,10 @@ class HealthXRayConfig:
             length_min_abs=_env_int("DEEP_DREAM_LENGTH_MIN_ABS", 1200, minimum=400),
             cold_age_days=_env_int("DEEP_DREAM_COLD_AGE_DAYS", 21, minimum=1),
             max_l0_lines=_env_int("DEEP_DREAM_MAX_L0_LINES", 135, minimum=30),
+            linked_skew_days=_env_int("XRAY_LINKED_SKEW_DAYS", 14, minimum=1),
+            linked_skew_recent_days=_env_int("XRAY_LINKED_SKEW_RECENT_DAYS", 7, minimum=1),
+            linked_skew_min_cosine=_env_float("XRAY_LINKED_SKEW_MIN_COSINE", 0.50, 0.0, 0.99),
+            semantic_gate_enabled=sem_raw not in ("0", "false", "no", "off"),
         )
 
 
@@ -247,6 +256,81 @@ def compute_cosine_outliers(
         "excluded_linked_high_sim": excluded_linked,
         "candidates": candidates[: cfg.max_duplicate_pairs],
     }
+
+
+def compute_linked_recency_skew(
+    l1_vecs: Dict[str, np.ndarray],
+    l1_docs: Dict[str, Dict[str, Any]],
+    linked_pairs: Set[Tuple[str, str]],
+    cfg: HealthXRayConfig,
+    *,
+    today: datetime.date,
+) -> List[Dict[str, Any]]:
+    """Detect already-linked high-similarity card pairs with strong recency skew (fresh <=7d vs stale volatile >=14d)."""
+
+    def _card_age(doc: Dict[str, Any]) -> Optional[int]:
+        ref = str(doc.get("verified_at") or doc.get("updated") or "")[:10]
+        if not ref:
+            return None
+        try:
+            return max(0, (today - datetime.date.fromisoformat(ref)).days)
+        except ValueError:
+            return None
+
+    seen: Set[Tuple[str, str]] = set()
+    skew_pairs: List[Dict[str, Any]] = []
+    for u, v in sorted(linked_pairs):
+        if u == v or u not in l1_docs or v not in l1_docs:
+            continue
+        pair_key = (u, v) if u < v else (v, u)
+        if pair_key in seen:
+            continue
+        seen.add(pair_key)
+
+        du = l1_docs[u]
+        dv = l1_docs[v]
+        age_u = _card_age(du)
+        age_v = _card_age(dv)
+        if age_u is None or age_v is None:
+            continue
+
+        # Identify (fresh, stale) ordering
+        candidates_order = [(u, du, age_u, v, dv, age_v), (v, dv, age_v, u, du, age_u)]
+        matched_order = None
+        for f_slug, f_doc, f_age, s_slug, s_doc, s_age in candidates_order:
+            is_stale_target = (
+                s_doc.get("volatility") == "volatile" or s_doc.get("category") == "decisions"
+            )
+            if f_age <= cfg.linked_skew_recent_days and s_age >= cfg.linked_skew_days and is_stale_target:
+                matched_order = (f_slug, f_doc, f_age, s_slug, s_doc, s_age)
+                break
+        if matched_order is None:
+            continue
+
+        f_slug, f_doc, f_age, s_slug, s_doc, s_age = matched_order
+        cos_val: Optional[float] = None
+        if f_slug in l1_vecs and s_slug in l1_vecs and l1_vecs[f_slug].shape == l1_vecs[s_slug].shape:
+            cos_val = float(np.dot(l1_vecs[f_slug], l1_vecs[s_slug]))
+            if cos_val < cfg.linked_skew_min_cosine:
+                continue
+
+        skew_pairs.append(
+            {
+                "fresh_slug": f_slug,
+                "fresh_title": f_doc.get("title", f_slug),
+                "fresh_updated": f_doc.get("updated") or f_doc.get("verified_at") or "",
+                "fresh_age_days": f_age,
+                "stale_slug": s_slug,
+                "stale_title": s_doc.get("title", s_slug),
+                "stale_updated": s_doc.get("updated") or s_doc.get("verified_at") or "",
+                "stale_age_days": s_age,
+                "stale_volatility": s_doc.get("volatility", ""),
+                "cosine": round(cos_val, 4) if cos_val is not None else None,
+            }
+        )
+
+    skew_pairs.sort(key=lambda x: (-(x["stale_age_days"] or 0), -(x["cosine"] or 0.0), x["stale_slug"]))
+    return skew_pairs[:25]
 
 
 def compute_length_outliers(
@@ -470,8 +554,15 @@ def evaluate_trigger_gate(
     cfg: HealthXRayConfig,
     *,
     as_of_date: Optional[datetime.date] = None,
+    flagged_stale_count: int = 0,
+    corrected_buoy_count: int = 0,
+    linked_skew_count: int = 0,
+    stale_volatile_count: int = 0,
 ) -> Dict[str, Any]:
-    """Evaluate triple-AND Deep Dream trigger gate: cooldown >= N days AND touched L1 >= M AND findings >= 1."""
+    """Evaluate dual-channel Deep Dream trigger gate:
+    - Channel A (semantic_metabolism): cooldown_ok AND (touched_ok OR flagged_stale>=1 OR corrected_buoy>=1)
+    - Channel B (structural_emergency): cooldown_ok AND touched_ok AND findings_count>=1
+    """
     today = _resolve_as_of_date(as_of_date)
     wm = load_surgeon_watermark(index_dir)
     last_date_str = str(wm.get("last_surgeon_date") or "").strip()[:10]
@@ -506,20 +597,40 @@ def evaluate_trigger_gate(
 
     touched_ok = len(touched_paths) >= cfg.min_touched_l1_cards
     findings_ok = findings_count >= 1
-    should_trigger = bool(cooldown_ok and touched_ok and findings_ok)
+    feedback_ok = (flagged_stale_count >= 1) or (corrected_buoy_count >= 1)
+
+    semantic_channel_triggered = bool(
+        cfg.semantic_gate_enabled and cooldown_ok and (touched_ok or feedback_ok)
+    )
+    structural_channel_triggered = bool(cooldown_ok and touched_ok and findings_ok)
+    should_trigger = bool(semantic_channel_triggered or structural_channel_triggered)
+
+    triggered_channels: List[str] = []
+    if semantic_channel_triggered:
+        triggered_channels.append("semantic_metabolism")
+    if structural_channel_triggered:
+        triggered_channels.append("structural_emergency")
 
     reasons: List[str] = []
     if not cooldown_ok:
         reasons.append(f"cooldown_not_elapsed({days_since}d<{cfg.cooldown_days}d)")
-    if not touched_ok:
+    if not touched_ok and not feedback_ok:
         reasons.append(f"touched_l1_below_threshold({len(touched_paths)}<{cfg.min_touched_l1_cards})")
-    if not findings_ok:
+    if not findings_ok and not semantic_channel_triggered:
         reasons.append("no_actionable_findings(0<1)")
     if should_trigger:
-        reasons.append("all_gates_satisfied")
+        if semantic_channel_triggered and structural_channel_triggered:
+            reasons.append("all_gates_satisfied")
+        elif semantic_channel_triggered:
+            reasons.append("semantic_metabolism_channel_triggered")
+        else:
+            reasons.append("structural_emergency_channel_triggered")
 
     return {
         "should_trigger": should_trigger,
+        "triggered_channels": triggered_channels,
+        "semantic_channel_triggered": semantic_channel_triggered,
+        "structural_channel_triggered": structural_channel_triggered,
         "reasons": reasons,
         "cooldown_days_required": cfg.cooldown_days,
         "days_since_last_surgeon": days_since,
@@ -531,6 +642,10 @@ def evaluate_trigger_gate(
         "touched_ok": touched_ok,
         "findings_count": findings_count,
         "findings_ok": findings_ok,
+        "flagged_stale_count": flagged_stale_count,
+        "corrected_buoy_count": corrected_buoy_count,
+        "linked_skew_count": linked_skew_count,
+        "stale_volatile_count": stale_volatile_count,
         "watermark": wm,
     }
 
@@ -624,16 +739,29 @@ def run_brain_xray(
         supersedes_edges = [e for e in index.all_edges if e.get("type") == "supersedes"]
 
     cosine_report = compute_cosine_outliers(l1_vecs, all_docs, linked_pairs, eff_cfg)
+    linked_recency_skew = compute_linked_recency_skew(l1_vecs, l1_docs, linked_pairs, eff_cfg, today=today)
     length_report = compute_length_outliers(l1_docs, eff_cfg)
     l0_report = _analyze_l0_and_links(l0_text, all_docs, l1_docs, eff_cfg)
     l0_slug_section = l0_report.pop("l0_slug_section")
     section_groups = build_section_audit_groups(l0_slug_section, l1_docs)
     stale_report = index.get_stale_cards(as_of_date=today)
+    flagged_stale_cards = (
+        index.get_flagged_stale_cards() if callable(getattr(index, "get_flagged_stale_cards", None)) else []
+    )
+    sparks_summary = (
+        index.list_spark_digests(days=14, limit=30)
+        if callable(getattr(index, "list_spark_digests", None))
+        else {"total_sparks": 0, "total_corrected": 0}
+    )
+    stale_volatile_count = int(stale_report.get("count", 0) or 0)
 
     actionable_findings = (
         len(cosine_report["candidates"])
+        + len(linked_recency_skew)
         + len(length_report["bloated_cards"])
         + len(orphan_l1)
+        + len(flagged_stale_cards)
+        + stale_volatile_count
         + len(l0_report["dangling_l0_links"])
         + len(l0_report["unregistered_l1_cards"])
         + len(l0_report["broken_card_wikilinks"])
@@ -648,6 +776,10 @@ def run_brain_xray(
         findings_count=actionable_findings,
         cfg=eff_cfg,
         as_of_date=today,
+        flagged_stale_count=len(flagged_stale_cards),
+        corrected_buoy_count=int(sparks_summary.get("total_corrected", 0) or 0),
+        linked_skew_count=len(linked_recency_skew),
+        stale_volatile_count=stale_volatile_count,
     )
 
     orphan_ep_ratio = round(len(orphan_episodes) / len(episodes), 4) if episodes else 0.0
@@ -665,9 +797,16 @@ def run_brain_xray(
             "orphan_episode_count": len(orphan_episodes),
             "orphan_episode_ratio": orphan_ep_ratio,
             "cold_l1_count": len(cold_l1),
-            "stale_volatile_count": stale_report.get("count", 0),
+            "stale_volatile_count": stale_volatile_count,
+            "linked_recency_skew_count": len(linked_recency_skew),
+            "flagged_stale_count": len(flagged_stale_cards),
+            "recent_sparks_count": int(sparks_summary.get("total_sparks", 0) or 0),
+            "recent_corrected_count": int(sparks_summary.get("total_corrected", 0) or 0),
         },
         "duplicate_candidates": cosine_report,
+        "linked_recency_skew": linked_recency_skew,
+        "flagged_stale_cards": flagged_stale_cards,
+        "recent_sparks_count": int(sparks_summary.get("total_sparks", 0) or 0),
         "length_outliers": length_report,
         "orphan_l1_cards": orphan_l1,
         "orphan_episodes": orphan_episodes[:30],

@@ -104,6 +104,16 @@ def compare_brain_cycles(
     active_after = int(c_rec.get("active", 0))
     telemetry_sufficient = active_before >= min_sample_guard and active_after >= min_sample_guard
 
+    def _direct_read_share(cs: Dict[str, Any]) -> float:
+        if "direct_read_share" in cs:
+            return float(cs.get("direct_read_share") or 0.0)
+        tot = int(cs.get("total_read_hits") or 0)
+        direct = int(cs.get("direct_read_hits") or 0)
+        return round(direct / tot, 4) if tot > 0 else 0.0
+
+    b_direct_share = _direct_read_share(b_cs)
+    c_direct_share = _direct_read_share(c_cs)
+
     recall_deltas = {
         "l1_share_before": float(b_rec.get("l1_share", 0.0)),
         "l1_share_after": float(c_rec.get("l1_share", 0.0)),
@@ -117,12 +127,17 @@ def compare_brain_cycles(
         "pointer_ctr_before": float(b_cs.get("pointer_ctr", 0.0)),
         "pointer_ctr_after": float(c_cs.get("pointer_ctr", 0.0)),
         "pointer_ctr_delta": _delta(c_cs.get("pointer_ctr", 0.0), b_cs.get("pointer_ctr", 0.0)),
+        "direct_read_share_before": b_direct_share,
+        "direct_read_share_after": c_direct_share,
+        "direct_read_share_delta": _delta(c_direct_share, b_direct_share),
         "latency_p50_before_ms": float(b_rec.get("latency_p50_ms", 0.0)),
         "latency_p50_after_ms": float(c_rec.get("latency_p50_ms", 0.0)),
         "latency_p50_delta_ms": _delta(c_rec.get("latency_p50_ms", 0.0), b_rec.get("latency_p50_ms", 0.0), 2),
         "latency_p95_before_ms": float(b_rec.get("latency_p95_ms", 0.0)),
         "latency_p95_after_ms": float(c_rec.get("latency_p95_ms", 0.0)),
         "latency_p95_delta_ms": _delta(c_rec.get("latency_p95_ms", 0.0), b_rec.get("latency_p95_ms", 0.0), 2),
+        "latency_mean_before_ms": float(b_rec.get("latency_mean_ms", 0.0)),
+        "latency_mean_after_ms": float(c_rec.get("latency_mean_ms", 0.0)),
         "active_recalls_before": active_before,
         "active_recalls_after": active_after,
         "min_samples": min_sample_guard,
@@ -159,6 +174,8 @@ def compare_brain_cycles(
         c_avg_kb = float(current_client.get("avg_recall_kb", 0.0))
         b_mcp = int(baseline_client.get("mcp_memory_calls", 0))
         c_mcp = int(current_client.get("mcp_memory_calls", 0))
+        b_dr = float(baseline_client.get("direct_read_ratio", 0.0))
+        c_dr = float(current_client.get("direct_read_ratio", 0.0))
         client_deltas = {
             "avg_recall_kb_before": b_avg_kb,
             "avg_recall_kb_after": c_avg_kb,
@@ -166,6 +183,9 @@ def compare_brain_cycles(
             "mcp_memory_calls_before": b_mcp,
             "mcp_memory_calls_after": c_mcp,
             "mcp_memory_calls_delta": c_mcp - b_mcp,
+            "direct_read_ratio_before": b_dr,
+            "direct_read_ratio_after": c_dr,
+            "direct_read_ratio_delta": _delta(c_dr, b_dr, 4),
         }
 
     signals: List[str] = []
@@ -211,8 +231,10 @@ def compare_brain_cycles(
         f"- L3 Hit Share: {recall_deltas['l3_share_before']:.1%} -> {recall_deltas['l3_share_after']:.1%} ({recall_deltas['l3_share_delta']:+.1%})",
         f"- Card CTR (overall / pointer): {recall_deltas['overall_ctr_before']:.1%}/{recall_deltas['pointer_ctr_before']:.1%} -> "
         f"{recall_deltas['overall_ctr_after']:.1%}/{recall_deltas['pointer_ctr_after']:.1%} ({recall_deltas['overall_ctr_delta']:+.1%})",
-        f"- Recall Latency P50 / P95: {recall_deltas['latency_p50_before_ms']:.1f}/{recall_deltas['latency_p95_before_ms']:.1f} ms -> "
-        f"{recall_deltas['latency_p50_after_ms']:.1f}/{recall_deltas['latency_p95_after_ms']:.1f} ms",
+        f"- Direct Read Share (autonomous pull): {recall_deltas['direct_read_share_before']:.1%} -> "
+        f"{recall_deltas['direct_read_share_after']:.1%} ({recall_deltas['direct_read_share_delta']:+.1%})",
+        f"- Recall Latency P50 / P95 / Mean: {recall_deltas['latency_p50_before_ms']:.1f}/{recall_deltas['latency_p95_before_ms']:.1f}/{recall_deltas['latency_mean_before_ms']:.1f} ms -> "
+        f"{recall_deltas['latency_p50_after_ms']:.1f}/{recall_deltas['latency_p95_after_ms']:.1f}/{recall_deltas['latency_mean_after_ms']:.1f} ms",
         "",
     ]
     if c_tiered or tiered_ctr_summary["total_high_hits_after"] or tiered_ctr_summary["total_weak_hits_after"]:

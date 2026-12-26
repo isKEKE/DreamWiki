@@ -43,7 +43,7 @@ from indexer import (
 from quarantine import QuarantineStore, get_index_auto_pass_max_ratio
 from session_digester import SessionDigester
 
-VERSION = "4.3.0"
+VERSION = "4.4.0"
 
 REPO_DIR = Path(os.environ.get("MEMORY_REPO_DIR", "/data/repo"))
 INDEX_DIR = Path(os.environ.get("MEMORY_INDEX_DIR", "/data/index"))
@@ -351,7 +351,7 @@ class RecallRequest(BaseModel):
     include_archived: bool = False
     force: bool = False
     use_ppr: bool = True
-    include_raw: str = Field(default="auto", pattern="^(auto|always|never)$")
+    include_raw: Optional[str] = Field(default=None, pattern="^(auto|always|never)$")
     scope: Optional[str] = None
     harness: Optional[str] = None
     workspace: Optional[str] = None
@@ -391,6 +391,7 @@ class WriteCardRequest(BaseModel):
     slug: str
     title: str
     content: str
+    l0_summary: Optional[str] = None
     status: str = "exploring"
     scope: str = "global"
     trust: Optional[str] = None
@@ -405,6 +406,11 @@ class WriteCardRequest(BaseModel):
 class VerifyCardRequest(BaseModel):
     volatility: Optional[str] = None
     push: bool = True
+
+
+class FlagStaleRequest(BaseModel):
+    reason: str = ""
+    source: str = "api"
 
 
 class ClipRequest(BaseModel):
@@ -522,6 +528,8 @@ def write_wiki_card(req: WriteCardRequest) -> Dict[str, Any]:
         }
         if typed_map:
             meta["relations"] = [{"to": to_s, "type": tp} for to_s, tp in sorted(typed_map.items())]
+        if req.l0_summary and str(req.l0_summary).strip():
+            meta["l0_summary"] = redact_text(str(req.l0_summary).strip())[:80]
 
         md = render_markdown_card(meta, clean_content)
         target.write_text(md, encoding="utf-8", newline="\n")
@@ -529,6 +537,8 @@ def write_wiki_card(req: WriteCardRequest) -> Dict[str, Any]:
         _append_log(today, "write", f"{req.title.strip()} (`{rel_path}`)")
 
         reindex_info = index.rebuild(with_embeddings=True)
+        if req.l0_summary and str(req.l0_summary).strip():
+            index.compile_l0_index(write=True)
         git_info = git_sync_push(f"memory: update {rel_path}") if req.push else {"committed": False}
         return {
             "path": rel_path,
@@ -563,6 +573,7 @@ def verify_wiki_card(slug: str, volatility: Optional[str] = None, push: bool = T
         target.write_text(updated_md, encoding="utf-8", newline="\n")
 
         _append_log(today, "verify", f"{card['title']} (`{card['path']}`) — re-verified as user_verified")
+        index.clear_stale_flag(card["slug"])
         reindex_info = index.rebuild(with_embeddings=True)
         git_info = git_sync_push(f"memory: verify {card['path']}") if push else {"committed": False}
 
@@ -780,8 +791,12 @@ def health():
 
 
 @app.get("/l0-index")
-def l0_index(include_recent: bool = False, recent_hours: Optional[int] = None):
-    text = index.get_l0_index()
+def l0_index(
+    include_recent: bool = False,
+    recent_hours: Optional[int] = None,
+    workspace: Optional[str] = None,
+):
+    text = index.render_workspace_guided_l0(workspace) if workspace else index.get_l0_index()
     resp: Dict[str, Any] = {
         "repo_head": git_head(),
         "owner": MEMORY_OWNER_NAME,
@@ -790,6 +805,8 @@ def l0_index(include_recent: bool = False, recent_hours: Optional[int] = None):
         "chars": len(text),
         "content": text,
     }
+    if workspace:
+        resp["workspace"] = workspace
     if include_recent:
         pulse = index.get_recent_pulse(hours=recent_hours)
         resp["recent_pulse"] = pulse["formatted"]
@@ -1030,6 +1047,20 @@ def verify_card_http(slug: str, req: Optional[VerifyCardRequest] = Body(default=
     if not res:
         return JSONResponse({"error": f"card not found: {slug}"}, status_code=404)
     return res
+
+
+@app.post("/cards/{slug}/flag-stale")
+def flag_card_stale_http(slug: str, req: Optional[FlagStaleRequest] = Body(default=None)):
+    opts = req or FlagStaleRequest()
+    res = index.flag_card_stale(slug, reason=opts.reason, source=opts.source)
+    if not res:
+        return JSONResponse({"error": f"card not found: {slug}"}, status_code=404)
+    return res
+
+
+@app.get("/audit/sparks")
+def audit_sparks(days: int = 14, limit: int = 30):
+    return index.list_spark_digests(days=days, limit=limit)
 
 
 @app.get("/audit/stale")
@@ -1337,13 +1368,25 @@ MCP_TOOLS = [
     },
     {
         "name": "memory_audit_health",
-        "description": "Run a zero-LLM quantile-adaptive full-brain X-Ray across L0/L1/L2/graph/telemetry: duplicate P98 pairs, bloated IQR cards, orphans/cold cards, L0 drift, section audit bundles, and the triple-AND Deep Dream trigger gate.",
+        "description": "Run a zero-LLM quantile-adaptive full-brain X-Ray across L0/L1/L2/graph/telemetry: duplicate P98 pairs, linked recency skew, flagged stale cards, bloated IQR cards, orphans/cold cards, L0 drift, section audit bundles, and the dual-channel Deep Dream trigger gate.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "cooldown_days": {"type": "integer", "minimum": 0, "description": "Optional cooldown override in days."},
                 "min_touched_cards": {"type": "integer", "minimum": 0, "description": "Optional min touched L1 cards override."},
             },
+        },
+    },
+    {
+        "name": "memory_flag_stale",
+        "description": "Flag an outdated, superseded, or misleading memory card for Deep Dream Surgeon audit and metabolism without waiting for passive expiry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Card slug to flag as stale or superseded."},
+                "reason": {"type": "string", "description": "Concise reason explaining why this card is outdated or replaced."},
+            },
+            "required": ["slug"],
         },
     },
 ]
@@ -1487,6 +1530,14 @@ def _handle_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             min_touched_l1_cards=int(mt) if mt is not None else None,
         )
         res = run_brain_xray(index, REPO_DIR, INDEX_DIR, cfg=cfg)
+        return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
+    if name == "memory_flag_stale":
+        slug = str(args.get("slug") or "").strip()
+        if not slug:
+            return _mcp_text_result("slug is required", is_error=True)
+        res = index.flag_card_stale(slug, reason=str(args.get("reason") or ""), source="mcp")
+        if not res:
+            return _mcp_text_result(f"Card not found: {slug}", is_error=True)
         return _mcp_text_result(json.dumps(res, ensure_ascii=False, indent=2))
     return _mcp_text_result(f"Unknown tool: {name}", is_error=True)
 

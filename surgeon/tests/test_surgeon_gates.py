@@ -551,3 +551,111 @@ def test_end_to_end_mock_surgeon_and_cycle_audit(tmp_path: Path) -> None:
     assert cycle_rep["recall_deltas"]["overall_ctr_delta"] == pytest.approx(0.16, abs=0.001)
     assert cycle_rep["corpus_deltas"]["supersedes_delta"] == 4
     assert cycle_rep["corpus_deltas"]["orphan_l1_delta"] == -4
+
+
+def test_rem_sparks_manifest_and_inspire_cap(tmp_path: Path) -> None:
+    """R9 (v4.4): Gate 1 enforces <=3 new inspires edges per cycle and validates cross_pollination_sparks manifest entries."""
+    skill_text = (SURGEON_DIR / "skills" / "deep-dream" / "SKILL.md").read_text(encoding="utf-8")
+    assert "cross_pollination_sparks" in skill_text
+    assert "dreamwiki-ro sparks" in skill_text
+    assert "l0_summary" in skill_text
+
+    before = tmp_path / "before_rem"
+    after = tmp_path / "after_rem"
+    _create_seed_repo(before, extra_cards=18)
+    _create_seed_repo(after, extra_cards=18)
+
+    # 1. Adding 2 controlled inspires edges with valid cross_pollination_sparks PASSES Gate 1
+    _write_card(
+        after,
+        "concepts",
+        "steady-domain-01",
+        "Steady Domain 1",
+        "Distinct architecture domain 1 covering module_1_alpha and protocol_1_beta.",
+        relations=[
+            {"to": "steady-domain-02", "type": "inspires"},
+            {"to": "steady-domain-03", "type": "inspires"},
+        ],
+    )
+    valid_manifest = {
+        "schema_version": "dreamwiki.gc_manifest.v1",
+        "operations": [],
+        "dropped_facts": [],
+        "cross_pollination_sparks": [
+            {
+                "source_slug": "steady-domain-01",
+                "target_slug": "steady-domain-02",
+                "spark_digest": "Cross-domain analogy from spark buoy",
+                "insight": "Protocol 1 retry curve maps directly to domain 2 scheduling.",
+                "action_taken": "added_inspires_edge",
+            }
+        ],
+    }
+    g1_ok = run_structure_and_fact_gate(before, after, manifest=valid_manifest, max_blast_ratio=0.15)
+    assert g1_ok["passed"] is True
+    assert len(g1_ok["new_inspire_edges"]) == 2
+    assert g1_ok["cross_pollination_sparks_count"] == 1
+
+    # 2. Adding 4 new inspires edges exceeds the <=3 cap and FAILS Gate 1
+    _write_card(
+        after,
+        "concepts",
+        "steady-domain-01",
+        "Steady Domain 1",
+        "Distinct architecture domain 1 covering module_1_alpha and protocol_1_beta.",
+        relations=[
+            {"to": "steady-domain-02", "type": "inspires"},
+            {"to": "steady-domain-03", "type": "inspires"},
+            {"to": "steady-domain-04", "type": "inspires"},
+            {"to": "steady-domain-05", "type": "inspires"},
+        ],
+    )
+    g1_cap = run_structure_and_fact_gate(before, after, manifest=valid_manifest, max_blast_ratio=0.15)
+    assert g1_cap["passed"] is False
+    assert any(v["rule"] == "rem_inspire_edge_cap_exceeded" for v in g1_cap["violations"])
+
+    # 3. Unknown slug inside cross_pollination_sparks FAILS Gate 1
+    bad_manifest = {
+        "schema_version": "dreamwiki.gc_manifest.v1",
+        "cross_pollination_sparks": [
+            {"source_slug": "steady-domain-01", "target_slug": "nonexistent-slug", "insight": "Hallucinated link"}
+        ],
+    }
+    _create_seed_repo(after, extra_cards=18)
+    g1_bad_sp = run_structure_and_fact_gate(before, after, manifest=bad_manifest, max_blast_ratio=0.15)
+    assert g1_bad_sp["passed"] is False
+    assert any(v["rule"] == "invalid_cross_pollination_sparks" for v in g1_bad_sp["violations"])
+
+
+def test_gate2_allows_retired_card_weak_noise_drop(tmp_path: Path) -> None:
+    """Gate 2 does not block when an intentionally superseded card stops matching an unrelated weak (<0.62) query."""
+    before = tmp_path / "before_ret"
+    after = tmp_path / "after_ret"
+    _create_seed_repo(before, extra_cards=12)
+    _create_seed_repo(after, extra_cards=12)
+    provider = DeterministicTokenProvider()
+
+    _write_card(
+        after,
+        "projects",
+        "embed-gpu-node-dup",
+        "Windows GPU Embed Duplicate",
+        "Superseded by [[embed-gpu-node]].",
+        status="abandoned",
+        superseded_by="embed-gpu-node",
+    )
+    # Weak marginal query hitting only the retired card (<0.62) with a different expected_slug
+    golden = [
+        {"id": "q_weak", "query": "verify_embed_parity duplicate miscellaneous audio reel", "expected_slugs": ["steady-domain-01"]}
+    ]
+    g2 = run_shadow_recall_diff(
+        before,
+        after,
+        golden,
+        embed_provider=provider,
+        hit_threshold=0.25,
+        retired_strong_threshold=0.95,
+    )
+    assert g2["passed"] is True
+
+

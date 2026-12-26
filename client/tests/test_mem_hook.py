@@ -579,6 +579,7 @@ def test_long_session_pulse_delta_respects_cooldown_and_advances_cursor(
 ) -> None:
     """R8 (v4.3): Long session skips pulse_since within cooldown, piggybacks 1-line [Pulse Delta] after cooldown without re-sending L0, and advances cursor."""
     mod = _load_mem_hook(tmp_path, monkeypatch)
+    monkeypatch.setattr(mod, "PULSE_DELTA_ENABLED", True)
     monkeypatch.setattr(mod, "PULSE_DELTA_COOLDOWN_SEC", 900)
     transcript = _write_transcript(
         tmp_path / "long_sess.jsonl",
@@ -887,5 +888,190 @@ def test_claude_code_lifecycle_hooks(
     assert "9483" in ingest_payload["user_input"]
     assert "tool_result" not in ingest_payload["user_input"]
     assert "Saved Project Helix port 9483" in ingest_payload["assistant_output"]
+
+
+def test_read_timeout_does_not_replay_to_backup_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2 (v4.4): POST /recall read timeout after TCP connect MUST NOT replay to backup URL; connect failure still fails over."""
+    import http.server
+    import threading
+    import time as _time
+
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    hit_counts = {"slow": 0, "backup": 0}
+
+    class SlowHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            hit_counts["slow"] += 1
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            _time.sleep(0.45)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"formatted_hint": "late"}')
+            except OSError:
+                pass
+
+        def log_message(self, format, *args):
+            pass
+
+    class FastBackupHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            hit_counts["backup"] += 1
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"formatted_hint": "from-backup"}')
+
+        def log_message(self, format, *args):
+            pass
+
+    slow_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowHandler)
+    backup_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FastBackupHandler)
+    t1 = threading.Thread(target=slow_srv.serve_forever, daemon=True)
+    t2 = threading.Thread(target=backup_srv.serve_forever, daemon=True)
+    t1.start()
+    t2.start()
+
+    try:
+        slow_url = f"http://127.0.0.1:{slow_srv.server_address[1]}"
+        backup_url = f"http://127.0.0.1:{backup_srv.server_address[1]}"
+        monkeypatch.setattr(mod, "BASE_URLS", [slow_url, backup_url])
+
+        # 1. Slow server accepts TCP connect, then exceeds read timeout -> MUST NOT replay POST /recall to backup
+        res = mod._http_json("POST", "/recall", payload={"query": "hello"}, timeout=0.15)
+        assert res is None
+        assert hit_counts["slow"] == 1
+        assert hit_counts["backup"] == 0
+
+        # 2. Unreachable primary port (connect refused) -> MUST fail over to backup URL
+        dead_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FastBackupHandler)
+        dead_port = dead_srv.server_address[1]
+        dead_srv.server_close()
+        monkeypatch.setattr(mod, "BASE_URLS", [f"http://127.0.0.1:{dead_port}", backup_url])
+        res2 = mod._http_json("POST", "/recall", payload={"query": "hello"}, timeout=0.5)
+        assert res2 == {"formatted_hint": "from-backup"}
+        assert hit_counts["backup"] == 1
+    finally:
+        slow_srv.shutdown()
+        backup_srv.shutdown()
+        slow_srv.server_close()
+        backup_srv.server_close()
+
+
+def test_workspace_opt_out_and_silent_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2/R3 (v4.4): disabled_workspaces, .dreamwiki-ignore, and DREAMWIKI_HOOK_SILENT=1 make 0 HTTP calls; default clean-room recall omits pulse_since and sets include_raw=never."""
+    mod = _load_mem_hook(tmp_path, monkeypatch)
+    assert mod.CLIENT_VERSION == "4.4.0"
+    assert mod.PULSE_DELTA_ENABLED is False
+    assert mod.POINTER_INCLUDE_RAW == "never"
+
+    calls: List[Tuple[str, str, Optional[Dict[str, Any]]]] = []
+
+    def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 0.7):
+        calls.append((method, path, payload))
+        if path.startswith("/l0-index"):
+            return {"content": "# L0", "recent_pulse_cursor": "2026-12-26T00:00:00+00:00"}
+        return {"formatted_hint": ""}
+
+    monkeypatch.setattr(mod, "_http_json", fake_http)
+
+    # 1. disabled_workspaces suppresses SessionStart, PreInvocation, Stop
+    monkeypatch.setattr(mod, "DISABLED_WORKSPACES", ["SecretSandbox"])
+    assert mod._do_session_start("codex", {"cwd": r"d:\projects\SecretSandbox"}) == {}
+    assert mod._do_recall("agy", "PreInvocation", {"conversationId": "c1", "lastUserInput": "hello", "workspacePaths": [r"d:\projects\SecretSandbox"]}) == {}
+    assert mod._do_stop("agy", {"conversationId": "c1", "lastUserInput": "hello", "lastAssistantMessage": "world" * 10, "workspacePaths": [r"d:\projects\SecretSandbox"]}) == {}
+    assert calls == []
+
+    # 2. .dreamwiki-ignore marker file suppresses all hooks
+    monkeypatch.setattr(mod, "DISABLED_WORKSPACES", [])
+    ignored_dir = tmp_path / "ignored_repo"
+    ignored_dir.mkdir()
+    (ignored_dir / ".dreamwiki-ignore").write_text("", encoding="utf-8")
+    assert mod._do_recall("agy", "PreInvocation", {"conversationId": "c2", "lastUserInput": "hello", "cwd": str(ignored_dir)}) == {}
+    assert calls == []
+
+    # 3. DREAMWIKI_HOOK_SILENT=1 suppresses all hooks globally
+    monkeypatch.setenv("DREAMWIKI_HOOK_SILENT", "1")
+    normal_dir = tmp_path / "normal_repo"
+    normal_dir.mkdir()
+    assert mod._do_recall("agy", "PreInvocation", {"conversationId": "c3", "lastUserInput": "hello", "cwd": str(normal_dir)}) == {}
+    assert calls == []
+    monkeypatch.delenv("DREAMWIKI_HOOK_SILENT", raising=False)
+
+    # 4. Normal workspace sends include_raw="never" and omits pulse_since by default
+    mod._do_recall("agy", "PreInvocation", {"conversationId": "c4", "lastUserInput": "Cleanroom query", "cwd": str(normal_dir)})
+    recall_calls = [c for c in calls if c[1] == "/recall"]
+    assert len(recall_calls) == 1
+    assert recall_calls[0][2]["include_raw"] == "never"
+    assert "pulse_since" not in recall_calls[0][2]
+
+
+def test_audit_counts_weak_only_and_direct_read(tmp_path: Path) -> None:
+    """R5 (v4.4): audit_session_recall counts [MemPtr?] weak-only injections and autonomous direct_read_ratio."""
+    audit_path = Path(__file__).resolve().parents[1] / "audit_session_recall.py"
+    spec = importlib.util.spec_from_file_location("audit_session_recall_under_test", audit_path)
+    assert spec is not None and spec.loader is not None
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
+
+    t_path = tmp_path / "sess_v44.jsonl"
+    _write_transcript(
+        t_path,
+        [
+            {"type": "USER_INPUT", "step_index": 0, "content": "Check VoicePilot and StoryWeave"},
+            {
+                "type": "SYSTEM_MESSAGE",
+                "step_index": 1,
+                "content": "[MemPtr?] [[voice-pilot]] VoicePilot (0.59 weak) -> memory_read('voice-pilot')",
+            },
+            {
+                "type": "SYSTEM_MESSAGE",
+                "step_index": 2,
+                "content": "[MemPtr] [[storyweave]] StoryWeave (0.78) -> memory_read('storyweave')",
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 3,
+                "tool_calls": [
+                    {
+                        "name": "call_mcp_tool",
+                        "args": {
+                            "ServerName": "memory-hub",
+                            "ToolName": "memory_read",
+                            "Arguments": {"slug": "storyweave"},
+                        },
+                    },
+                    {
+                        "name": "call_mcp_tool",
+                        "args": {
+                            "ServerName": "memory-hub",
+                            "ToolName": "memory_read",
+                            "Arguments": {"slug": "homelab-infra"},
+                        },
+                    },
+                ],
+            },
+        ],
+    )
+    sessions = audit.scan_agy_sessions(tmp_path)
+    metrics = audit.compute_metrics(sessions)
+    assert metrics["pointer_injections"] == 2
+    assert metrics["high_pointer_injections"] == 1
+    assert metrics["weak_pointer_injections"] == 1
+    assert metrics["weak_only_pointer_injections"] == 1
+    assert metrics["memory_read_calls"] == 2
+    assert metrics["direct_read_calls"] == 1
+    assert metrics["direct_read_ratio"] == 0.5
+
 
 

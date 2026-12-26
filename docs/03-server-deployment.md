@@ -1,6 +1,6 @@
 # 03 · Server Deployment Guide (Turnkey GHCR / NAS / VPS)
 
-This guide covers deploying **DreamWiki (Personal Memory Hub) v4.3** in two clean tiers:
+This guide covers deploying **DreamWiki (Personal Memory Hub) v4.4** in two clean tiers:
 
 1. **30-Second Turnkey Single-Container Quickstart (Recommended for most users)** — pull the prebuilt multi-arch GHCR image (`linux/amd64`, `linux/arm64`) with zero manual directory setup or local compilation. Empty `/data/repo` volumes auto-bootstrap safely from the bundled `wiki-template/`.
 2. **Advanced Self-Hosted & Hybrid Topology** — bind-mount a private `personal-memory` Git repo, enable same-host `--profile qwen3-cpu`, or wire cross-machine Windows RTX GPU -> NAS CPU failover via `.env`.
@@ -35,10 +35,10 @@ DREAMWIKI_BIND=192.168.1.100:8788 docker compose up -d
 Wait ~10–30 seconds on the very first run while `fastembed` downloads into the `dreamwiki_models` volume (subsequent restarts reuse cached vectors and become ready in ~2–5 seconds):
 
 ```bash
-# 1. Check health: confirm status == "ok", version == "4.3.0", client_version == "4.3.0", embed_status == "ready"
+# 1. Check health: confirm status == "ok", version == "4.4.0", client_version == "4.4.0", embed_status == "ready"
 curl -fsS http://127.0.0.1:8788/health | python3 -m json.tool
 
-# 2. Verify Streamable HTTP MCP handshake (should list all 12 tools)
+# 2. Verify Streamable HTTP MCP handshake (should list all 13 tools)
 curl -fsS -X POST http://127.0.0.1:8788/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | python3 -m json.tool

@@ -14,6 +14,7 @@ import datetime
 import json
 import os
 import re
+import sys
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -102,7 +103,11 @@ def get_digest_debounce_seconds() -> float:
 
 
 def get_digest_max_chars() -> int:
-    return max(20, min(120, _parse_int_env("DIGEST_MAX_CHARS", 45)))
+    return max(20, min(160, _parse_int_env("DIGEST_MAX_CHARS", 72)))
+
+
+def get_digest_max_tokens() -> int:
+    return max(128, min(2048, _parse_int_env("DIGEST_MAX_TOKENS", 512)))
 
 
 def _strip_markup(text: str) -> str:
@@ -221,7 +226,7 @@ def _pick_conclusion_sentence(text: str, entities: List[str]) -> str:
     return best
 
 
-def sanitize_digest_text(text: str, max_chars: int = 45) -> str:
+def sanitize_digest_text(text: str, max_chars: int = 72) -> str:
     """Normalize a single-line digest string and strictly enforce `<= max_chars`."""
     s = str(text or "").strip()
     s = _XML_BLOCK_RE.sub(" ", s)
@@ -237,19 +242,48 @@ def sanitize_digest_text(text: str, max_chars: int = 45) -> str:
     return s[: cap - 1].rstrip(" ，,、:：;；-") + "…"
 
 
+_ARTIFACT_PATH_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_/:.-])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:md|yaml|yml|json|toml|py|ts|tsx|js|sh|ps1|sql|txt)\b)"
+    r"|\b(?:PROJECT|SCHEMA|AGENTS|README|PLAN|TODO|CHANGELOG|ARCHITECTURE)\.md\b",
+    re.IGNORECASE,
+)
+
+
+def extract_artifact_refs(user_input: str, assistant_output: str = "", *, limit: int = 8) -> List[str]:
+    """Zero-LLM extractor returning workspace/disk document path pointers mentioned in a turn."""
+    combined = f"{user_input or ''}\n{assistant_output or ''}"
+    # Strip URLs so web paths are not mistaken for local artifacts
+    cleaned = _URL_RE.sub(" ", combined).replace("\\", "/")
+    found: List[str] = []
+    seen: set = set()
+    for m in _ARTIFACT_PATH_RE.finditer(cleaned):
+        raw = m.group(0).strip("`'\"()[].,;:")
+        if not raw or raw.startswith("//") or ".." in raw.split("/"):
+            continue
+        low = raw.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        found.append(raw)
+        if len(found) >= max(1, int(limit)):
+            break
+    return found
+
+
 def build_heuristic_digest(
     user_input: str,
     assistant_output: str,
     *,
     prev_digest: str = "",
     workspace: str = "",
-    max_chars: int = 45,
+    max_chars: Optional[int] = None,
     harness: str = "",
     metadata: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Build an instant zero-LLM placeholder digest from assistant entities and conclusion."""
     if is_subagent_turn(user_input, assistant_output, harness=harness, metadata=metadata):
         return ""
+    eff_max_chars = get_digest_max_chars() if max_chars is None else max(16, int(max_chars))
 
     asst_clean = _strip_markup(assistant_output)
     user_clean = _strip_markup(user_input)
@@ -266,12 +300,12 @@ def build_heuristic_digest(
     # Prepend up to 1 salient assistant entity if missing from the conclusion sentence
     low_conc = conclusion.lower()
     missing_ents = [e for e in entities if e.lower() not in low_conc]
-    if missing_ents and len(missing_ents[0]) + len(conclusion) + 2 <= max_chars + 12:
+    if missing_ents and len(missing_ents[0]) + len(conclusion) + 2 <= eff_max_chars + 12:
         combined = f"{missing_ents[0]}：{conclusion}"
     else:
         combined = conclusion
 
-    return sanitize_digest_text(combined, max_chars=max_chars)
+    return sanitize_digest_text(combined, max_chars=eff_max_chars)
 
 
 class SessionDigester:
@@ -320,8 +354,9 @@ class SessionDigester:
             "max_chars": (
                 get_digest_max_chars()
                 if self._max_chars_override is None
-                else max(20, min(120, int(self._max_chars_override)))
+                else max(20, min(160, int(self._max_chars_override)))
             ),
+            "max_tokens": get_digest_max_tokens(),
             "api_base": os.environ.get("DREAM_API_BASE", "https://api.deepseek.com/v1").rstrip("/"),
             "api_key": os.environ.get("DREAM_API_KEY", "").strip(),
             "api_proxy": os.environ.get("DREAM_API_PROXY", "").strip(),
@@ -375,6 +410,7 @@ class SessionDigester:
                 self.skipped_subagent_count += 1
             return {"accepted": False, "reason": "empty_heuristic_digest"}
 
+        artifact_refs = extract_artifact_refs(user_input, assistant_output)
         llm_available = self._can_call_llm(cfg)
         # Preserve an existing clean LLM digest during the 0..debounce window (only bumping turn_count/ts),
         # while always writing the fresh heuristic digest immediately on new or heuristic-only sessions.
@@ -389,6 +425,7 @@ class SessionDigester:
                 source="llm",
                 updated_at=received_at,
                 with_embeddings=False,
+                artifact_refs=artifact_refs,
             )
             immediate_digest = prev_digest
             immediate_source = "llm_preserved"
@@ -403,6 +440,7 @@ class SessionDigester:
                 source="heuristic",
                 updated_at=received_at,
                 with_embeddings=True,
+                artifact_refs=artifact_refs,
             )
             with self._lock:
                 self.heuristic_count += 1
@@ -422,6 +460,7 @@ class SessionDigester:
                             "turn_count": new_turn_count,
                             "updated_at": received_at,
                             "turns": [],
+                            "artifact_refs": [],
                         },
                     )
                     buf["workspace"] = workspace or buf["workspace"]
@@ -429,6 +468,10 @@ class SessionDigester:
                     buf["device"] = device or buf["device"]
                     buf["turn_count"] = max(int(buf["turn_count"]), new_turn_count)
                     buf["updated_at"] = received_at
+                    if artifact_refs:
+                        buf["artifact_refs"] = list(
+                            dict.fromkeys(list(buf.get("artifact_refs") or []) + artifact_refs)
+                        )[:12]
                     buf["turns"].append(
                         {
                             "user": _strip_markup(user_input).strip()[:500],
@@ -462,13 +505,19 @@ class SessionDigester:
         workspace: str,
         prev_digest: str,
         turns: List[Dict[str, str]],
-    ) -> str:
+    ) -> Dict[str, Any]:
         max_chars = int(cfg["max_chars"])
         system_prompt = (
-            "You are a closed-book session status compressor. "
-            f"Produce ONE single-line Simplified Chinese status digest strictly <= {max_chars} Chinese characters. "
-            "Include concrete project/tool proper nouns (corrected from the assistant reply) and the latest progress, decision, or blocker. "
-            "Do NOT invent facts not present in the turns. Output ONLY valid JSON: {\"digest\": \"...\"}."
+            "You are a closed-book post-hoc session compressor and objective buoy tagger. "
+            f"Produce ONE single-line Simplified Chinese status digest strictly <= {max_chars} characters, "
+            "plus 3 objective classification fields:\n"
+            "- outcome: 'decision' (user confirmed an architectural/tool choice or milestone), "
+            "'corrected' (user explicitly rejected/replaced a prior tool, card, or assumption), "
+            "or 'routine' (exploration, routine debugging, Q&A without settled change).\n"
+            "- rejected_hint: short 3-24 char name of what was rejected/replaced ONLY when outcome=='corrected', else ''.\n"
+            "- has_spark: true ONLY if the turns contain a novel cross-domain analogy or reusable mental model worth REM cross-pollination, else false.\n"
+            "Do NOT invent facts not present in the turns. Output ONLY valid JSON: "
+            '{"digest": "...", "outcome": "decision|corrected|routine", "rejected_hint": "", "has_spark": false}.'
         )
         turn_lines: List[str] = []
         for idx, t in enumerate(turns, 1):
@@ -482,10 +531,8 @@ class SessionDigester:
         if self._llm_caller is not None:
             res = self._llm_caller(system_prompt, user_prompt, dict(cfg))
             if isinstance(res, dict):
-                raw_text = str(res.get("digest") or res.get("summary") or "")
-            else:
-                raw_text = str(res or "")
-            return self._parse_digest_output(raw_text, max_chars=max_chars)
+                return self._parse_digest_bundle(json.dumps(res, ensure_ascii=False), max_chars=max_chars)
+            return self._parse_digest_bundle(str(res or ""), max_chars=max_chars)
 
         url = f"{cfg['api_base']}/chat/completions"
         headers = {
@@ -501,7 +548,7 @@ class SessionDigester:
         payload: Dict[str, Any] = {
             "model": cfg["triage_model"],
             "temperature": 0.1,
-            "max_tokens": 180,
+            "max_tokens": int(cfg.get("max_tokens") or get_digest_max_tokens()),
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -528,28 +575,59 @@ class SessionDigester:
         choices = data.get("choices") or []
         if not choices:
             raise RuntimeError("SessionDigester returned no choices")
-        content = str((choices[0].get("message") or {}).get("content") or "").strip()
-        return self._parse_digest_output(content, max_chars=max_chars)
+        choice0 = choices[0] or {}
+        finish_reason = str(choice0.get("finish_reason") or "").strip() or "unknown"
+        content = str((choice0.get("message") or {}).get("content") or "").strip()
+        if not content:
+            raise RuntimeError(
+                f"LLM returned empty session digest (finish_reason={finish_reason}, max_tokens={payload['max_tokens']})"
+            )
+        return self._parse_digest_bundle(content, max_chars=max_chars)
 
     @staticmethod
-    def _parse_digest_output(raw_text: str, *, max_chars: int) -> str:
+    def _parse_digest_bundle(raw_text: str, *, max_chars: int) -> Dict[str, Any]:
         s = str(raw_text or "").strip()
+        bundle: Dict[str, Any] = {
+            "digest": "",
+            "outcome": "routine",
+            "rejected_hint": "",
+            "has_spark": False,
+        }
         if not s:
-            return ""
-        # Strip optional markdown code fences around JSON
+            return bundle
         if s.startswith("```"):
             s = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", s)
             s = re.sub(r"\s*```$", "", s).strip()
         if s.startswith("{"):
             try:
                 obj = json.loads(s)
-                if isinstance(obj, dict) and obj.get("digest"):
-                    return sanitize_digest_text(str(obj["digest"]), max_chars=max_chars)
+                if isinstance(obj, dict):
+                    raw_d = str(obj.get("digest") or obj.get("summary") or "").strip()
+                    if raw_d:
+                        bundle["digest"] = sanitize_digest_text(raw_d, max_chars=max_chars)
+                    out_val = str(obj.get("outcome") or "routine").strip().lower()
+                    if out_val in ("decision", "corrected", "routine"):
+                        bundle["outcome"] = out_val
+                    rej_val = str(obj.get("rejected_hint") or "").strip()[:120]
+                    if bundle["outcome"] == "corrected" and rej_val:
+                        bundle["rejected_hint"] = rej_val
+                    spark_raw = obj.get("has_spark")
+                    if isinstance(spark_raw, bool):
+                        bundle["has_spark"] = spark_raw
+                    elif isinstance(spark_raw, str):
+                        bundle["has_spark"] = spark_raw.strip().lower() in ("1", "true", "yes")
+                    return bundle
             except Exception:
                 m = re.search(r'"digest"\s*:\s*"([^"]+)"', s)
                 if m:
-                    return sanitize_digest_text(m.group(1), max_chars=max_chars)
-        return sanitize_digest_text(s, max_chars=max_chars)
+                    bundle["digest"] = sanitize_digest_text(m.group(1), max_chars=max_chars)
+                    return bundle
+        bundle["digest"] = sanitize_digest_text(s, max_chars=max_chars)
+        return bundle
+
+    @classmethod
+    def _parse_digest_output(cls, raw_text: str, *, max_chars: int) -> str:
+        return str(cls._parse_digest_bundle(raw_text, max_chars=max_chars).get("digest") or "")
 
     def _run_session_digest(self, session_id: str) -> None:
         with self._lock:
@@ -568,12 +646,22 @@ class SessionDigester:
         existing = self.index.get_session_digest(session_id)
         prev_digest = str(existing.get("digest") or "") if existing else ""
         try:
-            digest_text = self._invoke_llm_digest(
+            res = self._invoke_llm_digest(
                 cfg,
                 workspace=str(buf.get("workspace") or ""),
                 prev_digest=prev_digest,
                 turns=list(buf["turns"]),
             )
+            if isinstance(res, dict):
+                digest_text = str(res.get("digest") or "").strip()
+                outcome = str(res.get("outcome") or "routine")
+                rejected_hint = str(res.get("rejected_hint") or "")
+                has_spark = bool(res.get("has_spark", False))
+            else:
+                digest_text = str(res or "").strip()
+                outcome = "routine"
+                rejected_hint = ""
+                has_spark = False
             if not digest_text:
                 raise ValueError("LLM returned empty session digest")
             now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -587,14 +675,24 @@ class SessionDigester:
                 source="llm",
                 updated_at=max(now_iso, str(buf.get("updated_at") or "")),
                 with_embeddings=True,
+                outcome=outcome,
+                rejected_hint=rejected_hint,
+                has_spark=has_spark,
+                artifact_refs=list(buf.get("artifact_refs") or []),
             )
             with self._lock:
                 self.llm_success_count += 1
                 self.last_error = ""
         except Exception as exc:
+            err_msg = str(exc)[:240]
             with self._lock:
                 self.llm_error_count += 1
-                self.last_error = str(exc)[:240]
+                self.last_error = err_msg
+            print(
+                f"[SessionDigester] WARN session={session_id[:12]} model={cfg.get('triage_model', '')} err={err_msg}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     def flush_session(self, session_id: str) -> None:
         """Synchronously flush a pending debounced session digest (useful in tests/admin ops)."""
@@ -627,6 +725,7 @@ class SessionDigester:
                 "triage_reasoning_effort": cfg["triage_reasoning_effort"] or None,
                 "debounce_seconds": cfg["debounce_seconds"],
                 "max_chars": cfg["max_chars"],
+                "max_tokens": cfg["max_tokens"],
                 "pending_timers": pending,
                 "heuristic_count": self.heuristic_count,
                 "llm_success_count": self.llm_success_count,

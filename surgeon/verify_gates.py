@@ -219,12 +219,20 @@ def run_structure_and_fact_gate(
     max_blast_ratio: float = 0.15,
     max_l0_lines: int = 135,
     allow_profile_edits: bool = False,
+    max_new_inspire_edges: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Gate 1: Verify structural invariants, blast-radius cap, profile isolation, and hard-fact conservation."""
+    """Gate 1: Verify structural invariants, blast-radius cap, profile isolation, REM inspire cap, and hard-fact conservation."""
     before_cards = _load_repo_cards(before_repo_dir)
     after_cards = _load_repo_cards(after_repo_dir)
     man = manifest if isinstance(manifest, dict) else {}
     dropped_facts = man.get("dropped_facts") if isinstance(man.get("dropped_facts"), list) else []
+    if max_new_inspire_edges is None:
+        try:
+            eff_max_inspires = max(0, int(os.environ.get("SURGEON_MAX_REM_INSPIRE_EDGES", "3")))
+        except ValueError:
+            eff_max_inspires = 3
+    else:
+        eff_max_inspires = max(0, int(max_new_inspire_edges))
 
     before_l1 = {
         s: c
@@ -423,6 +431,58 @@ def run_structure_and_fact_gate(
             }
         )
 
+    # 7. REM cross-domain inspires edge cap (<= eff_max_inspires) & cross_pollination_sparks schema check
+    def _extract_inspire_edges(cards_map: Dict[str, Dict[str, Any]]) -> Set[Tuple[str, str]]:
+        edges: Set[Tuple[str, str]] = set()
+        for src_slug, c in cards_map.items():
+            for rel in c.get("relations") or []:
+                if isinstance(rel, dict) and str(rel.get("type") or "").strip().lower() == "inspires":
+                    tgt = str(rel.get("to") or "").strip().lower()
+                    if tgt and tgt != src_slug:
+                        edges.add((src_slug, tgt))
+        return edges
+
+    before_inspires = _extract_inspire_edges(before_cards)
+    after_inspires = _extract_inspire_edges(after_cards)
+    new_inspire_edges = sorted(after_inspires - before_inspires)
+    if len(new_inspire_edges) > eff_max_inspires:
+        violations.append(
+            {
+                "rule": "rem_inspire_edge_cap_exceeded",
+                "message": f"Added {len(new_inspire_edges)} new `inspires` edges (limit {eff_max_inspires})",
+                "limit": eff_max_inspires,
+                "items": [{"source": s, "target": t} for s, t in new_inspire_edges],
+            }
+        )
+
+    raw_sparks = man.get("cross_pollination_sparks")
+    spark_errors: List[str] = []
+    valid_sparks_count = 0
+    if raw_sparks is not None:
+        if not isinstance(raw_sparks, list):
+            spark_errors.append("cross_pollination_sparks must be a list")
+        else:
+            for idx_s, sp in enumerate(raw_sparks):
+                if not isinstance(sp, dict):
+                    spark_errors.append(f"spark[{idx_s}] must be an object")
+                    continue
+                if not str(sp.get("insight") or "").strip():
+                    spark_errors.append(f"spark[{idx_s}] missing non-empty insight")
+                    continue
+                for sk in ("source_slug", "target_slug"):
+                    sv = str(sp.get(sk) or "").strip().lower()
+                    if sv and sv not in after_cards:
+                        spark_errors.append(f"spark[{idx_s}] references unknown {sk}: {sv}")
+                valid_sparks_count += 1
+    if spark_errors:
+        violations.append(
+            {
+                "rule": "invalid_cross_pollination_sparks",
+                "message": "; ".join(spark_errors[:10]),
+                "items": spark_errors[:10],
+            }
+        )
+
     passed = len(violations) == 0
     return {
         "gate": "gate1_structure_and_hard_facts",
@@ -435,6 +495,9 @@ def run_structure_and_fact_gate(
         "added_l1": added_l1,
         "deleted_l1": deleted_l1,
         "l0_line_count": after_l0_lines,
+        "new_inspire_edges": [{"source": s, "target": t} for s, t in new_inspire_edges],
+        "max_new_inspire_edges": eff_max_inspires,
+        "cross_pollination_sparks_count": valid_sparks_count,
         "justified_dropped_facts": justified_drops,
         "dropped_unaccounted_facts": dropped_unaccounted,
         "violations": violations,
@@ -564,6 +627,7 @@ def run_shadow_recall_diff(
     top_k: int = 5,
     min_score: float = 0.35,
     hit_threshold: float = 0.45,
+    retired_strong_threshold: float = 0.62,
     max_score_drop: float = 0.12,
     max_allowed_regressions: int = 0,
 ) -> Dict[str, Any]:
@@ -641,10 +705,28 @@ def run_shadow_recall_diff(
                 if b_slug and b_score >= hit_threshold:
                     acceptable = canon_map.get(b_slug, {b_slug})
                     matched_after = [it for it in a_l1 if it["slug"] in acceptable]
+                    expected_set = (
+                        {str(s).strip().lower() for s in (item.get("expected_slugs") or []) if str(s).strip()}
+                        if isinstance(item, dict)
+                        else set()
+                    )
+                    after_b_card = after_cards.get(b_slug) or {}
+                    was_intentionally_retired = bool(
+                        after_b_card.get("superseded_by") or after_b_card.get("status") == "abandoned"
+                    )
                     if not matched_after:
-                        status = "regression"
-                        reason = f"target_dropped({b_slug}@{b_score:.2f} missing from after top-{top_k})"
-                        score_delta = round(-b_score, 4)
+                        if (
+                            was_intentionally_retired
+                            and b_score < retired_strong_threshold
+                            and b_slug not in expected_set
+                        ):
+                            status = "retired_weak_noise"
+                            reason = f"retired_weak_hit_cleared({b_slug}@{b_score:.2f}<{retired_strong_threshold:.2f})"
+                            score_delta = 0.0
+                        else:
+                            status = "regression"
+                            reason = f"target_dropped({b_slug}@{b_score:.2f} missing from after top-{top_k})"
+                            score_delta = round(-b_score, 4)
                     else:
                         best_m = max(matched_after, key=lambda x: float(x["score"]))
                         score_delta = round(float(best_m["score"]) - b_score, 4)

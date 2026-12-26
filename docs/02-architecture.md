@@ -27,11 +27,11 @@ flowchart TB
         GW["HTTPS Reverse Proxy + Private DNS / Tailscale<br/>Private LAN/Tailnet Zero-Friction or Optional Bearer Auth"]
     end
 
-    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v4.3.1)"]
+    subgraph HUB["DreamWiki Container (Single Python 3.12 Docker Service · v4.4.0)"]
         direction TB
-        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (UI) · /health · /client/* · /l0-index?include_recent=true · /pulse-delta · /recall · /raw/search · /ingest<br/>/cards · /graph · /quarantine/* · /audit/{stale,health,telemetry,baseline,surgeon-watermark} · /connectors/* · /mcp"]
-        RET["Coordinate-First Dual-Tier + L2.5 Engine (indexer.py + embeddings.py + session_digester.py)<br/>Voice Clause-MaxSim · High/Weak [MemPtr]/[MemPtr?] · L2.5 Session Digests + [Pulse Delta]<br/>7-Predicate numpy PPR + float16 SQLite Vectors + Smooth volatile Decay"]
-        XRAY["0-LLM Brain X-Ray & Auto-Bootstrap (health_xray.py + server.py)<br/>P98 Dupes · IQR/P90 Bloat · Triple-AND Surgeon Gate · Safe Empty-Repo Bootstrap"]
+        HTTP["FastAPI Server (:8788) + Optional Bearer Auth + Git RLock<br/>/ (UI) · /health · /client/* · /l0-index?workspace&include_recent=true · /pulse-delta · /recall · /raw/search · /ingest<br/>/cards/{slug}/{verify,flag-stale} · /graph · /quarantine/* · /audit/{stale,health,sparks,telemetry,baseline,surgeon-watermark} · /connectors/* · /mcp"]
+        RET["Clean-Room Matrix Recall + L2.5 Sidecar (indexer.py + embeddings.py + session_digester.py)<br/>Cached NumPy Q@R.T · Pure L1 High-Confidence Gate · 3 Objective Buoys · Live L0 Compiler<br/>7-Predicate numpy PPR + float16 SQLite Vectors + Decision 21d Volatile Decay"]
+        XRAY["0-LLM Brain X-Ray & Auto-Bootstrap (health_xray.py + server.py)<br/>P98 Dupes · Linked Recency Skew · Flagged Stale · Dual-Channel Surgeon Gate · Safe Bootstrap"]
         QUAR["Quarantine & Tiered Gate (quarantine.py)<br/>/data/index/quarantine/ · Injection Detector<br/>4-Gate index.md Auto-Pass Evaluator"]
         CONN["Connectors (connectors.py)<br/>Gitea Incremental Sync · SSRF-Guarded Quick-Clip (2MB Cap)"]
         INBOX["Redacted Inbox Queue<br/>inbox/pending/*.json -> archive/ | failed_batches/"]
@@ -61,8 +61,8 @@ flowchart TB
 
     HOOK -- "HTTP JSON (<800ms · 0-RTT Drift Guard)" --> GW
     PI -- "HTTP JSON + MCP" --> GW
-    AGY -. "Streamable HTTP MCP (/mcp, 12 tools)" .-> GW
-    CDX -. "Streamable HTTP MCP (/mcp, 12 tools)" .-> GW
+    AGY -. "Streamable HTTP MCP (/mcp, 13 tools)" .-> GW
+    CDX -. "Streamable HTTP MCP (/mcp, 13 tools)" .-> GW
     GW --> HTTP
     REPO <-- "SSH Push/Pull" --> GIT
     DREAM -- "2-Stage JSON Consolidation" --> LLM
@@ -266,21 +266,23 @@ relations:
 
 ### REST Endpoints
 - `GET /` — Self-contained zero-CDN **60fps Dark Optical-Glass Knowledge Constellation UI** (`UI_LOCALE=en|zh-CN`, live PPR photon-pulse visualizer, `V2` observation-age rings & `freshness_factor` gauges, `T1` hollow rings, conditional Quarantine review modal, and slide-over Markdown/2-hop inspector).
-- `GET /health` — JSON health check (`version: "4.3.0"`, `client_version: "4.3.0"`, `bootstrapped`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_*`, `l3_archive_*`, `l25_digests`, `session_digester`, `index_auto_pass_max_ratio`, `default_recall_format`, `recent_pulse_hours`, `auth_enabled`, `embed_status`, `l3_raw_*`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
-- `GET /client/{asset:path}` — Read-only whitelisted client distribution (`mem_hook.py`, `install.sh`, `install.ps1`, `pi/memory-hub.ts`) with `X-DreamWiki-Client-Version` header and strict path-traversal rejection (`404`).
-- `GET /l0-index` — Cached `index.md` text plus `client_version`; optional `?include_recent=true&recent_hours=72` appends upgraded 72h pulse (preferring L2.5 `session_digests` over raw pending turns) and `recent_pulse_cursor`.
+- `GET /health` — JSON health check (`version: "4.4.0"`, `client_version: "4.4.0"`, `bootstrapped`, `repo_head`, `doc_count`, `edge_count`, `stale_count`, `volatile_*`, `l3_archive_*`, `l25_digests`, `session_digester`, `index_auto_pass_max_ratio`, `default_recall_format`, `recent_pulse_hours`, `auth_enabled`, `embed_status`, `l3_raw_*`, `pending_inbox`, `pending_quarantine`, `dream` & `connectors` status).
+- `GET /client/{asset:path}` — Read-only whitelisted client distribution (`mem_hook.py`, `setup.py`, `install.sh`, `install.ps1`, `pi/memory-hub.ts`) with `X-DreamWiki-Client-Version` header and strict path-traversal rejection (`404`).
+- `GET /l0-index` — Cached `index.md` text plus `client_version`; optional `?workspace=<path>` adds `[current]` soft focus without hiding cross-project cards; optional `?include_recent=true&recent_hours=72` appends upgraded 72h pulse and `recent_pulse_cursor`.
 - `GET /pulse-delta` — Returns a 1-line `[Pulse Delta]` summary and updated `pulse_cursor` for cross-room activity newer than `?since=<cursor>` (excluding `exclude_session_id`).
-- `POST /recall` — Hybrid + Voice Clause-MaxSim + PPR + smooth `volatile` decay recall with Quiet Gate, tiered High (`[MemPtr]`) / Weak (`[MemPtr?]`) confidence pointers, `exclude_session_id`, `exclude_slugs`, `exclude_raw_refs`, optional piggybacked `pulse_since` -> 1-line `pulse_delta`/`pulse_cursor`, `recall_format` (`pointer` | `excerpt`, server default `excerpt`), `freshness_factor`, and JIT `formatted_hint`.
+- `POST /recall` — Matrix-vectorized hybrid + PPR + smooth `volatile` decay recall with Quiet Gate, Clean-Room pure-L1 default in `pointer` mode (`RECALL_L1_MIN_CAL_VEC=0.55`, `RECALL_WEAK_HINT_ENABLED=false`, `RECALL_CLAUSE_MAX_COUNT=0`, `RECALL_POINTER_INCLUDE_RAW=never`, all env-reversible), `exclude_session_id`, `exclude_slugs`, `exclude_raw_refs`, optional `pulse_since`, `recall_format` (`pointer` | `excerpt`), `freshness_factor`, and JIT `formatted_hint`.
 - `POST /raw/search` — Explicit full-power L3 cold-tier raw transcript search (supports `date_from`, `date_to`, `workspace`, `tier`; never excludes current session by default).
-- `POST /ingest` — Redacted, 30s-deduplicated enqueue into `inbox/pending/` (`202 Accepted`).
+- `POST /ingest` — Redacted, 30s-deduplicated enqueue into `inbox/pending/` (`202 Accepted`) + debounced L2.5 `SessionDigester` with 3 objective buoys (`outcome`, `has_spark`, `artifact_refs`).
 - `GET /graph` — Full node/edge constellation graph snapshot including `trust`, `volatility`, `age_days`, `is_stale`, `freshness_factor`, and typed predicates.
-- `GET /cards/{slug}` & `POST /cards` — Direct read or safe-YAML upsert of a wiki card (returns `409 Conflict` on cross-category slug collision; refreshes only changed card embeddings).
-- `POST /cards/{slug}/verify` — Optional 1-click verify: refreshes `verified_at` to today and upgrades `trust: user_verified` while preserving card body and `relations:` verbatim.
-- `GET /audit/stale` — Lists `volatile` cards exceeding `VOLATILE_STALE_DAYS` (default `60`) with `age_days` and live `freshness_factor`.
-- `GET /audit/health` — Runs the zero-LLM quantile-adaptive full-brain X-Ray (`server/health_xray.py`): P98 unlinked cosine duplicate candidates, IQR/P90 bloated L1 cards, orphan/cold cards, L0 drift/line budget, L0 section audit bundles, and the triple-AND Deep Dream trigger gate (`cooldown >= 3d`, `touched L1 >= 8`, `findings >= 1`).
-- `GET /audit/telemetry?days=7` — Zero-privacy SQLite recall tier shares (L1/L2/L3), card CTR (`card_usage_stats`), and P50/P95 recall latency (`recall_events`).
+- `GET /cards/{slug}` & `POST /cards` — Direct read or safe-YAML upsert of a wiki card (supports optional `l0_summary` triggering deterministic `compile_l0_index()`).
+- `POST /cards/{slug}/verify` — Optional 1-click verify: refreshes `verified_at` to today, upgrades `trust: user_verified`, and clears any open stale flag.
+- `POST /cards/{slug}/flag-stale` — Records explicit negative feedback flagging an outdated/superseded card for Deep Dream Surgeon audit.
+- `GET /audit/stale` — Lists `volatile` cards exceeding `VOLATILE_STALE_DAYS` (default `60`) or `DECISION_VOLATILE_STALE_DAYS` (default `21` for `decisions`/toolchain cards).
+- `GET /audit/sparks` — Read-only listing of recent `has_spark=true` and `outcome=corrected` sidecar buoys for Deep Dream REM fusion.
+- `GET /audit/health` — Runs the zero-LLM quantile-adaptive full-brain X-Ray (`server/health_xray.py`): P98 unlinked cosine duplicates, linked recency skew (`<=7d` vs stale `>=14d`), `flagged_stale_cards`, IQR/P90 bloated L1 cards, orphan/cold cards, L0 drift/line budget, section audit bundles, and the **dual-channel** Deep Dream trigger gate (Semantic Metabolism + Structural Emergency).
+- `GET /audit/telemetry?days=7` — Zero-privacy SQLite recall tier shares (L1/L2/L3), card CTR (`card_usage_stats`), autonomous `direct_read_share`, and P50/P95 recall latency (`recall_events`).
 - `POST /audit/baseline` — Exports (and optionally saves) an immutable, zero-privacy `dreamwiki.brain_baseline.v1` snapshot for 7-day cycle comparisons.
-- `POST /audit/surgeon-watermark` — Records the latest merged Deep Dream surgeon timestamp and base commit SHA used by the triple-AND trigger gate.
+- `POST /audit/surgeon-watermark` — Records the latest merged Deep Dream surgeon timestamp and base commit SHA used by the dual-channel trigger gate.
 - `GET /quarantine`, `POST /quarantine/{id}/approve`, `POST /quarantine/{id}/reject` — Inspect, approve (writing to repo + incremental reindex + Git push), or discard staged external clips and high-impact diff proposals.
 - `POST /connectors/clip` — SSRF-hardened (http/https only, DNS IP validation across every redirect hop, 2 MB body cap) Web/Text Quick-Clip routed directly into Quarantine.
 - `POST /connectors/gitea/sync` — Incremental Gitea repository metadata sync into inbox.
@@ -288,7 +290,7 @@ relations:
 - `GET /dream/status`, `POST /dream/test-llm`, `POST /dream/trigger?dry_run=true|false`.
 
 ### Native Streamable HTTP MCP Endpoint (`POST /mcp`)
-Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **12 tools**:
+Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **13 tools**:
 1. `memory_index` — Read L0 `index.md`.
 2. `memory_search` — Hybrid semantic + keyword + weighted directed `numpy` PPR search (`force=true`, bypasses Quiet Gate, includes JIT epistemic hints).
 3. `memory_search_raw` — Explicit L3 cold-tier raw transcript search by query, date range, workspace, or tier (retains current session for post-compaction detail recovery).
@@ -300,7 +302,8 @@ Implements MCP JSON-RPC 2.0 (`2025-03-26` Streamable HTTP transport) exposing **
 9. `memory_quarantine` — List, approve, or reject pending Quarantine items.
 10. `memory_verify_card` — Refresh `verified_at` to today and upgrade `trust: user_verified` without altering card body or `relations:`.
 11. `memory_audit_stale` — List aged `volatile` cards exceeding `VOLATILE_STALE_DAYS` with live `freshness_factor`.
-12. `memory_audit_health` — Run the 0-LLM quantile-adaptive brain X-Ray and inspect the triple-AND Deep Dream trigger gate.
+12. `memory_audit_health` — Run the 0-LLM quantile-adaptive brain X-Ray (including linked recency skew & flagged stale cards) and inspect the dual-channel Deep Dream trigger gate.
+13. `memory_flag_stale` — Record negative feedback flagging an outdated or superseded card directly into the X-Ray queue for Deep Dream Surgeon audit.
 
 ---
 
@@ -321,16 +324,20 @@ In `v4.2`, long-term knowledge hygiene is strictly split into **Eyes** (zero-LLM
 
 ---
 
-## 8. v4.3 Voice Recall, L2.5 Session Digest Pulse & v4.3.1 Turnkey Distribution
+## 8. v4.3–v4.4 Clean-Room Recall, Raw-SSOT Buoys, Live L0 & REM Deep Dream
 
-1. **Deterministic Voice Clause-MaxSim (`server/indexer.py`)**:
-   - Prompts longer than `55` characters are split deterministically at clause boundaries (with query-side colloquial filler stripping) into 2–4 clean clauses and embedded in **one batched `embed_queries()` HTTP call** (`1` RTT instead of `N` RTTs).
-   - Candidate cards and chunks take the maximum similarity across the full query and individual clauses, recovering tail topics buried inside rambling dictated prompts while keeping short queries on the zero-overhead fast path.
-2. **Tiered High / Weak Confidence Gate & Zero-Privacy CTR Telemetry**:
-   - `pointer` mode classifies hits into High-confidence (`[MemPtr]`) and Weak-confidence (`[MemPtr?]`, `RECALL_WEAK_HINT_ENABLED=true`) tiers while preserving L1 slot protection and the `<= 2` lines / `<= 320` chars budget.
-   - `recall_events` and `recall_bucket_stats` record tiered hit rates, card CTR, and latency without storing raw query prose.
-3. **Stop-Hook Debounced L2.5 `SessionDigester` (`server/session_digester.py`) & `[Pulse Delta]`**:
-   - On `/ingest` (skipping subagent turns with empty human input), `SessionDigester` writes an instant zero-LLM heuristic placeholder (`build_heuristic_digest`) and schedules a 120-second per-session debounced background call to `DREAM_TRIAGE_MODEL` that compresses rapid turn bursts into a single `<= 45`-char rolling status digest (fail-open to heuristic on error).
-   - L2.5 `session_digests` are indexed alongside L3 `raw_pending` (deduplicated per session so a room never duplicates itself), upgrade `GET /l0-index?include_recent=true` with `recent_pulse_cursor`, and allow long-running sessions to piggyback a 1-line `[Pulse Delta]` via `POST /recall(pulse_since=...)` after a 15-minute cooldown without invalidating the prefix-cached L0 block.
-4. **Turnkey Packaging, Safe Bootstrap & Client Drift Guard (v4.3.1)**:
-   - Unified root-context `server/Dockerfile`, triple-guarded empty-repo `wiki-template/` bootstrap (`ensure_bootstrap_repo`), whitelisted `GET /client/*` distribution, zero-extra-RTT 24h client drift warning in `mem_hook.py`, and physically isolated two-container Clean-Room E2E (`tests/e2e/`) — see [07 · Dual-Channel CI/CD & Clean-Room E2E](07-ci-and-cleanroom-e2e.md).
+1. **Matrix Vectorized Recall & Clean-Room Mid-Turn Gate (v4.4)**:
+   - `MemoryIndex` caches contiguous `float32` matrices for L3 (`raw_vecs`) and L2.5 (`l25_vecs`), replacing Python dot-product loops with one BLAS `Q @ R.T` call (`<25ms` on 4K+ vectors).
+   - Default `pointer` recall narrows to high-confidence pure L1 (`RECALL_L1_MIN_CAL_VEC=0.55`, `RECALL_WEAK_HINT_ENABLED=false`, `RECALL_CLAUSE_MAX_COUNT=0`, `RECALL_POINTER_INCLUDE_RAW=never`, all env-reversible), preserving PPR 1-hop (`inspires`/`governs`) and full `memory_search_raw` forensic drill-down.
+   - Client hooks (`mem_hook.py` & `pi/memory-hub.ts`) separate connect vs. read timeouts (zero replay on slow `POST /recall`), default cross-room `pulse_since` off, and support workspace opt-out (`disabled_workspaces`, `.dreamwiki-ignore`, `DREAMWIKI_HOOK_SILENT=1`).
+2. **Sidecar 3 Objective Buoys (`server/session_digester.py`) & Dream Guardrails**:
+   - Hardened `SessionDigester` (`DIGEST_MAX_TOKENS=512`, `DIGEST_MAX_CHARS=72`, structured stderr error logging) emits 3 objective post-hoc buoys (`outcome`, `has_spark`, `artifact_refs`) into SQLite `session_digests` while keeping raw transcripts as the sole SSOT.
+   - Nightly `DreamWorker` consumes `outcome=routine` to prevent unverified `validated` promotion and feeds `outcome=corrected` `rejected_hint` into conflict candidate retrieval.
+3. **Deterministic Live L0 Compiler & Workspace Soft-Focus**:
+   - L1 cards support `l0_summary` frontmatter; `compile_l0_index()` deterministically refreshes `index.md` in-place, retires `superseded_by` cards, and updates the declared card count.
+   - `GET /l0-index?workspace=<path>` marks matching cards with `[current]` while keeping 100% of cross-project cards visible.
+4. **Dual-Channel X-Ray & Unlocked Opus REM Deep Dream (`server/health_xray.py`, `surgeon/`)**:
+   - Rewrites trigger gating into **Semantic Metabolism** (`>=3d` & `>=8` touched L1 OR flagged/corrected feedback) + **Structural Emergency** (including `stale_volatile_cards` & `linked_recency_skew` pairs), shortens `decisions`/toolchain `volatile` expiry to 21 days, and adds `memory_flag_stale`.
+   - `surgeon/` (`dreamwiki-ro sparks`, `SKILL.md`, `verify_gates.py`) supports Opus 5.5 High dual-mission cycles: anti-poisoning metabolism + controlled REM cross-domain sparks (`<=3` new `inspires` edges per cycle, enforced by Gate 1).
+5. **Turnkey Packaging, Safe Bootstrap & Client Drift Guard (v4.3.1+)**:
+   - Unified root-context `server/Dockerfile`, triple-guarded empty-repo `wiki-template/` bootstrap (`ensure_bootstrap_repo`), whitelisted `GET /client/*` distribution, zero-extra-RTT 24h client drift warning, and physically isolated Clean-Room E2E (`tests/e2e/`) — see [07 · Dual-Channel CI/CD & Clean-Room E2E](07-ci-and-cleanroom-e2e.md).

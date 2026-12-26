@@ -113,6 +113,8 @@ def v41_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GIT_REMOTE_URL", "")
     monkeypatch.setenv("DREAM_ENABLED", "false")
     monkeypatch.setenv("L3_RAW_ENABLED", "true")
+    monkeypatch.setenv("RECALL_POINTER_INCLUDE_RAW", "auto")
+    monkeypatch.setenv("RECALL_L1_MIN_CAL_VEC", "0.0")
     monkeypatch.delenv("MEMORY_RECALL_FORMAT", raising=False)
     monkeypatch.delenv("RECENT_PULSE_HOURS", raising=False)
     monkeypatch.delenv("EMBED_ENDPOINTS", raising=False)

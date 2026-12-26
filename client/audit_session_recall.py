@@ -26,9 +26,11 @@ PULSE_TAG = "<personal_memory_recent_pulse>"
 BROWSER_CKPT_MARKER = "# Browser Session Checkpoint"
 EXCERPT_MARKER = "[Personal Memory Recall"
 POINTER_MARKER = "[MemPtr]"
+WEAK_POINTER_MARKER = "[MemPtr?]"
+WIKILINK_SLUG_RE = re.compile(r"\[\[([^\]|#]+)")
 L3_MARKER_RE = re.compile(r"\[L3\s*[·\-]|L3-pending|L3-raw")
 MCP_MEM_TOOL_RE = re.compile(
-    r"\b(memory_index|memory_search_raw|memory_search|memory_read|memory_graph|memory_write|memory_dream|memory_clip|memory_quarantine|memory_verify_card|memory_audit_stale)\b"
+    r"\b(memory_index|memory_search_raw|memory_search|memory_read|memory_graph|memory_write|memory_dream|memory_clip|memory_quarantine|memory_verify_card|memory_audit_stale|memory_audit_health|memory_flag_stale)\b"
 )
 
 
@@ -81,6 +83,38 @@ def _extract_first_timestamp(path: Path) -> Optional[datetime.datetime]:
                             return dt
     except OSError:
         return None
+    return None
+
+
+def _extract_memory_read_target(tc: Dict[str, Any]) -> Optional[str]:
+    """Return requested slug/target if tool_call invokes memory_read, else None."""
+    tc_name = str(tc.get("name") or tc.get("tool_name") or "").strip()
+    args = tc.get("args") or tc.get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            args = {}
+    if not isinstance(args, dict):
+        args = {}
+
+    if tc_name == "memory_read":
+        raw = _decode_arg_str(args.get("target") or args.get("slug") or "")
+        return Path(raw.strip("[]")).stem.lower() if raw else ""
+
+    if tc_name == "call_mcp_tool":
+        tn = _decode_arg_str(args.get("ToolName") or args.get("tool_name") or "")
+        if tn == "memory_read":
+            inner = args.get("Arguments") or args.get("arguments") or {}
+            if isinstance(inner, str):
+                try:
+                    inner = json.loads(inner)
+                except Exception:
+                    inner = {}
+            if isinstance(inner, dict):
+                raw = _decode_arg_str(inner.get("target") or inner.get("slug") or "")
+                return Path(raw.strip("[]")).stem.lower() if raw else ""
+            return ""
     return None
 
 
@@ -150,6 +184,9 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
     recall_injections = 0
     recall_chars = 0
     pointer_injections = 0
+    high_pointer_injections = 0
+    weak_pointer_injections = 0
+    weak_only_pointer_injections = 0
     excerpt_injections = 0
     l3_hits = 0
     l3_self_echo_hits = 0
@@ -159,6 +196,9 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
     pending_checkpoint = False
     mcp_memory_calls = 0
     mcp_memory_errors = 0
+    memory_read_calls = 0
+    no_pointer_direct_read_calls = 0
+    surfaced_pointer_slugs: set = set()
     pending_tool_is_mcp: List[bool] = []
     first_dt = _extract_first_timestamp(path)
 
@@ -206,20 +246,33 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
                 if pending_checkpoint:
                     checkpoint_recovered_count += 1
                     pending_checkpoint = False
-            is_pointer = POINTER_MARKER in content
+            has_high_pointer = POINTER_MARKER in content
+            has_weak_pointer = WEAK_POINTER_MARKER in content
+            is_pointer = has_high_pointer or has_weak_pointer
             is_excerpt = EXCERPT_MARKER in content
             if is_pointer or is_excerpt:
                 recall_injections += 1
                 recall_chars += len(content)
                 if is_pointer:
                     pointer_injections += 1
+                    if has_high_pointer:
+                        high_pointer_injections += 1
+                    if has_weak_pointer:
+                        weak_pointer_injections += 1
+                        if not has_high_pointer:
+                            weak_only_pointer_injections += 1
                 if is_excerpt:
                     excerpt_injections += 1
+                for m in WIKILINK_SLUG_RE.findall(content):
+                    sl = Path(str(m).strip()).stem.lower()
+                    if sl:
+                        surfaced_pointer_slugs.add(sl)
                 if L3_MARKER_RE.search(content):
                     # Count L3 bullet lines inside this recall block
                     l3_lines = [
                         row for row in content.splitlines()
-                        if L3_MARKER_RE.search(row) and (row.lstrip().startswith("-") or POINTER_MARKER in row)
+                        if L3_MARKER_RE.search(row)
+                        and (row.lstrip().startswith("-") or POINTER_MARKER in row or WEAK_POINTER_MARKER in row)
                     ]
                     hit_cnt = max(1, len(l3_lines))
                     l3_hits += hit_cnt
@@ -250,6 +303,11 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
                     pending_tool_is_mcp.append(is_mem)
                     if is_mem:
                         mcp_memory_calls += 1
+                        read_target = _extract_memory_read_target(tc)
+                        if read_target is not None:
+                            memory_read_calls += 1
+                            if not read_target or read_target not in surfaced_pointer_slugs:
+                                no_pointer_direct_read_calls += 1
             continue
 
         if etype in ("GENERIC", "MCP_TOOL") and pending_tool_is_mcp:
@@ -271,6 +329,15 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
             MCP_MEM_TOOL_RE.search(tool_name) or MCP_MEM_TOOL_RE.search(content)
         ):
             mcp_memory_calls += 1
+            if tool_name == "memory_read" or "memory_read" in content:
+                memory_read_calls += 1
+                args_obj = obj.get("arguments") or obj.get("args") or {}
+                raw_tgt = ""
+                if isinstance(args_obj, dict):
+                    raw_tgt = _decode_arg_str(args_obj.get("target") or args_obj.get("slug") or "")
+                tgt_slug = Path(raw_tgt.strip("[]")).stem.lower() if raw_tgt else ""
+                if not tgt_slug or tgt_slug not in surfaced_pointer_slugs:
+                    no_pointer_direct_read_calls += 1
             if "Card not found:" in content or obj.get("isError") is True:
                 mcp_memory_errors += 1
         elif etype in ("TOOL_RESULT", "MCP_RESULT") and (
@@ -290,6 +357,9 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
         "recall_injections": recall_injections,
         "recall_chars": recall_chars,
         "pointer_injections": pointer_injections,
+        "high_pointer_injections": high_pointer_injections,
+        "weak_pointer_injections": weak_pointer_injections,
+        "weak_only_pointer_injections": weak_only_pointer_injections,
         "excerpt_injections": excerpt_injections,
         "l3_hits": l3_hits,
         "l3_self_echo_hits": l3_self_echo_hits,
@@ -298,6 +368,8 @@ def _analyze_transcript(path: Path) -> Dict[str, Any]:
         "browser_checkpoint_count": browser_checkpoint_count,
         "mcp_memory_calls": mcp_memory_calls,
         "mcp_memory_errors": mcp_memory_errors,
+        "memory_read_calls": memory_read_calls,
+        "no_pointer_direct_read_calls": no_pointer_direct_read_calls,
     }
 
 
@@ -335,6 +407,9 @@ def compute_metrics(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
     recall_injections = sum(s["recall_injections"] for s in human)
     recall_chars = sum(s["recall_chars"] for s in human)
     pointer_injections = sum(s["pointer_injections"] for s in human)
+    high_pointer_injections = sum(s.get("high_pointer_injections", 0) for s in human)
+    weak_pointer_injections = sum(s.get("weak_pointer_injections", 0) for s in human)
+    weak_only_pointer_injections = sum(s.get("weak_only_pointer_injections", 0) for s in human)
     excerpt_injections = sum(s["excerpt_injections"] for s in human)
 
     l3_hits = sum(s["l3_hits"] for s in human)
@@ -352,6 +427,9 @@ def compute_metrics(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     mcp_calls = sum(s["mcp_memory_calls"] for s in sessions)
     mcp_errors = sum(s["mcp_memory_errors"] for s in sessions)
+    memory_read_calls = sum(s.get("memory_read_calls", 0) for s in sessions)
+    direct_read_calls = sum(s.get("no_pointer_direct_read_calls", 0) for s in sessions)
+    direct_read_ratio = round(direct_read_calls / memory_read_calls, 4) if memory_read_calls else 0.0
 
     return {
         "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -365,6 +443,9 @@ def compute_metrics(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
         "subagent_l0_kb": round(subagent_l0_chars / 1024.0, 2),
         "recall_injections": recall_injections,
         "pointer_injections": pointer_injections,
+        "high_pointer_injections": high_pointer_injections,
+        "weak_pointer_injections": weak_pointer_injections,
+        "weak_only_pointer_injections": weak_only_pointer_injections,
         "excerpt_injections": excerpt_injections,
         "preinvocation_trigger_rate": round(recall_injections / max(1, human_turns), 4),
         "avg_recall_chars": round(recall_chars / max(1, recall_injections), 1) if recall_injections else 0.0,
@@ -379,6 +460,9 @@ def compute_metrics(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
         "browser_checkpoint_count": browser_checkpoints,
         "mcp_memory_calls": mcp_calls,
         "mcp_memory_errors": mcp_errors,
+        "memory_read_calls": memory_read_calls,
+        "direct_read_calls": direct_read_calls,
+        "direct_read_ratio": direct_read_ratio,
     }
 
 
@@ -389,12 +473,12 @@ def _format_summary(metrics: Dict[str, Any]) -> str:
         "=== DreamWiki AGY Session Memory Telemetry Audit ===",
         f"Sessions          : {metrics['total_sessions']} total ({metrics['human_sessions']} human, {metrics['subagent_sessions']} subagent)",
         f"Human turns       : {metrics['human_turns']}",
-        f"Recall injections : {metrics['recall_injections']} (trigger={metrics['preinvocation_trigger_rate']*100:.1f}%, pointer={metrics['pointer_injections']}, excerpt={metrics['excerpt_injections']})",
+        f"Recall injections : {metrics['recall_injections']} (trigger={metrics['preinvocation_trigger_rate']*100:.1f}%, pointer={metrics['pointer_injections']} [high={metrics.get('high_pointer_injections', 0)}, weak_only={metrics.get('weak_only_pointer_injections', 0)}], excerpt={metrics['excerpt_injections']})",
         f"Recall payload    : {metrics['avg_recall_kb']:.3f} KB/hit ({metrics['avg_recall_kb_per_turn']:.3f} KB/turn)",
         f"L3 self-echo      : {metrics['l3_self_echo_hits']}/{metrics['l3_hits']} ({metrics['l3_self_echo_rate']*100:.1f}%)",
         f"Subagent L0 waste : {metrics['subagent_l0_injections']} injections ({metrics['subagent_l0_kb']:.2f} KB)",
         f"CHECKPOINT recov. : {metrics['checkpoint_recovered_count']}/{metrics['checkpoint_count']} ({metrics['checkpoint_recovery_rate']*100:.1f}%){ckpt_suffix}",
-        f"MCP memory_*      : {metrics['mcp_memory_calls']} calls, {metrics['mcp_memory_errors']} errors",
+        f"MCP memory_*      : {metrics['mcp_memory_calls']} calls, {metrics['mcp_memory_errors']} errors | direct_read={metrics.get('direct_read_calls', 0)}/{metrics.get('memory_read_calls', 0)} ({metrics.get('direct_read_ratio', 0.0)*100:.1f}%)",
     ]
     return "\n".join(lines)
 

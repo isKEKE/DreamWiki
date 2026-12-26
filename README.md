@@ -90,15 +90,15 @@ Matches exact `## Section` excerpts on governed L1 cards, synthesizes debounced 
 <tr>
 <td width="50%" valign="top">
 
-**Sub-20ms Voice Clause-MaxSim + `numpy` PPR Recall**  
-Fuses bilingual SQLite FTS5, single-batch voice clause splitting (`>55` chars), persistent `float16` embeddings, tiered `[MemPtr]`/`[MemPtr?]` confidence slots, and 7-predicate weighted directed PPR (~0.5ms) with zero graph database required.  
+**Clean-Room Sub-25ms Matrix Recall + `numpy` PPR (v4.4)**  
+Vectorizes L3/L2.5 similarity via cached NumPy `Q @ R.T` GEMM, defaults mid-turn `PreInvocation` to high-confidence pure L1 (`cal_vec >= 0.55` + PPR 1-hop `inspires`/`governs`), and keeps explicit `memory_search_raw` forensic drill-down intact.  
 → [Architecture & Scoring](docs/02-architecture.md)
 
 </td>
 <td width="50%" valign="top">
 
-**Two-Layer Self-Healing & Clean-Room Surgeon**  
-`timeless` & `evolving` cards never decay; volatile notes decay smoothly with JIT hints. Nightly Dream resolves `supersedes` conflicts, while 0-LLM quantile X-Ray ("Eyes") + optional decoupled Clean-Room Docker Surgeon ("Hands") prevent long-term bloat.  
+**Raw-SSOT Buoys, Live L0 & REM Deep Dream Surgeon**  
+120s debounced sidecar attaches 3 objective buoys (`outcome`/`has_spark`/`artifact_refs`) without copying external docs; L1 `l0_summary` deterministically compiles `index.md` with workspace soft-focus; dual-channel X-Ray unlocks Opus 5.5 High Deep Dream for anti-poisoning metabolism + controlled REM cross-domain sparks (`<=3` `inspires` edges).  
 → [Operations & Tuning](docs/05-operations-and-tuning.md)
 
 </td>
@@ -113,8 +113,8 @@ Starts in one command with prebuilt `amd64`/`arm64` GHCR images and safe empty-r
 </td>
 <td width="50%" valign="top">
 
-**Coordinate-First Hooks + 12 MCP Tools + Drift Guard (v4.3)**  
-Thin hooks default to `pointer` (`<= 2` lines, `min_score=0.62`, zero self-echo, lazy AGY L0, `CHECKPOINT` recovery, and 0-RTT 24h client drift alerts); `/client/*` hosts adapters directly and `/mcp` exposes 12 tools including `memory_audit_health`.  
+**Clean-Room Hooks + 13 MCP Tools + Drift Guard (v4.4)**  
+Thin hooks split connect/read timeouts (zero replay on slow `POST /recall`), support workspace opt-out (`disabled_workspaces`/`.dreamwiki-ignore`/`DREAMWIKI_HOOK_SILENT=1`), pass `workspace` for L0 soft-focus, and `/mcp` exposes 13 tools including `memory_audit_health` & `memory_flag_stale`.  
 → [Workstation Onboarding](docs/04-new-machine-quickstart.md) · [Tuning & Audit](docs/05-operations-and-tuning.md)
 
 </td>
@@ -206,7 +206,7 @@ docker compose --profile auto-update up -d
 | **Any MCP Client** | `memory_index` | `memory_search` | `memory_write` | Streamable HTTP `/mcp` (generic snippet in TUI) |
 
 <details>
-<summary><strong>Inspect all 12 native Streamable HTTP MCP tools (<code>POST /mcp</code>)</strong></summary>
+<summary><strong>Inspect all 13 native Streamable HTTP MCP tools (<code>POST /mcp</code>)</strong></summary>
 
 <br />
 
@@ -223,7 +223,8 @@ docker compose --profile auto-update up -d
 | `memory_quarantine` | List, approve, or reject pending external clips and high-blast-radius diff proposals. |
 | `memory_verify_card` | Re-verify a card (`verified_at` → today, `trust` → `user_verified`) while preserving body and edges. |
 | `memory_audit_stale` | List aged `volatile` cards with live `freshness_factor` metrics. |
-| `memory_audit_health` | Run the 0-LLM quantile-adaptive brain X-Ray and inspect the triple-AND Deep Dream trigger gate. |
+| `memory_audit_health` | Run the 0-LLM quantile-adaptive brain X-Ray (including linked recency skew & flagged cards) and inspect the dual-channel Deep Dream trigger gate. |
+| `memory_flag_stale` | Flag an outdated or superseded card directly into the X-Ray negative-feedback queue for Deep Dream metabolism. |
 
 </details>
 

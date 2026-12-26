@@ -114,6 +114,13 @@ def get_volatile_stale_days() -> int:
         return 60
 
 
+def get_decision_volatile_stale_days() -> int:
+    try:
+        return max(1, int(os.environ.get("DECISION_VOLATILE_STALE_DAYS", "21")))
+    except Exception:
+        return 21
+
+
 def get_volatile_half_life_days() -> float:
     try:
         return max(1.0, float(os.environ.get("VOLATILE_HALF_LIFE_DAYS", "90")))
@@ -191,9 +198,9 @@ def get_recall_clause_min_chars() -> int:
 
 def get_recall_clause_max_count() -> int:
     try:
-        return max(0, min(8, int(os.environ.get("RECALL_CLAUSE_MAX_COUNT", "4"))))
+        return max(0, min(8, int(os.environ.get("RECALL_CLAUSE_MAX_COUNT", "0"))))
     except Exception:
-        return 4
+        return 0
 
 
 def get_recall_clause_high_delta() -> float:
@@ -211,8 +218,20 @@ def get_recall_clause_min_cal_vec() -> float:
 
 
 def is_recall_weak_hint_enabled() -> bool:
-    raw = os.environ.get("RECALL_WEAK_HINT_ENABLED", "true").strip().lower()
+    raw = os.environ.get("RECALL_WEAK_HINT_ENABLED", "false").strip().lower()
     return raw not in ("0", "false", "no", "off")
+
+
+def get_recall_l1_min_cal_vec() -> float:
+    try:
+        return max(0.0, min(1.0, float(os.environ.get("RECALL_L1_MIN_CAL_VEC", "0.55"))))
+    except Exception:
+        return 0.55
+
+
+def get_recall_pointer_include_raw() -> str:
+    raw = os.environ.get("RECALL_POINTER_INCLUDE_RAW", "never").strip().lower()
+    return raw if raw in ("auto", "always", "never") else "never"
 
 
 def get_recall_weak_min_score_delta() -> float:
@@ -738,12 +757,27 @@ def _resolve_as_of_date(as_of_date: Optional[datetime.date]) -> datetime.date:
     return datetime.date.fromisoformat(str(as_of_date).strip()[:10])
 
 
+_TOOLCHAIN_VOLATILE_TAGS = frozenset(
+    {"toolchain", "选型", "tts", "audio", "video", "model", "provider", "api", "pricing"}
+)
+
+
+def _effective_volatile_stale_days(doc: Dict[str, Any], stale_days: Optional[int] = None) -> int:
+    if stale_days is not None:
+        return max(1, int(stale_days))
+    cat = str(doc.get("category") or "").strip().lower()
+    tags = {str(t).strip().lower() for t in (doc.get("tags") or []) if str(t).strip()}
+    if cat == "decisions" or bool(tags & _TOOLCHAIN_VOLATILE_TAGS):
+        return min(get_volatile_stale_days(), get_decision_volatile_stale_days())
+    return get_volatile_stale_days()
+
+
 def compute_epistemic_state(
     doc: Dict[str, Any],
     stale_days: Optional[int] = None,
     today: Optional[datetime.date] = None,
 ) -> Dict[str, Any]:
-    threshold = get_volatile_stale_days() if stale_days is None else max(1, int(stale_days))
+    threshold = _effective_volatile_stale_days(doc, stale_days=stale_days)
     ref_today = today or datetime.date.today()
     trust = normalize_trust(doc.get("trust"), doc.get("category", ""))
     volatility = normalize_volatility(doc.get("volatility"), doc.get("category", ""))
@@ -801,6 +835,7 @@ def render_markdown_card(meta: Dict[str, Any], body: str) -> str:
         "scope",
         "trust",
         "volatility",
+        "l0_summary",
         "verified_at",
         "updated",
         "valid_from",
@@ -848,6 +883,7 @@ def update_card_frontmatter(raw_text: str, updates: Dict[str, Any]) -> str:
         "scope",
         "trust",
         "volatility",
+        "l0_summary",
         "verified_at",
         "updated",
         "valid_from",
@@ -1046,6 +1082,7 @@ def parse_markdown_card(rel_path: str, raw_text: str) -> Dict[str, Any]:
         "updated": updated,
         "valid_from": valid_from,
         "superseded_by": str(meta.get("superseded_by") or "") if meta.get("superseded_by") else "",
+        "l0_summary": str(meta.get("l0_summary") or "").strip(),
         "tags": tags,
         "links": all_targets,
         "relations": relations,
@@ -1097,8 +1134,18 @@ class MemoryIndex:
         # L3 raw cold-tier & L2.5 rolling session digest in-memory mirrors
         self.raw_chunks: Dict[str, Dict[str, Any]] = {}
         self.raw_vecs: Dict[str, np.ndarray] = {}
+        self._raw_mat_ids: List[str] = []
+        self._raw_mat_id_to_row: Dict[str, int] = {}
+        self._raw_mat: Optional[np.ndarray] = None
+        self._raw_mat_dim: int = 0
+        self._raw_mat_dirty: bool = True
         self.session_digests: Dict[str, Dict[str, Any]] = {}
         self.l25_vecs: Dict[str, np.ndarray] = {}
+        self._l25_mat_ids: List[str] = []
+        self._l25_mat_id_to_row: Dict[str, int] = {}
+        self._l25_mat: Optional[np.ndarray] = None
+        self._l25_mat_dim: int = 0
+        self._l25_mat_dirty: bool = True
 
         # Numpy PPR structures
         self.slug_order: List[str] = []
@@ -1331,6 +1378,31 @@ class MemoryIndex:
                 meta_tok,
                 digest_tok,
                 tokenize = 'unicode61'
+            )
+            """
+        )
+
+        # 5. v4.4 sidecar objective buoys on session_digests (idempotent ALTER TABLE)
+        sd_cols = {row[1] for row in conn.execute("PRAGMA table_info(session_digests)").fetchall()}
+        sd_migrations = [
+            ("outcome", "TEXT NOT NULL DEFAULT 'routine'"),
+            ("rejected_hint", "TEXT NOT NULL DEFAULT ''"),
+            ("has_spark", "INTEGER NOT NULL DEFAULT 0"),
+            ("artifact_refs_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ]
+        for col_name, col_ddl in sd_migrations:
+            if col_name not in sd_cols:
+                conn.execute(f"ALTER TABLE session_digests ADD COLUMN {col_name} {col_ddl}")
+
+        # 6. v4.4 negative-feedback stale card flags (memory_flag_stale / POST /cards/{slug}/flag-stale)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS card_stale_flags (
+                slug TEXT PRIMARY KEY,
+                reason TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'mcp',
+                flagged_at TEXT NOT NULL,
+                resolved_at TEXT NOT NULL DEFAULT ''
             )
             """
         )
@@ -1835,6 +1907,182 @@ class MemoryIndex:
         self.l0_cache = (mtime, content)
         return content
 
+    def compile_l0_index(self, *, write: bool = True, max_lines: int = 135) -> Dict[str, Any]:
+        """Deterministically update index.md in-place from L1 `l0_summary` frontmatter and remove superseded cards.
+
+        Preserves existing section headings, legacy descriptions lacking `l0_summary`, and footer conventions.
+        """
+        idx_path = self.repo_dir / "index.md"
+        with self.lock:
+            existing_text = idx_path.read_text(encoding="utf-8") if idx_path.is_file() else ""
+            active_l1: Dict[str, Dict[str, Any]] = {}
+            retired_slugs: set = set()
+            for slug, doc in self.docs.items():
+                if doc.get("category") == "episodes":
+                    continue
+                if doc.get("status") == "abandoned" or doc.get("superseded_by"):
+                    retired_slugs.add(slug)
+                else:
+                    active_l1[slug] = doc
+
+            if not existing_text.strip():
+                lines = [
+                    "# Personal Memory Wiki · L0 Index",
+                    "",
+                    "> 当前覆盖 0 张卡片。",
+                    "",
+                    "## Core Cards",
+                    "",
+                ]
+            else:
+                lines = existing_text.splitlines()
+
+            bullet_re = re.compile(r"^(\s*-\s*)\[\[([^\]|#]+)\]\](.*)$")
+            count_re = re.compile(r"(当前覆盖|覆盖|共)\s*\d+\s*(张卡片|篇卡片|张)")
+
+            out_lines: List[str] = []
+            seen_slugs: set = set()
+            removed_slugs: List[str] = []
+            updated_slugs: List[str] = []
+
+            for ln in lines:
+                m = bullet_re.match(ln)
+                if not m:
+                    out_lines.append(ln)
+                    continue
+                prefix, raw_slug, _rest = m.group(1), m.group(2).strip(), m.group(3)
+                slug = Path(raw_slug).stem.lower()
+                if slug in retired_slugs:
+                    removed_slugs.append(slug)
+                    continue
+                if slug in active_l1:
+                    seen_slugs.add(slug)
+                    doc = active_l1[slug]
+                    l0_sum = str(doc.get("l0_summary") or "").strip()
+                    if l0_sum:
+                        new_line = f"{prefix}[[{slug}]]（{doc.get('status') or 'active'}）：{l0_sum}"
+                        if new_line != ln:
+                            updated_slugs.append(slug)
+                        out_lines.append(new_line)
+                    else:
+                        out_lines.append(ln)
+                else:
+                    # Unknown or non-L1 bullet; keep untouched unless retired
+                    out_lines.append(ln)
+
+            # Append newly active L1 cards that have explicit l0_summary and are not yet registered
+            added_slugs: List[str] = []
+            to_add = [
+                (slug, doc)
+                for slug, doc in sorted(active_l1.items())
+                if slug not in seen_slugs and str(doc.get("l0_summary") or "").strip()
+            ]
+            if to_add:
+                # Insert before `## 维护约定` (or Maintenance) if present, else at end
+                insert_idx = len(out_lines)
+                for i, ln in enumerate(out_lines):
+                    s = ln.strip()
+                    if s.startswith("## 维护") or s.lower().startswith("## maintenance"):
+                        insert_idx = i
+                        while insert_idx > 0 and not out_lines[insert_idx - 1].strip():
+                            insert_idx -= 1
+                        break
+                new_bullets: List[str] = []
+                for slug, doc in to_add:
+                    if len(out_lines) + len(new_bullets) + 1 > max_lines:
+                        break
+                    l0_sum = str(doc.get("l0_summary") or "").strip()
+                    new_bullets.append(f"- [[{slug}]]（{doc.get('status') or 'active'}）：{l0_sum}")
+                    added_slugs.append(slug)
+                    seen_slugs.add(slug)
+                if new_bullets:
+                    out_lines = out_lines[:insert_idx] + new_bullets + out_lines[insert_idx:]
+
+            # Refresh declared card count if present
+            registered_count = 0
+            for ln in out_lines:
+                if bullet_re.match(ln):
+                    registered_count += 1
+            for i, ln in enumerate(out_lines):
+                if count_re.search(ln):
+                    out_lines[i] = count_re.sub(rf"\g<1> {registered_count} \g<2>", ln, count=1)
+                    break
+
+            new_text = "\n".join(out_lines).rstrip("\n") + "\n"
+            changed = new_text != (existing_text.rstrip("\n") + "\n" if existing_text else "")
+            if write and changed:
+                idx_path.write_text(new_text, encoding="utf-8", newline="\n")
+                self.l0_cache = (0.0, "")
+
+            return {
+                "changed": changed,
+                "removed_slugs": sorted(set(removed_slugs)),
+                "updated_slugs": sorted(set(updated_slugs)),
+                "added_slugs": sorted(set(added_slugs)),
+                "registered_count": registered_count,
+                "line_count": len(out_lines),
+                "content": new_text,
+            }
+
+    def render_workspace_guided_l0(self, workspace: Optional[str] = None) -> str:
+        """Render L0 with soft `[current]` workspace guidance while keeping 100% of cross-project cards visible."""
+        raw_l0 = self.get_l0_index()
+        ws_raw = str(workspace or "").strip()
+        if not raw_l0 or not ws_raw:
+            return raw_l0
+
+        ws_label = _normalize_workspace_label(ws_raw)
+        if not ws_label or ws_label == "global":
+            return raw_l0
+        ws_low = ws_label.lower()
+        ws_tokens = {ws_low}
+        for part in re.split(r"[^a-z0-9\u4e00-\u9fff]+", ws_low):
+            if len(part) >= 3:
+                ws_tokens.add(part)
+
+        bullet_re = re.compile(r"^(\s*-\s*)\[\[([^\]|#]+)\]\](.*)$")
+        lines = raw_l0.splitlines()
+        out_lines: List[str] = []
+        matched_slugs: List[str] = []
+
+        with self.lock:
+            for ln in lines:
+                m = bullet_re.match(ln)
+                if not m:
+                    out_lines.append(ln)
+                    continue
+                prefix, raw_slug, rest = m.group(1), m.group(2).strip(), m.group(3)
+                slug = Path(raw_slug).stem.lower()
+                doc = self.docs.get(slug) or {}
+                haystack = " ".join(
+                    [
+                        slug,
+                        str(doc.get("scope") or ""),
+                        str(doc.get("title") or ""),
+                        " ".join(str(t) for t in (doc.get("tags") or [])),
+                        rest,
+                    ]
+                ).lower()
+                is_match = (ws_low in haystack) or any(tok in haystack for tok in ws_tokens if len(tok) >= 4)
+                if is_match:
+                    matched_slugs.append(slug)
+                    out_lines.append(f"{prefix}[current] [[{raw_slug}]]{rest}")
+                else:
+                    out_lines.append(ln)
+
+        if not matched_slugs:
+            return raw_l0
+
+        banner = (
+            f"> [Workspace Soft Focus: {ws_label}] Current workspace anchors: "
+            + ", ".join(f"[[{s}]]" for s in matched_slugs[:8])
+            + " (all cross-project cards remain visible below)."
+        )
+        # Insert banner right after top H1 heading if present
+        insert_at = 1 if (out_lines and out_lines[0].startswith("# ")) else 0
+        out_lines.insert(insert_at, banner)
+        return "\n".join(out_lines)
+
     @staticmethod
     def _extract_raw_topic(content: str, max_len: int = 56) -> str:
         text = str(content or "").strip()
@@ -1954,8 +2202,12 @@ class MemoryIndex:
         source: str = "heuristic",
         updated_at: Optional[str] = None,
         with_embeddings: bool = True,
+        outcome: Optional[str] = None,
+        rejected_hint: Optional[str] = None,
+        has_spark: Optional[bool] = None,
+        artifact_refs: Optional[List[str]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Persist one L2.5 rolling session digest into SQLite, FTS5, and float16 vector cache."""
+        """Persist one L2.5 rolling session digest & v4.4 objective buoys into SQLite, FTS5, and float16 vector cache."""
         sid = str(session_id or "").strip()
         clean_digest = re.sub(r"\s+", " ", str(digest or "")).strip()
         if not sid or not clean_digest:
@@ -1976,6 +2228,29 @@ class MemoryIndex:
             existing = self.session_digests.get(sid)
             created_at = str(existing.get("created_at") or now_iso) if existing else now_iso
             prev_sha = str(existing.get("text_sha256") or "") if existing else ""
+
+            eff_outcome = str(
+                outcome if outcome is not None else ((existing or {}).get("outcome") or "routine")
+            ).strip().lower()
+            if eff_outcome not in ("decision", "corrected", "routine"):
+                eff_outcome = "routine"
+            eff_rejected = (
+                str(rejected_hint).strip()[:120]
+                if rejected_hint is not None
+                else str((existing or {}).get("rejected_hint") or "").strip()[:120]
+            )
+            eff_spark = (
+                bool(has_spark)
+                if has_spark is not None
+                else bool((existing or {}).get("has_spark", False))
+            )
+            prev_refs = list((existing or {}).get("artifact_refs") or [])
+            if artifact_refs is not None:
+                merged_refs = list(dict.fromkeys([str(r).strip() for r in (prev_refs + list(artifact_refs)) if str(r).strip()]))[:16]
+            else:
+                merged_refs = prev_refs[:16]
+            refs_json = json.dumps(merged_refs, ensure_ascii=False)
+
             rec = {
                 "session_id": sid,
                 "workspace": ws_label,
@@ -1987,6 +2262,10 @@ class MemoryIndex:
                 "text_sha256": t_sha,
                 "created_at": created_at,
                 "updated_at": now_iso,
+                "outcome": eff_outcome,
+                "rejected_hint": eff_rejected,
+                "has_spark": eff_spark,
+                "artifact_refs": merged_refs,
             }
             self.session_digests[sid] = rec
 
@@ -1994,8 +2273,9 @@ class MemoryIndex:
                 conn.execute(
                     """
                     INSERT INTO session_digests
-                    (session_id, workspace, harness, device, turn_count, digest, source, text_sha256, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (session_id, workspace, harness, device, turn_count, digest, source, text_sha256,
+                     created_at, updated_at, outcome, rejected_hint, has_spark, artifact_refs_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(session_id) DO UPDATE SET
                         workspace = excluded.workspace,
                         harness = excluded.harness,
@@ -2004,7 +2284,11 @@ class MemoryIndex:
                         digest = excluded.digest,
                         source = excluded.source,
                         text_sha256 = excluded.text_sha256,
-                        updated_at = excluded.updated_at
+                        updated_at = excluded.updated_at,
+                        outcome = excluded.outcome,
+                        rejected_hint = excluded.rejected_hint,
+                        has_spark = excluded.has_spark,
+                        artifact_refs_json = excluded.artifact_refs_json
                     """,
                     (
                         sid,
@@ -2017,6 +2301,10 @@ class MemoryIndex:
                         t_sha,
                         created_at,
                         now_iso,
+                        eff_outcome,
+                        eff_rejected,
+                        1 if eff_spark else 0,
+                        refs_json,
                     ),
                 )
                 conn.execute("DELETE FROM session_digests_fts WHERE session_id = ?", (sid,))
@@ -2055,8 +2343,96 @@ class MemoryIndex:
                             ),
                         )
                         self.l25_vecs[sid] = eff_vec
+                        self._invalidate_vec_matrices_locked(raw=False, l25=True)
                 conn.commit()
             return dict(rec)
+
+    def _invalidate_vec_matrices_locked(self, *, raw: bool = True, l25: bool = True) -> None:
+        """Invalidate cached NumPy vector matrices whenever raw_vecs or l25_vecs mutate."""
+        if raw:
+            self._raw_mat = None
+            self._raw_mat_ids = []
+            self._raw_mat_id_to_row = {}
+            self._raw_mat_dim = 0
+            self._raw_mat_dirty = True
+        if l25:
+            self._l25_mat = None
+            self._l25_mat_ids = []
+            self._l25_mat_id_to_row = {}
+            self._l25_mat_dim = 0
+            self._l25_mat_dirty = True
+
+    def _ensure_raw_matrix_locked(self, expected_dim: int) -> Tuple[Optional[np.ndarray], List[str], Dict[str, int]]:
+        """Lazily build and cache contiguous (N, D) float32 matrix for L3 raw vectors."""
+        dim = int(expected_dim)
+        if dim <= 0 or not self.raw_vecs:
+            return None, [], {}
+        if (
+            not self._raw_mat_dirty
+            and self._raw_mat is not None
+            and self._raw_mat_dim == dim
+            and len(self._raw_mat_ids) == len(self.raw_vecs)
+        ):
+            return self._raw_mat, self._raw_mat_ids, self._raw_mat_id_to_row
+
+        ids: List[str] = []
+        rows: List[np.ndarray] = []
+        for cid, vec in self.raw_vecs.items():
+            if vec is not None and getattr(vec, "ndim", 0) == 1 and vec.shape[0] == dim:
+                ids.append(cid)
+                rows.append(np.asarray(vec, dtype=np.float32))
+        if not rows:
+            self._raw_mat = None
+            self._raw_mat_ids = []
+            self._raw_mat_id_to_row = {}
+            self._raw_mat_dim = 0
+            self._raw_mat_dirty = False
+            return None, [], {}
+
+        mat = np.ascontiguousarray(np.vstack(rows), dtype=np.float32)
+        id_to_row = {cid: i for i, cid in enumerate(ids)}
+        self._raw_mat = mat
+        self._raw_mat_ids = ids
+        self._raw_mat_id_to_row = id_to_row
+        self._raw_mat_dim = dim
+        self._raw_mat_dirty = False
+        return mat, ids, id_to_row
+
+    def _ensure_l25_matrix_locked(self, expected_dim: int) -> Tuple[Optional[np.ndarray], List[str], Dict[str, int]]:
+        """Lazily build and cache contiguous (N, D) float32 matrix for L2.5 digest vectors."""
+        dim = int(expected_dim)
+        if dim <= 0 or not self.l25_vecs:
+            return None, [], {}
+        if (
+            not self._l25_mat_dirty
+            and self._l25_mat is not None
+            and self._l25_mat_dim == dim
+            and len(self._l25_mat_ids) == len(self.l25_vecs)
+        ):
+            return self._l25_mat, self._l25_mat_ids, self._l25_mat_id_to_row
+
+        ids: List[str] = []
+        rows: List[np.ndarray] = []
+        for sid, vec in self.l25_vecs.items():
+            if vec is not None and getattr(vec, "ndim", 0) == 1 and vec.shape[0] == dim:
+                ids.append(sid)
+                rows.append(np.asarray(vec, dtype=np.float32))
+        if not rows:
+            self._l25_mat = None
+            self._l25_mat_ids = []
+            self._l25_mat_id_to_row = {}
+            self._l25_mat_dim = 0
+            self._l25_mat_dirty = False
+            return None, [], {}
+
+        mat = np.ascontiguousarray(np.vstack(rows), dtype=np.float32)
+        id_to_row = {sid: i for i, sid in enumerate(ids)}
+        self._l25_mat = mat
+        self._l25_mat_ids = ids
+        self._l25_mat_id_to_row = id_to_row
+        self._l25_mat_dim = dim
+        self._l25_mat_dirty = False
+        return mat, ids, id_to_row
 
     def _sync_session_digests_locked(
         self,
@@ -2068,11 +2444,18 @@ class MemoryIndex:
         loaded: Dict[str, Dict[str, Any]] = {}
         with sqlite3.connect(self.db_path) as conn:
             rows = conn.execute(
-                "SELECT session_id, workspace, harness, device, turn_count, digest, source, text_sha256, created_at, updated_at "
+                "SELECT session_id, workspace, harness, device, turn_count, digest, source, text_sha256, "
+                "created_at, updated_at, outcome, rejected_hint, has_spark, artifact_refs_json "
                 "FROM session_digests ORDER BY updated_at DESC"
             ).fetchall()
             for r in rows:
                 sid = str(r[0])
+                try:
+                    refs = json.loads(str(r[13] or "[]"))
+                    if not isinstance(refs, list):
+                        refs = []
+                except Exception:
+                    refs = []
                 loaded[sid] = {
                     "session_id": sid,
                     "workspace": str(r[1] or "global"),
@@ -2084,11 +2467,16 @@ class MemoryIndex:
                     "text_sha256": str(r[7] or ""),
                     "created_at": str(r[8] or ""),
                     "updated_at": str(r[9] or ""),
+                    "outcome": str(r[10] or "routine"),
+                    "rejected_hint": str(r[11] or ""),
+                    "has_spark": bool(int(r[12] or 0)),
+                    "artifact_refs": [str(x) for x in refs if str(x).strip()],
                 }
             self.session_digests = loaded
 
             if not loaded:
                 self.l25_vecs.clear()
+                self._invalidate_vec_matrices_locked(raw=False, l25=True)
                 return 0
 
             if with_embeddings and self._has_active_embedder():
@@ -2143,8 +2531,151 @@ class MemoryIndex:
                             )
                             new_vecs[rec["session_id"]] = eff_vec
                 self.l25_vecs = new_vecs
+                self._invalidate_vec_matrices_locked(raw=False, l25=True)
                 conn.commit()
         return len(loaded)
+
+    def list_spark_digests(self, *, days: int = 14, limit: int = 30) -> Dict[str, Any]:
+        """Return recent sidecar buoys with `has_spark=True` or `outcome='corrected'` for Surgeon/X-Ray."""
+        win_days = max(1, min(90, int(days)))
+        cap = max(1, min(100, int(limit)))
+        cutoff = (
+            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=win_days)
+        ).isoformat(timespec="seconds")
+        sparks: List[Dict[str, Any]] = []
+        corrected: List[Dict[str, Any]] = []
+        with self.lock:
+            ordered = sorted(
+                self.session_digests.values(),
+                key=lambda x: str(x.get("updated_at") or ""),
+                reverse=True,
+            )
+            for rec in ordered:
+                upd = str(rec.get("updated_at") or "")
+                if upd and upd < cutoff:
+                    continue
+                entry = {
+                    "session_id": rec["session_id"],
+                    "workspace": rec.get("workspace", "global"),
+                    "harness": rec.get("harness", "unknown"),
+                    "updated_at": upd,
+                    "digest": rec.get("digest", ""),
+                    "outcome": rec.get("outcome", "routine"),
+                    "rejected_hint": rec.get("rejected_hint", ""),
+                    "has_spark": bool(rec.get("has_spark", False)),
+                    "artifact_refs": list(rec.get("artifact_refs") or []),
+                }
+                if entry["has_spark"] and len(sparks) < cap:
+                    sparks.append(entry)
+                if entry["outcome"] == "corrected" and len(corrected) < cap:
+                    corrected.append(entry)
+        return {
+            "days": win_days,
+            "total_sparks": len(sparks),
+            "total_corrected": len(corrected),
+            "sparks": sparks,
+            "corrected": corrected,
+        }
+
+    def get_session_buoys(self, session_ids: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+        """Lookup persisted sidecar objective buoys for a set of session IDs."""
+        out: Dict[str, Dict[str, Any]] = {}
+        with self.lock:
+            for raw_sid in session_ids:
+                sid = str(raw_sid or "").strip()
+                if sid and sid in self.session_digests:
+                    rec = self.session_digests[sid]
+                    out[sid] = {
+                        "session_id": sid,
+                        "workspace": rec.get("workspace", "global"),
+                        "digest": rec.get("digest", ""),
+                        "outcome": rec.get("outcome", "routine"),
+                        "rejected_hint": rec.get("rejected_hint", ""),
+                        "has_spark": bool(rec.get("has_spark", False)),
+                        "artifact_refs": list(rec.get("artifact_refs") or []),
+                    }
+        return out
+
+    def flag_card_stale(self, slug: str, *, reason: str = "", source: str = "mcp") -> Optional[Dict[str, Any]]:
+        """Record a negative-feedback stale flag on an existing card for Deep Dream Surgeon review."""
+        card = self.get_card(slug)
+        if not card:
+            return None
+        clean_slug = card["slug"]
+        clean_reason = redact_text(str(reason or "").strip())[:300]
+        clean_source = str(source or "mcp").strip()[:32] or "mcp"
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        with self.lock:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO card_stale_flags (slug, reason, source, flagged_at, resolved_at)
+                    VALUES (?, ?, ?, ?, '')
+                    ON CONFLICT(slug) DO UPDATE SET
+                        reason = excluded.reason,
+                        source = excluded.source,
+                        flagged_at = excluded.flagged_at,
+                        resolved_at = ''
+                    """,
+                    (clean_slug, clean_reason, clean_source, now_iso),
+                )
+                conn.commit()
+        return {
+            "ok": True,
+            "slug": clean_slug,
+            "path": card["path"],
+            "reason": clean_reason,
+            "source": clean_source,
+            "flagged_at": now_iso,
+        }
+
+    def clear_stale_flag(self, slug: str) -> None:
+        """Resolve any open stale flag on a card (e.g., after re-verification)."""
+        clean_slug = Path(str(slug or "").strip().strip("[]")).stem.lower()
+        if not clean_slug:
+            return
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        try:
+            with self.lock:
+                with sqlite3.connect(self.db_path) as conn:
+                    conn.execute(
+                        "UPDATE card_stale_flags SET resolved_at = ? WHERE slug = ? AND resolved_at = ''",
+                        (now_iso, clean_slug),
+                    )
+                    conn.commit()
+        except Exception:
+            pass
+
+    def get_flagged_stale_cards(self) -> List[Dict[str, Any]]:
+        """Return all unresolved flagged stale active cards."""
+        items: List[Dict[str, Any]] = []
+        try:
+            with self.lock:
+                with sqlite3.connect(self.db_path) as conn:
+                    rows = conn.execute(
+                        "SELECT slug, reason, source, flagged_at FROM card_stale_flags "
+                        "WHERE resolved_at = '' ORDER BY flagged_at DESC"
+                    ).fetchall()
+                for slug, reason, source, flagged_at in rows:
+                    doc = self.docs.get(str(slug))
+                    if not doc or doc.get("status") == "abandoned" or doc.get("superseded_by"):
+                        continue
+                    items.append(
+                        {
+                            "slug": str(slug),
+                            "title": doc.get("title", str(slug)),
+                            "path": doc.get("path", ""),
+                            "category": doc.get("category", ""),
+                            "volatility": doc.get("volatility", ""),
+                            "verified_at": doc.get("verified_at") or doc.get("updated") or "",
+                            "reason": str(reason or ""),
+                            "source": str(source or "mcp"),
+                            "flagged_at": str(flagged_at or ""),
+                        }
+                    )
+        except Exception:
+            pass
+        return items
 
     def get_latest_pulse_cursor(self) -> str:
         """Return the latest ISO UTC timestamp across persisted L2.5 session digests."""
@@ -2628,6 +3159,7 @@ class MemoryIndex:
         if not is_l3_raw_enabled():
             self.raw_chunks.clear()
             self.raw_vecs.clear()
+            self._invalidate_vec_matrices_locked(raw=True, l25=False)
             self.last_embed_stats.update(
                 {"raw_chunks_total": 0, "raw_chunks_recomputed": 0, "raw_chunks_reused": 0}
             )
@@ -2671,6 +3203,7 @@ class MemoryIndex:
             reused = 0
             if not disk_chunks:
                 self.raw_vecs.clear()
+                self._invalidate_vec_matrices_locked(raw=True, l25=False)
                 conn.execute("DELETE FROM chunk_embeddings WHERE tier IN ('raw_pending', 'raw_archive')")
                 conn.commit()
                 self.last_embed_stats.update(
@@ -2684,6 +3217,7 @@ class MemoryIndex:
                 if force_full_embeddings:
                     conn.execute("DELETE FROM chunk_embeddings WHERE tier IN ('raw_pending', 'raw_archive')")
                     self.raw_vecs.clear()
+                    self._invalidate_vec_matrices_locked(raw=True, l25=False)
                     persisted: Dict[str, Tuple[str, np.ndarray]] = {}
                 else:
                     conn.execute(
@@ -2754,6 +3288,7 @@ class MemoryIndex:
                         [(cid,) for cid in obsolete],
                     )
                 self.raw_vecs = new_vecs
+                self._invalidate_vec_matrices_locked(raw=True, l25=False)
             conn.commit()
 
         stats = {
@@ -2778,6 +3313,8 @@ class MemoryIndex:
             for cid in target_ids:
                 self.raw_chunks.pop(cid, None)
                 self.raw_vecs.pop(cid, None)
+            if target_ids:
+                self._invalidate_vec_matrices_locked(raw=True, l25=False)
             with sqlite3.connect(self.db_path) as conn:
                 db_ids = [
                     row[0]
@@ -2871,6 +3408,8 @@ class MemoryIndex:
                             )
                             self.raw_vecs[ch["chunk_id"]] = eff_vec
                             embedded += 1
+                        if embedded > 0:
+                            self._invalidate_vec_matrices_locked(raw=True, l25=False)
                 conn.commit()
             self.last_embed_stats["raw_chunks_total"] = len(self.raw_chunks)
 
@@ -3184,21 +3723,26 @@ class MemoryIndex:
         exact_ascii_hit: bool = False,
         full_score: Optional[float] = None,
         weak_enabled: Optional[bool] = None,
+        apply_l1_cal_vec: bool = True,
     ) -> str:
-        """Classify a recall candidate into 'high', 'weak', or 'drop' under v4.3 dual guardrails."""
+        """Classify a recall candidate into 'high', 'weak', or 'drop' under v4.3/v4.4 guardrails."""
         is_clause = str(match_source or "full").startswith("clause")
         eff_weak = is_recall_weak_hint_enabled() if weak_enabled is None else bool(weak_enabled)
+        l1_min_cal_vec = get_recall_l1_min_cal_vec() if apply_l1_cal_vec else 0.0
         clause_high_thresh = max(float(min_score) + get_recall_clause_high_delta(), 0.65)
         clause_min_cal_vec = get_recall_clause_min_cal_vec()
         weak_min_score = max(0.0, float(min_score) - get_recall_weak_min_score_delta())
         weak_min_cal_vec = get_recall_weak_min_cal_vec()
 
-        # If the full query already cleared min_score on its own, always grant high confidence
+        # If the full query already cleared min_score AND semantic floor on its own, always grant high confidence
         if full_score is not None and float(full_score) >= float(min_score):
-            return "high"
+            if (not has_vec) or l1_min_cal_vec <= 0.0 or float(cal_vec) >= l1_min_cal_vec:
+                return "high"
 
         if not is_clause:
-            if float(score) >= float(min_score):
+            if float(score) >= float(min_score) and (
+                (not has_vec) or l1_min_cal_vec <= 0.0 or float(cal_vec) >= l1_min_cal_vec
+            ):
                 return "high"
         else:
             if float(score) >= clause_high_thresh and (
@@ -3296,16 +3840,46 @@ class MemoryIndex:
         best_query: Dict[str, str] = {}
         any_has_vec = False
 
+        # Precompute all query x eligible L3 similarities in ONE vectorized BLAS GEMM (Q @ R.T)
+        vec_scores_by_qidx: Dict[int, Dict[str, float]] = {}
+        if eff_qvecs is not None and self.raw_vecs:
+            valid_q: List[Tuple[int, np.ndarray]] = [
+                (i, np.asarray(qv, dtype=np.float32))
+                for i, qv in enumerate(eff_qvecs)
+                if qv is not None and getattr(qv, "ndim", 0) == 1
+            ]
+            if valid_q:
+                q_dim = int(valid_q[0][1].shape[0])
+                same_dim_q = [(i, qv) for i, qv in valid_q if qv.shape[0] == q_dim]
+                mat, all_ids, id_to_row = self._ensure_raw_matrix_locked(q_dim)
+                if mat is not None and same_dim_q:
+                    q_mat = np.ascontiguousarray(np.vstack([qv for _, qv in same_dim_q]), dtype=np.float32)
+                    if len(eligible_ids) >= len(all_ids):
+                        sim_mat = (mat @ q_mat.T).T
+                        for row_q, (q_idx, _) in enumerate(same_dim_q):
+                            sim_row = sim_mat[row_q].tolist()
+                            vec_scores_by_qidx[q_idx] = dict(zip(all_ids, sim_row))
+                    else:
+                        elig_pairs = [(cid, id_to_row[cid]) for cid in eligible_ids if cid in id_to_row]
+                        if elig_pairs:
+                            elig_cids = [p[0] for p in elig_pairs]
+                            elig_rows = [p[1] for p in elig_pairs]
+                            if len(elig_rows) * 3 < len(all_ids):
+                                sim_mat = (mat[elig_rows] @ q_mat.T).T
+                                for row_q, (q_idx, _) in enumerate(same_dim_q):
+                                    vec_scores_by_qidx[q_idx] = dict(zip(elig_cids, sim_mat[row_q].tolist()))
+                            else:
+                                sim_mat = (mat @ q_mat.T).T
+                                for row_q, (q_idx, _) in enumerate(same_dim_q):
+                                    sim_row = sim_mat[row_q]
+                                    vec_scores_by_qidx[q_idx] = {
+                                        cid: float(sim_row[r_idx]) for cid, r_idx in elig_pairs
+                                    }
+
         for idx, q_text in enumerate(query_texts):
             src_tag = "full" if idx == 0 else f"clause:{idx}"
             fts_i = self._raw_fts_search_locked(q_text, limit=max(top_k * 5, 24), allowed_chunk_ids=eligible_ids)
-            vec_i: Dict[str, float] = {}
-            qv = eff_qvecs[idx] if (eff_qvecs is not None and idx < len(eff_qvecs)) else None
-            if qv is not None:
-                for cid in eligible_ids:
-                    cvec = self.raw_vecs.get(cid)
-                    if cvec is not None and cvec.shape == qv.shape:
-                        vec_i[cid] = float(np.dot(qv, cvec))
+            vec_i = vec_scores_by_qidx.get(idx, {})
             has_vec_i = bool(vec_i)
             if has_vec_i:
                 any_has_vec = True
@@ -3672,16 +4246,37 @@ class MemoryIndex:
         best_query: Dict[str, str] = {}
         any_has_vec = False
 
+        # Precompute all query x eligible L2.5 similarities in ONE vectorized BLAS GEMM (Q @ D.T)
+        vec_scores_by_qidx: Dict[int, Dict[str, float]] = {}
+        if eff_qvecs is not None and self.l25_vecs:
+            valid_q: List[Tuple[int, np.ndarray]] = [
+                (i, np.asarray(qv, dtype=np.float32))
+                for i, qv in enumerate(eff_qvecs)
+                if qv is not None and getattr(qv, "ndim", 0) == 1
+            ]
+            if valid_q:
+                q_dim = int(valid_q[0][1].shape[0])
+                same_dim_q = [(i, qv) for i, qv in valid_q if qv.shape[0] == q_dim]
+                mat, all_ids, id_to_row = self._ensure_l25_matrix_locked(q_dim)
+                if mat is not None and same_dim_q:
+                    q_mat = np.ascontiguousarray(np.vstack([qv for _, qv in same_dim_q]), dtype=np.float32)
+                    if len(eligible_sids) >= len(all_ids):
+                        sim_mat = (mat @ q_mat.T).T
+                        for row_q, (q_idx, _) in enumerate(same_dim_q):
+                            vec_scores_by_qidx[q_idx] = dict(zip(all_ids, sim_mat[row_q].tolist()))
+                    else:
+                        elig_pairs = [(sid, id_to_row[sid]) for sid in eligible_sids if sid in id_to_row]
+                        if elig_pairs:
+                            elig_sids = [p[0] for p in elig_pairs]
+                            elig_rows = [p[1] for p in elig_pairs]
+                            sim_mat = (mat[elig_rows] @ q_mat.T).T
+                            for row_q, (q_idx, _) in enumerate(same_dim_q):
+                                vec_scores_by_qidx[q_idx] = dict(zip(elig_sids, sim_mat[row_q].tolist()))
+
         for idx, q_text in enumerate(query_texts):
             src_tag = "full" if idx == 0 else f"clause:{idx}"
             fts_i = self._l25_fts_search_locked(q_text, limit=max(top_k * 4, 16), allowed_sids=eligible_sids)
-            vec_i: Dict[str, float] = {}
-            qv = eff_qvecs[idx] if (eff_qvecs is not None and idx < len(eff_qvecs)) else None
-            if qv is not None:
-                for sid in eligible_sids:
-                    cvec = self.l25_vecs.get(sid)
-                    if cvec is not None and cvec.shape == qv.shape:
-                        vec_i[sid] = float(np.dot(qv, cvec))
+            vec_i = vec_scores_by_qidx.get(idx, {})
             has_vec_i = bool(vec_i)
             if has_vec_i:
                 any_has_vec = True
@@ -3755,7 +4350,7 @@ class MemoryIndex:
         apply_freshness_decay: bool = True,
         filter_superseded: bool = True,
         include_jit_hints: bool = True,
-        include_raw: str = "auto",
+        include_raw: Optional[str] = None,
         exclude_session_id: Optional[str] = None,
         exclude_slugs: Optional[Sequence[str]] = None,
         exclude_raw_refs: Optional[Sequence[str]] = None,
@@ -3765,12 +4360,15 @@ class MemoryIndex:
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         today = _resolve_as_of_date(as_of_date)
-        raw_mode = str(include_raw or "auto").strip().lower()
-        if raw_mode not in ("auto", "always", "never"):
-            raw_mode = "auto"
         eff_format = str(recall_format or get_default_recall_format()).strip().lower()
         if eff_format not in ("pointer", "excerpt"):
             eff_format = "excerpt"
+        if include_raw is None or not str(include_raw).strip():
+            raw_mode = get_recall_pointer_include_raw() if eff_format == "pointer" else "auto"
+        else:
+            raw_mode = str(include_raw).strip().lower()
+            if raw_mode not in ("auto", "always", "never"):
+                raw_mode = "auto"
         ex_slugs = {str(s).strip().lower() for s in (exclude_slugs or []) if str(s).strip()}
         ex_raw_refs = [str(r).strip() for r in (exclude_raw_refs or []) if str(r).strip()]
         ex_sid = str(exclude_session_id or "").strip() or None
@@ -4098,9 +4696,15 @@ class MemoryIndex:
                         if prev is None:
                             by_sid[sid_k] = p_item
                         else:
-                            # Prefer clean L2.5 digest for the same session_id unless raw_pending massively outscores it
+                            # In excerpt mode, prefer full raw_pending chunk over terse L2.5 digest for the same session.
+                            # In pointer mode, prefer clean L2.5 digest unless raw_pending carries an exact ASCII hit
+                            # absent from the digest or massively outscores it.
                             if prev.get("tier") == "l25_digest":
-                                if float(p_item.get("score") or 0.0) > float(prev.get("score") or 0.0) + 0.15:
+                                if (
+                                    eff_format == "excerpt"
+                                    or (p_item.get("exact_ascii_hit") and not prev.get("exact_ascii_hit"))
+                                    or float(p_item.get("score") or 0.0) > float(prev.get("score") or 0.0) + 0.15
+                                ):
                                     by_sid[sid_k] = p_item
                             elif float(p_item.get("score") or 0.0) > float(prev.get("score") or 0.0):
                                 by_sid[sid_k] = p_item
@@ -4219,6 +4823,7 @@ class MemoryIndex:
                         exact_ascii_hit=bool(rit.get("exact_ascii_hit", False)),
                         full_score=rit.get("full_score"),
                         weak_enabled=weak_enabled,
+                        apply_l1_cal_vec=False,
                     )
                     if c_tier != "drop":
                         rit["confidence_tier"] = c_tier
@@ -4650,6 +5255,7 @@ class MemoryIndex:
             min(v["read_hits"], v["pointer_hits"]) for v in usage_map.values() if v["pointer_hits"] > 0
         )
         direct_read_hits = sum(max(0, v["read_hits"] - v["recall_hits"]) for v in usage_map.values())
+        direct_read_share = round(direct_read_hits / total_read_hits, 4) if total_read_hits > 0 else 0.0
         overall_ctr = round(surfaced_read_hits / total_recall_hits, 4) if total_recall_hits > 0 else 0.0
         pointer_ctr = round(pointer_surfaced_read_hits / total_pointer_hits, 4) if total_pointer_hits > 0 else 0.0
 
@@ -4736,6 +5342,7 @@ class MemoryIndex:
                 "total_read_hits": total_read_hits,
                 "surfaced_read_hits": surfaced_read_hits,
                 "direct_read_hits": direct_read_hits,
+                "direct_read_share": direct_read_share,
                 "overall_ctr": overall_ctr,
                 "pointer_ctr": pointer_ctr,
                 "top_cards": ranked_cards[:15],
@@ -4878,13 +5485,16 @@ class MemoryIndex:
         as_of_date: Optional[datetime.date] = None,
     ) -> Dict[str, Any]:
         threshold = get_volatile_stale_days() if stale_days is None else max(1, int(stale_days))
+        decision_threshold = (
+            min(threshold, get_decision_volatile_stale_days()) if stale_days is None else threshold
+        )
         today = _resolve_as_of_date(as_of_date)
         stale_items: List[Dict[str, Any]] = []
         with self.lock:
             for slug, d in self.docs.items():
                 if d["status"] == "abandoned" or d["superseded_by"]:
                     continue
-                ep = compute_epistemic_state(d, stale_days=threshold, today=today)
+                ep = compute_epistemic_state(d, stale_days=stale_days, today=today)
                 if ep["is_stale"]:
                     stale_items.append(
                         {
@@ -4906,6 +5516,7 @@ class MemoryIndex:
         stale_items.sort(key=lambda x: (x["age_days"] or 0, x["slug"]), reverse=True)
         return {
             "stale_days_threshold": threshold,
+            "decision_stale_days_threshold": decision_threshold,
             "count": len(stale_items),
             "items": stale_items,
         }

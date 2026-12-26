@@ -157,6 +157,10 @@ def v43_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("EMBED_MODEL", "Qwen3-Embedding-0.6B-Q8_0")
     monkeypatch.setenv("MEMORY_RECALL_FORMAT", "pointer")
     monkeypatch.setenv("RECALL_WEAK_HINT_ENABLED", "true")
+    monkeypatch.setenv("RECALL_CLAUSE_MAX_COUNT", "4")
+    monkeypatch.setenv("RECALL_L1_MIN_CAL_VEC", "0.0")
+    monkeypatch.setenv("RECALL_POINTER_INCLUDE_RAW", "auto")
+    monkeypatch.setenv("DIGEST_MAX_CHARS", "45")
     monkeypatch.setenv("DIGEST_ENABLED", "true")
     monkeypatch.setenv("DREAM_API_KEY", "")
 

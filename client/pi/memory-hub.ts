@@ -1,13 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const CLIENT_VERSION = "4.3.0";
+const CLIENT_VERSION = "4.4.0";
 const VERSION_DRIFT_COOLDOWN_SEC = 86400;
 const DRIFT_STATE_FILE = join(tmpdir(), "memory-hub-pi-drift.json");
 
 type RecallFormat = "pointer" | "excerpt";
+type IncludeRawMode = "auto" | "always" | "never";
 
 interface ClientConfig {
   urls: string[];
@@ -17,6 +18,9 @@ interface ClientConfig {
   includeRecent: boolean;
   device: string;
   pulseDeltaCooldownSec: number;
+  pulseDeltaEnabled: boolean;
+  disabledWorkspaces: string[];
+  pointerIncludeRaw: IncludeRawMode;
 }
 
 interface L0Package {
@@ -115,6 +119,9 @@ function loadConfig(): ClientConfig {
   let includeRecent = true;
   let device = "";
   let pulseDeltaCooldownSec = 900;
+  let pulseDeltaEnabled = false;
+  let disabledWorkspaces: string[] = [];
+  let pointerIncludeRaw: IncludeRawMode = "never";
 
   const cfgPath = join(homedir(), ".memory-hub.json");
   if (existsSync(cfgPath)) {
@@ -127,6 +134,9 @@ function loadConfig(): ClientConfig {
         include_recent?: unknown;
         device?: unknown;
         pulse_delta_cooldown_sec?: unknown;
+        pulse_delta_enabled?: unknown;
+        disabled_workspaces?: unknown;
+        include_raw?: unknown;
       };
       if (Array.isArray(parsed.urls)) {
         urls = parsed.urls
@@ -153,6 +163,18 @@ function loadConfig(): ClientConfig {
       }
       if (typeof parsed.pulse_delta_cooldown_sec === "number" && !Number.isNaN(parsed.pulse_delta_cooldown_sec)) {
         pulseDeltaCooldownSec = Math.max(30, Math.floor(parsed.pulse_delta_cooldown_sec));
+      }
+      if (parsed.pulse_delta_enabled !== undefined) {
+        pulseDeltaEnabled = parseBool(parsed.pulse_delta_enabled, false);
+      }
+      if (Array.isArray(parsed.disabled_workspaces)) {
+        disabledWorkspaces = parsed.disabled_workspaces.map((w) => String(w).trim()).filter(Boolean);
+      }
+      if (typeof parsed.include_raw === "string") {
+        const ir = parsed.include_raw.trim().toLowerCase();
+        if (ir === "auto" || ir === "always" || ir === "never") {
+          pointerIncludeRaw = ir;
+        }
       }
     } catch {
       // Fall through to env/defaults
@@ -187,23 +209,89 @@ function loadConfig(): ClientConfig {
     const n = Number(process.env.MEMORY_HUB_PULSE_DELTA_COOLDOWN_SEC);
     if (!Number.isNaN(n)) pulseDeltaCooldownSec = Math.max(30, Math.floor(n));
   }
+  if (process.env.MEMORY_HUB_PULSE_DELTA !== undefined) {
+    pulseDeltaEnabled = parseBool(process.env.MEMORY_HUB_PULSE_DELTA, pulseDeltaEnabled);
+  }
+  if (process.env.MEMORY_HUB_DISABLED_WORKSPACES) {
+    disabledWorkspaces = process.env.MEMORY_HUB_DISABLED_WORKSPACES.split(",")
+      .map((w) => w.trim())
+      .filter(Boolean);
+  }
+  if (process.env.MEMORY_HUB_INCLUDE_RAW) {
+    const ir = process.env.MEMORY_HUB_INCLUDE_RAW.trim().toLowerCase();
+    if (ir === "auto" || ir === "always" || ir === "never") {
+      pointerIncludeRaw = ir;
+    }
+  }
   if (urls.length === 0) {
     urls = ["http://127.0.0.1:8788"];
   }
   if (!device) {
     device = detectDevice();
   }
-  return { urls, minScore, token, recallFormat, includeRecent, device, pulseDeltaCooldownSec };
+  return {
+    urls,
+    minScore,
+    token,
+    recallFormat,
+    includeRecent,
+    device,
+    pulseDeltaCooldownSec,
+    pulseDeltaEnabled,
+    disabledWorkspaces,
+    pointerIncludeRaw,
+  };
 }
 
 const CLIENT_CFG = loadConfig();
 
-async function hubFetch<T>(
+function isWorkspaceMuted(workspace: string): boolean {
+  if (parseBool(process.env.DREAMWIKI_HOOK_SILENT, false)) {
+    return true;
+  }
+  const wsRaw = String(workspace || "").trim();
+  if (!wsRaw) return false;
+  const wsNorm = wsRaw.replace(/\\/g, "/").replace(/\/+$/, "");
+  const wsLow = wsNorm.toLowerCase();
+  const wsBase = (wsNorm.split("/").pop() || "").toLowerCase();
+
+  for (const pat of CLIENT_CFG.disabledWorkspaces) {
+    const pNorm = String(pat || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!pNorm) continue;
+    if (pNorm === wsLow || pNorm === wsBase || wsLow.startsWith(`${pNorm}/`)) {
+      return true;
+    }
+  }
+
+  try {
+    let cur = wsRaw;
+    for (let depth = 0; depth < 4; depth++) {
+      if (existsSync(join(cur, ".dreamwiki-ignore"))) {
+        return true;
+      }
+      const parent = dirname(cur);
+      if (existsSync(join(cur, ".git")) || parent === cur) {
+        break;
+      }
+      cur = parent;
+    }
+  } catch {
+    // Ignore filesystem errors
+  }
+  return false;
+}
+
+async function requestJson<T>(
   method: "GET" | "POST",
   path: string,
   body?: unknown,
   timeoutMs = 700,
+  retryOnReadTimeout?: boolean,
 ): Promise<T | null> {
+  const shouldRetryTimeout =
+    retryOnReadTimeout !== undefined
+      ? retryOnReadTimeout
+      : !(method === "POST" && path.startsWith("/recall"));
   for (const base of CLIENT_CFG.urls) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -222,14 +310,22 @@ async function hubFetch<T>(
       });
       if (!res.ok) continue;
       return (await res.json()) as T;
-    } catch {
-      // Try next fallback URL or degrade silently
+    } catch (err) {
+      const isAbort = Boolean(
+        err && typeof err === "object" && (err as { name?: string }).name === "AbortError",
+      );
+      if (isAbort && !shouldRetryTimeout) {
+        return null;
+      }
+      // Connection failure: try next fallback URL or degrade silently
     } finally {
       clearTimeout(timer);
     }
   }
   return null;
 }
+
+const hubFetch = requestJson;
 
 function extractText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -259,12 +355,18 @@ export default function (pi: ExtensionAPI) {
   const seenSlugs = new Set<string>();
   const seenRawRefs = new Set<string>();
 
-  async function getL0Index(): Promise<L0Package> {
+  let cachedL0Workspace = "";
+
+  async function fetchL0Package(workspace = ""): Promise<L0Package> {
     const now = Date.now();
-    if (cachedL0.content && now - cachedL0At < 5 * 60 * 1000) {
+    const wsClean = String(workspace || "").trim();
+    if (cachedL0.content && cachedL0Workspace === wsClean && now - cachedL0At < 5 * 60 * 1000) {
       return cachedL0;
     }
-    const path = CLIENT_CFG.includeRecent ? "/l0-index?include_recent=true" : "/l0-index";
+    let path = CLIENT_CFG.includeRecent ? "/l0-index?include_recent=true" : "/l0-index";
+    if (wsClean) {
+      path += `${path.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(wsClean)}`;
+    }
     const res = await hubFetch<{
       content?: string;
       recent_pulse?: string;
@@ -287,6 +389,7 @@ export default function (pi: ExtensionAPI) {
         recentPulseCursor: nextCursor,
         driftNotice,
       };
+      cachedL0Workspace = wsClean;
       if (driftNotice) {
         driftNoticeDelivered = false;
       }
@@ -300,11 +403,12 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("session_start", async (_event, ctx) => {
+    if (isWorkspaceMuted(ctx.cwd || "")) return;
     seenSlugs.clear();
     seenRawRefs.clear();
     pulseCursor = "";
     lastPulseCheckAt = 0;
-    const pkg = await getL0Index();
+    const pkg = await fetchL0Package(ctx.cwd || "");
     if (pkg.recentPulseCursor) {
       pulseCursor = pkg.recentPulseCursor;
       lastPulseCheckAt = Date.now();
@@ -315,6 +419,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
+    if (isWorkspaceMuted(ctx.cwd || "")) return;
     if (event.messageType !== "user") return;
     const prompt = (event.prompt || "").trim();
     if (!prompt) return;
@@ -324,6 +429,7 @@ export default function (pi: ExtensionAPI) {
     const sessionId = ctx.sessionManager.getSessionFile() || "";
     const now = Date.now();
     const shouldCheckDelta =
+      CLIENT_CFG.pulseDeltaEnabled &&
       CLIENT_CFG.includeRecent &&
       Boolean(pulseCursor) &&
       now - lastPulseCheckAt >= CLIENT_CFG.pulseDeltaCooldownSec * 1000;
@@ -332,7 +438,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     const [pkg, recall] = await Promise.all([
-      getL0Index(),
+      fetchL0Package(ctx.cwd || ""),
       hubFetch<{
         skipped?: boolean;
         formatted_hint?: string;
@@ -355,6 +461,7 @@ export default function (pi: ExtensionAPI) {
           exclude_slugs: Array.from(seenSlugs).slice(-40),
           exclude_raw_refs: Array.from(seenRawRefs).slice(-40),
           recall_format: CLIENT_CFG.recallFormat,
+          include_raw: CLIENT_CFG.recallFormat === "pointer" ? CLIENT_CFG.pointerIncludeRaw : "auto",
           pulse_since: shouldCheckDelta ? pulseCursor : undefined,
         },
         800,
@@ -418,7 +525,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("agent_settled", async (event, ctx) => {
-    if (event.aborted) return;
+    if (event.aborted || isWorkspaceMuted(ctx.cwd || "")) return;
     if (!lastPrompt && !lastAssistant) return;
     const promptToSend = lastPrompt;
     const assistantToSend = lastAssistant;

@@ -4,7 +4,7 @@ Once your DreamWiki (Personal Memory Hub) server is running (see [03 · Server D
 
 ## Prerequisites
 
-- **Server Ready**: A running DreamWiki v4.3 instance reachable over localhost, private LAN, or Tailscale/WireGuard (`curl -fsS http://<SERVER_IP>:8788/health` returns `"status": "ok"` and `"embed_status": "ready"`).
+- **Server Ready**: A running DreamWiki v4.4 instance reachable over localhost, private LAN, or Tailscale/WireGuard (`curl -fsS http://<SERVER_IP>:8788/health` returns `"status": "ok"` and `"embed_status": "ready"`).
 - **Python 3.8+** (standard library only — zero `pip install` needed on the client).
 - One or more supported harnesses installed:
   - **Claude Code**
